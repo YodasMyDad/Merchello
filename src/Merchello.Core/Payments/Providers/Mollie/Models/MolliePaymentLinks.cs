@@ -15,4 +15,8 @@ internal sealed class MolliePaymentLinks
 
     [JsonPropertyName("paymentLink")]
     public MollieLink? PaymentLink { get; set; }
+
+    /// <summary>Only there when the payment has chargebacks, also when they were reversed.</summary>
+    [JsonPropertyName("chargebacks")]
+    public MollieLink? Chargebacks { get; set; }
 }

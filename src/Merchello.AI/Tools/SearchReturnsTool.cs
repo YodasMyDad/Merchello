@@ -54,28 +54,14 @@ public sealed class SearchReturnsTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        ReturnStatus? parsedStatus = null;
-        if (!string.IsNullOrWhiteSpace(args.Status))
+        if (!MerchelloAIToolResults.TryParseFilter<ReturnStatus>(args.Status, "status", out var parsedStatus, out var statusError))
         {
-            if (!Enum.TryParse<ReturnStatus>(args.Status, ignoreCase: true, out var status))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid status '{args.Status}'. Valid values: Requested, Pending, Approved, Rejected, InTransit, Received, Processing, Completed, Cancelled.");
-            }
-
-            parsedStatus = status;
+            return statusError;
         }
 
-        ReturnType? parsedType = null;
-        if (!string.IsNullOrWhiteSpace(args.ReturnType))
+        if (!MerchelloAIToolResults.TryParseFilter<ReturnType>(args.ReturnType, "returnType", out var parsedType, out var returnTypeError))
         {
-            if (!Enum.TryParse<ReturnType>(args.ReturnType, ignoreCase: true, out var type))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid returnType '{args.ReturnType}'. Valid values: Refund, Exchange, StoreCredit.");
-            }
-
-            parsedType = type;
+            return returnTypeError;
         }
 
         var returnService = scope.ServiceProvider.GetRequiredService<IReturnService>();
@@ -122,6 +108,7 @@ public sealed class SearchReturnsTool(
             page = results.PageIndex,
             totalPages = results.TotalPages,
             totalItems = results.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             items
         };
     }

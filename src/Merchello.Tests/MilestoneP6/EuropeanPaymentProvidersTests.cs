@@ -354,11 +354,11 @@ public class EuropeanPaymentProvidersTests
             ["autoCharge"] = "false"
         }));
 
-        // 1. Session sends myReference, itemized order.items, paymentMethodsConfiguration for Vipps, and all 5 webhooks
+        // 1. Session sends myReference, itemized order.items, paymentMethodsConfiguration for MobilePay, and all webhooks
         var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
-            MethodAlias = "vipps",
+            MethodAlias = "mobilepay",
             Amount = 199.00m,
             Currency = "DKK",
             ReturnUrl = "https://shop.dk/return",
@@ -383,7 +383,7 @@ public class EuropeanPaymentProvidersTests
 
         var createBody = seenRequests.Last().Body!;
         createBody.ShouldContain($"\"myReference\":\"{invoiceId:N}\"");
-        createBody.ShouldContain("\"name\":\"Vipps\"");
+        createBody.ShouldContain("\"name\":\"MobilePay\"");
         createBody.ShouldContain("\"reference\":\"SWEAT-01\"");
         createBody.ShouldContain("payment.reservation.created.v2");
         createBody.ShouldContain("payment.charge.created.v2");
@@ -424,8 +424,11 @@ public class EuropeanPaymentProvidersTests
                 amount = new { amount = "19900", currency = "DKK" }
             }
         });
+        // The payment is still reserved, so only the attempt failed. "Notification sent when a charge attempt has failed":
+        // https://developer.nexigroup.com/nexi-checkout/en-EU/api/webhooks/ (read 2026-12-24)
         var failedParsed = await provider.ProcessWebhookAsync(failedPayload, authHeaders);
-        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentFailed);
+        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        failedParsed.IsAuthorizedOnly.ShouldBeTrue();
 
         var refundHookPayload = JsonSerializer.Serialize(new
         {
@@ -749,7 +752,7 @@ public class EuropeanPaymentProvidersTests
 
         var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
-            var idem = req.Headers.TryGetValues("Klarna-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
+            var idem = req.Headers.TryGetValues("Kustom-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
             seenRequests.Add((req.Method.Method, req.RequestUri!.AbsoluteUri, body, idem));
 
             var path = req.RequestUri.AbsolutePath;
@@ -890,15 +893,19 @@ public class EuropeanPaymentProvidersTests
         };
         (await kustom.ValidateWebhookAsync(kPayload, legacyHeaders)).ShouldBeFalse();
 
-        // 4. ProcessWebhookAsync fetches order, calls mandatory /acknowledge, and marks AUTHORIZED as IsAuthorizedOnly = true
+        // 4. ProcessWebhookAsync fetches order and marks AUTHORIZED as IsAuthorizedOnly = true. It does not acknowledge yet:
+        // "acknowledge it, which tells Kustom you have the order and ends the retry schedule", so it must be on record by then.
+        // https://docs.kustom.co/checkout/integrate/confirmation-and-push.md (read 2026-12-24)
         var webhookResult = await kustom.ProcessWebhookAsync(kPayload, kHeaders);
         webhookResult.Success.ShouldBeTrue();
         webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
         webhookResult.IsAuthorizedOnly.ShouldBeTrue();
         webhookResult.Amount.ShouldBe(120.00m);
+        seenRequests.ShouldNotContain(r => r.Uri.EndsWith("/acknowledge", StringComparison.Ordinal));
+        await kustom.AcknowledgePaymentAsync("kustom_ord_1");
         seenRequests.ShouldContain(r => r.Uri.EndsWith("/ordermanagement/v1/orders/kustom_ord_1/acknowledge", StringComparison.Ordinal));
 
-        // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Klarna-Idempotency-Key, preserves order_id
+        // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Kustom-Idempotency-Key, preserves order_id
         var capture = await kustom.CapturePaymentAsync("kustom_ord_1", amount: null);
         capture.Success.ShouldBeTrue();
         capture.AmountCaptured.ShouldBe(120.00m);
@@ -907,13 +914,13 @@ public class EuropeanPaymentProvidersTests
         capReq.Body!.ShouldContain("\"captured_amount\":12000");
         capReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
-        // 6. VoidPaymentAsync posts to /cancel with Klarna-Idempotency-Key
+        // 6. VoidPaymentAsync posts to /cancel with Kustom-Idempotency-Key
         var voidResult = await kustom.VoidPaymentAsync("kustom_ord_1");
         voidResult.Success.ShouldBeTrue();
         seenRequests.Last().Uri.ShouldEndWith("/ordermanagement/v1/orders/kustom_ord_1/cancel");
         seenRequests.Last().IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
-        // 7. Refund sends Klarna-Idempotency-Key
+        // 7. Refund sends Kustom-Idempotency-Key
         var refund = await kustom.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
@@ -945,7 +952,12 @@ public class EuropeanPaymentProvidersTests
 
             if (path.Contains("payments/v1/sessions", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { session_id = "klarna_sess_1", client_token = "eyJ_klarna_token" });
+                return JsonResponse(new
+                {
+                    session_id = "klarna_sess_1",
+                    client_token = "eyJ_klarna_token",
+                    payment_method_categories = new[] { new { identifier = "pay_over_time" } }
+                });
             }
 
             if (path.Contains("hpp/v1/sessions", StringComparison.OrdinalIgnoreCase))
@@ -1039,9 +1051,9 @@ public class EuropeanPaymentProvidersTests
 
         var hppReq = seenRequests.First(r => r.Path.Contains("hpp/v1/sessions"));
         hppReq.Body!.ShouldContain("\"place_order_mode\":\"PLACE_ORDER\"");
-        hppReq.Body!.ShouldContain("\"payment_method_category\":\"pay_over_time\"");
+        hppReq.Body!.ShouldContain("\"payment_method_category\":\"PAY_OVER_TIME\"");
         hppReq.Body!.ShouldContain("order_id={{order_id}}");
-        hppReq.Body!.ShouldContain("\"status_update\":\"https://shop.de/umbraco/merchello/webhooks/payments/klarna\"");
+        hppReq.Body!.ShouldContain("\"status_update\":\"https://shop.de/umbraco/merchello/webhooks/payments/klarna?invoice=");
 
         // 2. Authorization token order placement includes merchant_urls, order_tax_amount, and order_lines
         var klProcess = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest

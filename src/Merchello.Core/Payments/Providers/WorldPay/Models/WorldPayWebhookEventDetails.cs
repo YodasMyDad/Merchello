@@ -16,6 +16,9 @@ internal class WorldPayWebhookEventDetails
     [JsonPropertyName("commandId")]
     public string? CommandId { get; set; }
 
+    [JsonPropertyName("reference")]
+    public string? Reference { get; set; }
+
     [JsonPropertyName("transactionReference")]
     public string? TransactionReference { get; set; }
 

@@ -7,7 +7,7 @@ import type {
   PaymentHostApi,
 } from "../types/payment-adapter.types.js";
 import {
-  fetchWithTimeout,
+  postCharge,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
   getCustomerContext,
@@ -20,11 +20,21 @@ import {
 } from "./_shared.js";
 
 interface BraintreeLocalPaymentInstance {
-  startPayment(options: Record<string, unknown>): Promise<{
-    nonce: string;
-    type?: string;
-    details?: Record<string, unknown>;
-  }>;
+  startPayment(options: Record<string, unknown>): Promise<LocalPaymentPayload>;
+  closeWindow?(): void;
+}
+
+interface LocalPaymentPayload {
+  nonce: string;
+  type?: string;
+  details?: Record<string, unknown>;
+}
+
+interface LocalPaymentContext {
+  session: PaymentSessionResultDto;
+  checkout: PaymentHostApi | null;
+  dataCollector: BraintreeDataCollector | null;
+  submitId?: number;
 }
 
 interface BraintreeTeardownable {
@@ -187,32 +197,94 @@ function renderLocalPaymentButton(
 
   button.addEventListener("click", async () => {
     if (button.disabled) return;
-    if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
-      errorEl.textContent = "Another payment is already in progress.";
-      return;
-    }
     button.disabled = true;
     errorEl.textContent = "";
-    let didRedirect = false;
-
-    try {
-      didRedirect = await startLocalPayment(methodAlias, config);
-    } catch (error) {
-      errorEl.textContent = error instanceof Error ? error.message : "Payment failed. Please try again.";
-    } finally {
-      button.disabled = false;
-      if (!didRedirect) {
-        window.MerchelloPayment?.endExternalSubmit?.();
-      }
-    }
+    errorEl.textContent = await payInBankWindow(methodAlias, config);
+    button.disabled = false;
   });
 }
 
-async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<boolean> {
-  if (!localPaymentInstance) {
-    throw new Error("Local payment not initialized.");
+/**
+ * Browsers only allow the bank's window during the click itself, so it opens before the order is checked. The SDK keeps
+ * it on a loading page until onPaymentStart continues. If the payment may not go ahead, the window closes again.
+ * @returns The error to show, or "".
+ */
+async function payInBankWindow(methodAlias: string, config: Record<string, unknown>): Promise<string> {
+  const instance = localPaymentInstance;
+  const session = currentSession;
+  if (!instance || !session) {
+    return "Local payment not initialized.";
   }
+  // The form can be gone by the time the bank answers, so keep what the payment needs
+  const context: LocalPaymentContext = { session, checkout: currentCheckout, dataCollector: dataCollectorInstance };
+  let isOver = false;
+  let hasBegun = false;
+  let refusal = "";
+  let clearance: Promise<boolean> | null = null;
+  const checkOnce = (): Promise<boolean> => {
+    clearance ??= (async () => {
+      try {
+        await window.MerchelloPayment?.flushPendingCheckoutData?.();
+      } catch {
+        return false; // Checkout shows the reason above the payment methods
+      }
+      if (isOver) {
+        return false;
+      }
+      if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+        refusal = window.MerchelloPayment.error ? "" : "Another payment is already in progress.";
+        return false;
+      }
+      hasBegun = true;
+      context.submitId = window.MerchelloPayment?.externalSubmitId;
+      return true;
+    })();
+    return clearance;
+  };
 
+  let didRedirect = false;
+  try {
+    const payment = instance.startPayment(
+      buildPaymentOptions(methodAlias, config, async (goToBank) => {
+        if ((await checkOnce()) && !isOver) {
+          goToBank();
+        }
+      }),
+    );
+    void checkOnce().then((isCleared) => {
+      if (!isCleared && !isOver) {
+        instance.closeWindow?.();
+      }
+    });
+    const payload = await payment;
+    if (!(await checkOnce())) {
+      return refusal;
+    }
+    didRedirect = Boolean((await submitLocalPaymentNonce(payload, context))?.success);
+    return "";
+  } catch (error) {
+    switch ((error as { code?: string })?.code) {
+      case "LOCAL_PAYMENT_POPUP_CLOSED":
+      case "LOCAL_PAYMENT_WINDOW_CLOSED":
+        return refusal;
+      case "LOCAL_PAYMENT_WINDOW_OPEN_FAILED":
+        return "Your browser blocked the payment window. You haven't been charged. Please allow pop-ups for this site, then try again.";
+      default:
+        return error instanceof Error ? error.message : "Payment failed. Please try again.";
+    }
+  } finally {
+    isOver = true;
+    if (hasBegun && !didRedirect) {
+      window.MerchelloPayment?.endExternalSubmit?.(context.submitId);
+    }
+  }
+}
+
+function buildPaymentOptions(
+  methodAlias: string,
+  config: Record<string, unknown>,
+  onReadyForBank: (goToBank: () => void) => Promise<void>,
+): Record<string, unknown> {
   const ctx = getCustomerContext();
   const billing = currentCheckout?.billingAddress ?? ctx?.billingAddress;
   const email = currentCheckout?.customerEmail || ctx?.email || String(config.email ?? "");
@@ -246,7 +318,7 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
       url: String(config.returnUrl || window.location.href),
       buttonText: "Complete Payment",
     },
-    onPaymentStart: (_data: unknown, start: () => void) => start(),
+    onPaymentStart: (_data: unknown, goToBank: () => void) => onReadyForBank(goToBank),
   };
 
   if (paymentTypeCountryCode) {
@@ -270,68 +342,49 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
     };
   }
 
-  try {
-    const payload = await localPaymentInstance.startPayment(paymentOptions);
-    const result = await submitLocalPaymentNonce(payload);
-    return Boolean(result?.success);
-  } catch (error) {
-    const code = (error as { code?: string })?.code;
-    if (code === "LOCAL_PAYMENT_POPUP_CLOSED" || code === "LOCAL_PAYMENT_WINDOW_CLOSED") {
-      return false;
-    }
-    throw error;
-  }
+  return paymentOptions;
 }
 
-async function submitLocalPaymentNonce(payload: {
-  nonce: string;
-  type?: string;
-  details?: Record<string, unknown>;
-}): Promise<ProcessPaymentResultDto> {
-  const sdkConfig = (currentSession?.sdkConfiguration ?? {}) as { invoiceId?: string };
+async function submitLocalPaymentNonce(
+  payload: LocalPaymentPayload,
+  { session, checkout, dataCollector, submitId }: LocalPaymentContext,
+): Promise<ProcessPaymentResultDto> {
+  const sdkConfig = (session.sdkConfiguration ?? {}) as { invoiceId?: string };
   const ctx = getCustomerContext();
-  const resolvedInvoiceId =
-    currentSession?.invoiceId || sdkConfig.invoiceId || currentCheckout?.invoiceId || ctx?.invoiceId;
+  const resolvedInvoiceId = session.invoiceId || sdkConfig.invoiceId || checkout?.invoiceId || ctx?.invoiceId;
+  // False once the shopper gave this payment up. The page then belongs to the next one.
+  const ownsPage = (): boolean => checkout?.externalSubmitId === submitId;
 
   if (!resolvedInvoiceId) {
     throw new Error("Invoice ID not available for local payment.");
   }
 
-  if (currentCheckout) {
-    currentCheckout.isProcessing = true;
-    currentCheckout.error = null;
+  if (checkout && ownsPage()) {
+    checkout.isProcessing = true;
+    checkout.error = null;
   }
 
   try {
     const vault = getVaultSettings();
     const consentCtx = getCustomerContext();
-    const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        invoiceId: resolvedInvoiceId,
-        providerAlias: currentSession?.providerAlias || "braintree",
-        methodAlias: currentSession?.methodAlias || "ideal",
-        paymentMethodToken: payload.nonce,
-        idempotencyKey: generateIdempotencyKey(),
-        formData: {
-          deviceData: dataCollectorInstance?.deviceData ?? "",
-          type: payload.type ?? "",
-          details: payload.details ? JSON.stringify(payload.details) : "",
-        },
-        savePaymentMethod: vault.savePaymentMethod,
-        setAsDefaultMethod: vault.setAsDefaultMethod,
-        acceptedTerms: consentCtx?.acceptedTerms,
-        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
-      }),
+    const result = await postCharge({
+      invoiceId: resolvedInvoiceId,
+      providerAlias: session.providerAlias || "braintree",
+      methodAlias: session.methodAlias || "ideal",
+      paymentMethodToken: payload.nonce,
+      idempotencyKey: generateIdempotencyKey(), // The bank approved this one payment, so its key is never used again
+      formData: {
+        deviceData: dataCollector?.deviceData ?? "",
+        type: payload.type ?? "",
+        details: payload.details ? JSON.stringify(payload.details) : "",
+      },
+      savePaymentMethod: vault.savePaymentMethod,
+      setAsDefaultMethod: vault.setAsDefaultMethod,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     });
 
-    const result = (await response.json().catch(() => ({
-      success: false,
-      errorMessage: "Payment processing failed.",
-    }))) as ProcessPaymentResultDto;
-
-    if (!response.ok || !result.success) {
+    if (!result.success) {
       throw new Error(result.errorMessage || "Payment processing failed.");
     }
 
@@ -340,13 +393,13 @@ async function submitLocalPaymentNonce(payload: {
     );
     return result;
   } catch (error) {
-    if (currentCheckout) {
-      currentCheckout.error = error instanceof Error ? error.message : "Payment failed.";
+    if (checkout && ownsPage()) {
+      checkout.error = error instanceof Error ? error.message : "Payment failed.";
     }
     throw error;
   } finally {
-    if (currentCheckout) {
-      currentCheckout.isProcessing = false;
+    if (checkout && ownsPage()) {
+      checkout.isProcessing = false;
     }
   }
 }

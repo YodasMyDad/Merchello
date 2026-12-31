@@ -1,22 +1,28 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Tax.Services;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Services;
 
 // ReSharper disable ConditionIsAlwaysTrueOrFalseAccordingToNullableReferenceTypes
 
@@ -38,7 +44,12 @@ public class UpsellEngine(
     ILogger<UpsellEngine> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    IPriceResolutionService? priceResolutionService = null) : IUpsellEngine
+    IPriceResolutionService? priceResolutionService = null,
+    ICheckoutMemberService? checkoutMemberService = null,
+    ICustomerService? customerService = null,
+    IMemberService? memberService = null,
+    IMemberGroupService? memberGroupService = null,
+    IStorefrontContextService? storefrontContextService = null) : IUpsellEngine
 {
     private readonly UpsellSettings _settings = upsellSettings.Value;
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
@@ -110,6 +121,10 @@ public class UpsellEngine(
         if (orderLineItems.Count == 0)
             return [];
 
+        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
+        if (activeRules.Count == 0)
+            return [];
+
         var lineItems = await upsellContextBuilder.BuildLineItemsAsync(orderLineItems, ct);
         if (lineItems.Count == 0)
             return [];
@@ -117,16 +132,15 @@ public class UpsellEngine(
         var context = new UpsellContext
         {
             CustomerId = invoice.CustomerId,
+            MarketId = invoice.MarketId,
+            IsForPlacedOrder = true,
             LineItems = lineItems,
             CountryCode = invoice.ShippingAddress?.CountryCode,
             RegionCode = invoice.ShippingAddress?.CountyState?.RegionCode,
             Location = location,
-            DisplayContext = await BuildInvoiceDisplayContextAsync(invoice, ct)
+            DisplayContext = await InvoiceOfferDisplayContext.CreateAsync(
+                invoice, await GetEffectiveStoreSettingsAsync(ct), currencyService, storefrontContextService, ct)
         };
-
-        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
-        if (activeRules.Count == 0)
-            return [];
 
         return await EvaluateRulesAsync(activeRules, context, ct);
     }
@@ -166,6 +180,7 @@ public class UpsellEngine(
     {
         var now = DateTime.UtcNow;
         var suggestions = new List<UpsellSuggestion>();
+        UpsellPricingAudience? audience = null;
         var effectiveCountryCode = string.IsNullOrWhiteSpace(context.CountryCode)
             ? null
             : context.CountryCode.Trim();
@@ -243,9 +258,8 @@ public class UpsellEngine(
                 r.MatchTriggerFilters));
         // Always include product warehouses so tracked stock availability can be verified accurately
         var includeWarehouses = true;
-        var includeRootWarehouses = effectiveCountryCode != null ||
-            matchedRules.Any(m => m.Rule.RecommendationRules.Any(r =>
-                r.RecommendationType == UpsellRecommendationType.Suppliers));
+        // Also the linked warehouses, because checkout sells only from those
+        var includeRootWarehouses = true;
         var includeVariants = context.Location != UpsellDisplayLocation.Email;
 
         var productsByCriteriaKey = allRecommendationCriteria.Count == 0
@@ -282,7 +296,8 @@ public class UpsellEngine(
                     DefaultChecked = rule.DefaultChecked,
                     AutoAddToBasket = rule.AutoAddToBasket,
                     DisplayStyles = rule.DisplayStyles,
-                    Products = []
+                    Products = [],
+                    TriggerProductIds = matchingLineItems.Select(li => li.ProductId).Distinct().ToList()
                 });
                 continue;
             }
@@ -299,11 +314,14 @@ public class UpsellEngine(
             }
 
             // Suppress if in cart
+            var isAlreadyInCart = false;
             if (rule.SuppressIfInCart)
             {
-                candidateProducts = candidateProducts
+                var notInCart = candidateProducts
                     .Where(p => !basketProductIds.Contains(p.Id) && !basketProductRootIds.Contains(p.ProductRootId))
                     .ToList();
+                isAlreadyInCart = notInCart.Count < candidateProducts.Count;
+                candidateProducts = notInCart;
             }
 
             // Remove unavailable or out-of-stock tracked products
@@ -322,7 +340,8 @@ public class UpsellEngine(
                 .Where(p => seenRoots.Add(p.ProductRootId))
                 .ToList();
 
-            if (candidateProducts.Count == 0)
+            // An auto-add rule still applies when there is nothing left to add because the shopper has the product
+            if (candidateProducts.Count == 0 && !(context.AutoAddOnly && isAlreadyInCart))
                 continue;
 
             // Take MaxProducts
@@ -332,7 +351,8 @@ public class UpsellEngine(
             var mappedProducts = new List<UpsellProduct>();
             foreach (var p in candidateProducts)
             {
-                mappedProducts.Add(await MapToUpsellProductAsync(p, displayContext, useAbsoluteUrls, effectiveCountryCode, effectiveRegionCode, ct));
+                audience ??= await ResolvePricingAudienceAsync(context, customerSegmentIds, ct);
+                mappedProducts.Add(await MapToUpsellProductAsync(p, displayContext, audience, useAbsoluteUrls, effectiveCountryCode, effectiveRegionCode, ct));
             }
 
             suggestions.Add(new UpsellSuggestion
@@ -345,7 +365,8 @@ public class UpsellEngine(
                 DefaultChecked = rule.DefaultChecked,
                 AutoAddToBasket = rule.AutoAddToBasket,
                 DisplayStyles = rule.DisplayStyles,
-                Products = mappedProducts
+                Products = mappedProducts,
+                TriggerProductIds = matchingLineItems.Select(li => li.ProductId).Distinct().ToList()
             });
         }
 
@@ -626,17 +647,7 @@ public class UpsellEngine(
         UpsellRecommendationRule recRule,
         Dictionary<Guid, HashSet<Guid>> extractedFilters)
     {
-        var matchFilterIds = recRule.GetMatchFilterIdsList();
-        var matchFilterIdSet = matchFilterIds.Count > 0 ? matchFilterIds.ToHashSet() : null;
-
-        // Filter extracted values to only include specified filter IDs (if any)
-        var groupsToCheck = (matchFilterIdSet != null
-            ? extractedFilters
-                .Select(kvp => (kvp.Key, FilterIds: kvp.Value.Where(fid => matchFilterIdSet.Contains(fid)).ToHashSet()))
-                .Where(x => x.FilterIds.Count > 0)
-            : extractedFilters.Select(kvp => (kvp.Key, FilterIds: kvp.Value)))
-            .ToList();
-
+        var groupsToCheck = UpsellTriggerMatcher.GetFiltersToMatch(recRule, extractedFilters);
         if (groupsToCheck.Count == 0)
             return candidates;
 
@@ -663,9 +674,17 @@ public class UpsellEngine(
 
     private static bool HasAvailableStock(Product product, string? countryCode, string? regionCode)
     {
-        var productWarehouses = product.ProductWarehouses;
-        if (productWarehouses == null || productWarehouses.Count == 0)
+        if (product.ProductRoot?.IsDigitalProduct == true)
             return true;
+
+        // An exploded bundle sells from the records of its components, which are not loaded here
+        var isExplodedBundle = product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents;
+        var linkedWarehouseIds = (product.ProductRoot?.ProductRootWarehouses ?? []).Select(prw => prw.WarehouseId).ToHashSet();
+        var productWarehouses = (product.ProductWarehouses ?? [])
+            .Where(pw => SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, linkedWarehouseIds))
+            .ToList();
+        if (productWarehouses.Count == 0)
+            return isExplodedBundle && linkedWarehouseIds.Count > 0;
 
         var relevantWarehouses = !string.IsNullOrWhiteSpace(countryCode)
             ? productWarehouses.Where(pw => pw.Warehouse == null || pw.Warehouse.CanServeRegion(countryCode, regionCode)).ToList()
@@ -719,6 +738,15 @@ public class UpsellEngine(
             return context.DisplayContext;
         }
 
+        // Not for auto-added products: the basket prices them itself, and it may still be on its way to another country.
+        if (!context.AutoAddOnly &&
+            storefrontContextService != null &&
+            await storefrontContextService.GetDisplayContextForLocationAsync(
+                context.CountryCode ?? string.Empty, context.RegionCode, ct) is { } storefrontContext)
+        {
+            return storefrontContext;
+        }
+
         var effectiveStoreSettings = await GetEffectiveStoreSettingsAsync(ct);
         var currencyCode = effectiveStoreSettings.StoreCurrencyCode;
         var currencyInfo = currencyService.GetCurrency(currencyCode);
@@ -732,66 +760,16 @@ public class UpsellEngine(
             currencyInfo.DecimalPlaces,
             1m,
             effectiveStoreSettings.StoreCurrencyCode,
-            effectiveStoreSettings.DisplayPricesIncTax,
+            effectiveStoreSettings.DisplayPricesIncTax || effectiveStoreSettings.PricesIncludeTax, // As the storefront does
             countryCode,
             context.RegionCode)
         {
             CatalogPricesIncludeTax = effectiveStoreSettings.PricesIncludeTax,
+            CrossBorderHomeTaxCountryCode = effectiveStoreSettings.GetCrossBorderHomeTaxCountryCode(),
             ShippingPricesIncludeTax = effectiveStoreSettings.ShippingPricesIncludeTax
         };
     }
 
-    private async Task<StorefrontDisplayContext> BuildInvoiceDisplayContextAsync(Invoice invoice, CancellationToken ct)
-    {
-        var effectiveStoreSettings = await GetEffectiveStoreSettingsAsync(ct);
-        var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? effectiveStoreSettings.StoreCurrencyCode
-            : invoice.StoreCurrencyCode;
-
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
-            ? storeCurrencyCode
-            : invoice.CurrencyCode;
-
-        var currencyInfo = currencyService.GetCurrency(currencyCode);
-        var currencySymbol = string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
-            ? currencyInfo.Symbol
-            : invoice.CurrencySymbol;
-
-        var exchangeRate = 1m;
-        if (!string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
-        {
-            if (invoice.PricingExchangeRate.HasValue && invoice.PricingExchangeRate.Value > 0m)
-            {
-                exchangeRate = 1m / invoice.PricingExchangeRate.Value;
-            }
-            else
-            {
-                // Fall back to store currency when no locked exchange rate exists so store prices aren't labeled with a foreign symbol
-                currencyCode = storeCurrencyCode;
-                currencyInfo = currencyService.GetCurrency(storeCurrencyCode);
-                currencySymbol = currencyInfo.Symbol;
-            }
-        }
-
-        var taxCountryCode = invoice.ShippingAddress?.CountryCode
-            ?? invoice.BillingAddress?.CountryCode
-            ?? effectiveStoreSettings.DefaultShippingCountry
-            ?? "US";
-
-        return new StorefrontDisplayContext(
-            currencyCode,
-            currencySymbol,
-            currencyInfo.DecimalPlaces,
-            exchangeRate,
-            storeCurrencyCode,
-            effectiveStoreSettings.DisplayPricesIncTax,
-            taxCountryCode,
-            invoice.ShippingAddress?.CountyState?.RegionCode)
-        {
-            CatalogPricesIncludeTax = invoice.PricesIncludeTax,
-            ShippingPricesIncludeTax = effectiveStoreSettings.ShippingPricesIncludeTax
-        };
-    }
 
     // =====================================================
     // Mapping
@@ -800,12 +778,13 @@ public class UpsellEngine(
     private async Task<UpsellProduct> MapToUpsellProductAsync(
         Product product,
         StorefrontDisplayContext displayContext,
+        UpsellPricingAudience audience,
         bool useAbsoluteUrls,
         string? countryCode,
         string? regionCode,
         CancellationToken ct)
     {
-        var (displayPrice, hasPriceListOverride) = await ResolveUpsellProductDisplayPriceAsync(product, displayContext, ct);
+        var (displayPrice, hasPriceListOverride) = await ResolveUpsellProductDisplayPriceAsync(product, displayContext, audience, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -833,7 +812,7 @@ public class UpsellEngine(
             url = BuildAbsoluteUrl(url, storeWebsiteUrl);
         }
 
-        var variants = await BuildVariantsAsync(product, displayContext, countryCode, regionCode, ct);
+        var variants = await BuildVariantsAsync(product, displayContext, audience, countryCode, regionCode, ct);
         var hasVariants = variants is { Count: > 1 };
 
         return new UpsellProduct
@@ -865,6 +844,7 @@ public class UpsellEngine(
     private async Task<List<UpsellVariant>?> BuildVariantsAsync(
         Product product,
         StorefrontDisplayContext displayContext,
+        UpsellPricingAudience audience,
         string? countryCode,
         string? regionCode,
         CancellationToken ct)
@@ -892,7 +872,7 @@ public class UpsellEngine(
         var mappedVariants = new List<UpsellVariant>();
         foreach (var v in orderedVariants)
         {
-            mappedVariants.Add(await MapToUpsellVariantAsync(v, displayContext, ct));
+            mappedVariants.Add(await MapToUpsellVariantAsync(v, displayContext, audience, ct));
         }
 
         return mappedVariants;
@@ -901,9 +881,10 @@ public class UpsellEngine(
     private async Task<UpsellVariant> MapToUpsellVariantAsync(
         Product variant,
         StorefrontDisplayContext displayContext,
+        UpsellPricingAudience audience,
         CancellationToken ct)
     {
-        var (displayPrice, _) = await ResolveUpsellProductDisplayPriceAsync(variant, displayContext, ct);
+        var (displayPrice, _) = await ResolveUpsellProductDisplayPriceAsync(variant, displayContext, audience, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -920,9 +901,63 @@ public class UpsellEngine(
         };
     }
 
+    /// <summary>
+    /// Finds whose prices the offer must show, so that it equals what the basket or the order charges.
+    /// </summary>
+    private async Task<UpsellPricingAudience> ResolvePricingAudienceAsync(
+        UpsellContext context,
+        IReadOnlyList<Guid>? customerSegmentIds,
+        CancellationToken ct)
+    {
+        // Auto-added products are priced by the basket itself.
+        if (priceResolutionService == null || context.AutoAddOnly)
+        {
+            return new UpsellPricingAudience(context.MarketId, customerSegmentIds, null, null);
+        }
+
+        var customerId = context.CustomerId is { } id && id != Guid.Empty ? id : (Guid?)null;
+        if (customerSegmentIds == null && customerSegmentService != null && customerId.HasValue)
+        {
+            customerSegmentIds = await customerSegmentService.GetCustomerSegmentIdsAsync(customerId.Value, ct);
+        }
+
+        var (groupKeys, groupNames) = context.IsForPlacedOrder
+            ? await GetMemberGroupsOfCustomerAsync(customerId, ct)
+            : checkoutMemberService != null
+                ? await checkoutMemberService.GetCurrentMemberGroupsAsync(ct)
+                : ([], []);
+
+        return new UpsellPricingAudience(context.MarketId, customerSegmentIds, groupKeys, groupNames);
+    }
+
+    private async Task<(IReadOnlyList<Guid> Keys, IReadOnlyList<string> Names)> GetMemberGroupsOfCustomerAsync(
+        Guid? customerId,
+        CancellationToken ct)
+    {
+        if (!customerId.HasValue || customerService == null || memberService == null ||
+            (await customerService.GetByIdAsync(customerId.Value, ct))?.MemberKey is not { } memberKey ||
+            memberService.GetById(memberKey) is not { } member)
+        {
+            return ([], []);
+        }
+
+        var names = memberService.GetAllRoles(member.Id).Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
+        List<Guid> keys = [];
+        foreach (var name in names)
+        {
+            if (memberGroupService != null && await memberGroupService.GetByNameAsync(name) is { } group)
+            {
+                keys.Add(group.Key);
+            }
+        }
+
+        return (keys, names);
+    }
+
     private async Task<(ProductDisplayPrice DisplayPrice, bool HasPriceListOverride)> ResolveUpsellProductDisplayPriceAsync(
         Product product,
         StorefrontDisplayContext displayContext,
+        UpsellPricingAudience audience,
         CancellationToken ct)
     {
         if (priceResolutionService == null)
@@ -940,6 +975,10 @@ public class UpsellEngine(
             TargetCurrencyCode = displayContext.CurrencyCode,
             Quantity = 1,
             CountryCode = displayContext.TaxCountryCode,
+            MarketId = audience.MarketId,
+            CustomerSegmentIds = audience.CustomerSegmentIds,
+            MemberGroupKeys = audience.MemberGroupKeys,
+            MemberGroupNames = audience.MemberGroupNames,
             StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
         }, ct);
 
@@ -954,8 +993,8 @@ public class UpsellEngine(
         {
             taxRate = await taxService.GetApplicableRateAsync(
                 taxGroupId,
-                displayContext.TaxCountryCode,
-                displayContext.TaxRegionCode,
+                displayContext.HomeTaxCountryCode ?? displayContext.TaxCountryCode,
+                displayContext.HomeTaxCountryCode == null ? displayContext.TaxRegionCode : null,
                 ct);
         }
 
@@ -968,7 +1007,15 @@ public class UpsellEngine(
         decimal? finalCompareAt;
         decimal taxAmount;
 
-        if (resolved.PricesIncludeTax)
+        var homeTaxRate = resolved.PricesIncludeTax
+            ? await displayContext.GetCrossBorderHomeTaxRateAsync(product.ProductRoot?.TaxGroupId, taxService, ct)
+            : null;
+        if (CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            (finalAmount, taxAmount) = ReplaceHomeTax(resolvedAmount);
+            finalCompareAt = resolvedCompareAt.HasValue ? ReplaceHomeTax(resolvedCompareAt.Value).Price : null;
+        }
+        else if (resolved.PricesIncludeTax)
         {
             finalAmount = displayContext.DisplayPricesIncTax || taxRate <= 0m
                 ? resolvedAmount
@@ -1004,6 +1051,12 @@ public class UpsellEngine(
             CurrencySymbol: displayContext.CurrencySymbol,
             DecimalPlaces: displayContext.DecimalPlaces),
             resolved.PriceListId.HasValue);
+
+        (decimal Price, decimal Tax) ReplaceHomeTax(decimal amount)
+        {
+            var (net, tax, gross) = CrossBorderTax.Convert(amount, homeTaxRate!.Value, taxRate, currencyService, displayContext.CurrencyCode);
+            return displayContext.DisplayPricesIncTax ? (gross, tax) : (net, 0m);
+        }
     }
 
     private static List<string> BuildProductImages(Product product, bool useAbsoluteUrls, string? storeWebsiteUrl)

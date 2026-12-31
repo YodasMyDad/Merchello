@@ -24,6 +24,11 @@ public class SearchCustomersMcpTool(ICustomerService customerService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var page = await customerService.GetPagedAsync(new CustomerQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
@@ -32,18 +37,20 @@ public class SearchCustomersMcpTool(ICustomerService customerService) : IMcpTool
             IncludeAnonymized = false
         }, ct);
 
+        var canReadOrders = McpOrderDetails.CanRead(context.Auth);
         return McpToolResult.Ok(new
         {
             page = page.Page,
             totalPages = page.TotalPages,
             totalItems = page.TotalItems,
+            withheld = McpOrderDetails.GetWithheldNote(canReadOrders),
             items = page.Items.Select(c => new
             {
                 c.Id,
                 c.FirstName,
                 c.LastName,
                 maskedEmail = MaskEmail(c.Email),
-                c.OrderCount,
+                orderCount = canReadOrders ? c.OrderCount : (int?)null,
                 c.HasAccountTerms,
                 c.AcceptsMarketing,
                 c.Tags,

@@ -10,6 +10,8 @@ export interface DraftOrderLineItemDto {
   name: string;
   quantity: number;
   unitPrice: number;
+  /** Null for a line saved before this was kept */
+  pricesIncludeTax?: boolean | null;
   cost: number;
   isTaxable: boolean;
   taxGroupId?: string | null;
@@ -39,6 +41,11 @@ export interface DraftOrderListItemDto {
   dateUpdated: string;
 }
 
+export interface DraftTaxEstimateDto {
+  message: string;
+  rates?: string | null;
+}
+
 export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   billingAddress?: AddressDto | null;
   shippingAddress?: AddressDto | null;
@@ -51,7 +58,11 @@ export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   discountDescription?: string | null;
   subTotal: number;
   tax: number;
+  taxEstimate?: DraftTaxEstimateDto | null;
   reserveInventoryUntilUtc?: string | null;
+  /** The currency of the catalogue prices */
+  storeCurrencyCode?: string;
+  storeCurrencySymbol?: string;
   paymentLinkToken?: string | null;
   paymentLinkUrl?: string | null;
   paymentLinkLandingUrl?: string | null;
@@ -59,6 +70,7 @@ export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   notes?: string | null;
   createdBy?: string | null;
   lineItems: DraftOrderLineItemDto[];
+  warnings?: string[];
 }
 
 export interface DraftOrderPageDto {
@@ -71,12 +83,17 @@ export interface DraftOrderPageDto {
 }
 
 export interface CreateDraftOrderLineItemDto {
+  id?: string | null;
   productId?: string | null;
   warehouseId?: string | null;
   sku?: string | null;
   name: string;
   quantity: number;
   unitPrice: number;
+  /** The currency of unitPrice, when that is not the one of the draft order. The server converts it. */
+  unitPriceCurrencyCode?: string | null;
+  /** Leave out to keep what a saved line has, or to use the setting of the store for a new one */
+  pricesIncludeTax?: boolean | null;
   cost?: number;
   isTaxable?: boolean;
   taxGroupId?: string | null;
@@ -94,13 +111,26 @@ export interface CreateDraftOrderDto {
   selectedShippingOptionId?: string | null;
   shippingName?: string | null;
   shippingAmount?: number;
+  /** Leave out to keep what the saved charge has */
+  shippingPricesIncludeTax?: boolean | null;
   discountAmount?: number;
   discountDescription?: string | null;
   reserveInventory?: boolean;
+  /** From now on. Leave out to keep the end of a hold that the draft order has */
   reserveInventoryMinutes?: number | null;
   purchaseOrder?: string | null;
   notes?: string | null;
   lineItems: CreateDraftOrderLineItemDto[];
+}
+
+export interface ConvertDraftOrderPricesDto {
+  currencyCode: string;
+  prices: number[];
+}
+
+export interface ConvertDraftOrderPricesResultDto {
+  currencyCode: string;
+  prices: number[];
 }
 
 export interface GenerateDraftPaymentLinkDto {
@@ -113,6 +143,14 @@ export interface DraftPaymentLinkResultDto {
   token: string;
   paymentLinkUrl: string;
   expiresAtUtc?: string | null;
+  warnings?: string[];
+}
+
+export interface ConvertDraftOrderResultDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  total: number;
+  warnings?: string[];
 }
 
 export interface ConvertDraftOrderDto {

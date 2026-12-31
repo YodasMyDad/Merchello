@@ -684,7 +684,7 @@ public class DiscountEngine(
         }
 
         // Check minimum requirements
-        if (!CheckMinimumRequirements(discount, context))
+        if (!DiscountMinimum.IsMet(discount, context))
         {
             var requirementMessage = discount.RequirementType switch
             {
@@ -790,27 +790,6 @@ public class DiscountEngine(
         }
 
         return false;
-    }
-
-    private bool CheckMinimumRequirements(Discount discount, DiscountContext context)
-    {
-        if (discount.RequirementType == DiscountRequirementType.None)
-        {
-            return true;
-        }
-
-        // Get matching items for requirement check
-        var targetRules = discount.TargetRules.ToList();
-        var matchingItems = DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, targetRules);
-
-        return discount.RequirementType switch
-        {
-            DiscountRequirementType.MinimumPurchaseAmount =>
-                matchingItems.Sum(i => i.LineTotal) >= (discount.RequirementValue ?? 0),
-            DiscountRequirementType.MinimumQuantity =>
-                matchingItems.Where(i => !i.IsAddon).Sum(i => i.Quantity) >= (discount.RequirementValue ?? 0),
-            _ => true
-        };
     }
 
     private DiscountCalculationResult CalculateAmountOffProducts(Discount discount, DiscountContext context)

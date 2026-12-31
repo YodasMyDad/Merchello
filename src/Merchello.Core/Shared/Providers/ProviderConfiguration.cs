@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Shared.Providers;
@@ -39,9 +40,62 @@ public abstract class ProviderConfiguration
     public int SortOrder { get; set; }
 
     /// <summary>
-    /// JSON-serialized configuration values.
+    /// JSON-serialized configuration values. Null on a loaded store override that uses the global settings.
     /// </summary>
     public string? SettingsJson { get; set; }
+
+    /// <summary>
+    /// True when the provider runs in the current store on the global settings (credentials, endpoint and test mode).
+    /// Set by the provider managers when they load the row; not stored.
+    /// </summary>
+    [NotMapped]
+    public bool UsesGlobalConfiguration { get; internal set; }
+
+    /// <summary>
+    /// True when a global configuration exists that the current store can use. Not stored.
+    /// </summary>
+    [NotMapped]
+    public bool HasGlobalConfiguration { get; internal set; }
+
+    /// <summary>
+    /// Keys (never values) that the global configuration fills in. Not stored.
+    /// </summary>
+    [NotMapped]
+    public IReadOnlyCollection<string> GlobalConfigurationKeys { get; internal set; } = [];
+
+    /// <summary>
+    /// True when the stored settings cannot be decrypted or read. They stay the store's own: the global settings never
+    /// take their place, and a provider that needs credentials does not run. Not stored.
+    /// </summary>
+    [NotMapped]
+    public bool HasUnreadableConfiguration { get; set; }
+
+    /// <summary>
+    /// True when an older version saved this store override without settings, the provider therefore runs without them,
+    /// and the global settings differ from its defaults. Staff must choose; until then nothing changes. Not stored.
+    /// </summary>
+    [NotMapped]
+    public bool NeedsSettingsChoice { get; internal set; }
+
+    /// <summary>
+    /// True when the provider is switched on in this store, but must not run because its settings cannot be read. Not stored.
+    /// </summary>
+    [NotMapped]
+    internal bool CannotRun { get; set; }
+
+    /// <summary>
+    /// Set before saving when nobody chose other settings: a row that exists keeps the settings and test mode it has at
+    /// that moment. Not stored.
+    /// </summary>
+    [NotMapped]
+    internal bool KeepsSettingsInUse { get; set; }
+
+    /// <summary>
+    /// The store that owns the credentials in use, or null when they are the global ones. Use this, not
+    /// <see cref="StoreId"/>, to decide who may use the credentials or which account a saved card belongs to.
+    /// </summary>
+    [NotMapped]
+    public Guid? CredentialsStoreId => UsesGlobalConfiguration ? null : StoreId;
 
     /// <summary>
     /// Date this record was created.

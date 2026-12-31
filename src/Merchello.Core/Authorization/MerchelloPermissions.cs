@@ -44,6 +44,23 @@ public static class MerchelloPermissions
         public const string Write = "Merchello.Discounts.Write";
     }
 
+    /// <summary>
+    /// Gift cards are money, so changing them and seeing a full code are not part of <see cref="Discounts"/>.
+    /// Listing cards, with masked codes, needs <see cref="Discounts.Read"/>.
+    /// </summary>
+    public static class GiftCards
+    {
+        /// <summary>
+        /// Issue, reload, adjust, activate, suspend and cancel cards. The person who issues a card sees its code once.
+        /// </summary>
+        public const string Manage = "Merchello.GiftCards.Manage";
+
+        /// <summary>
+        /// Reveal the full code of a card. Every reveal is written to the audit trail.
+        /// </summary>
+        public const string ViewCodes = "Merchello.GiftCards.ViewCodes";
+    }
+
     public static class Customers
     {
         public const string Read = "Merchello.Customers.Read";
@@ -75,7 +92,7 @@ public static class MerchelloPermissions
     }
 
     /// <summary>
-    /// Complete ordered set of all 20 Merchello capability permission verbs.
+    /// Complete ordered set of all 22 Merchello capability permission verbs.
     /// </summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -89,6 +106,8 @@ public static class MerchelloPermissions
         Payments.Refund,
         Discounts.Read,
         Discounts.Write,
+        GiftCards.Manage,
+        GiftCards.ViewCodes,
         Customers.Read,
         Customers.Write,
         Customers.Export,

@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Fulfilment.Models;
@@ -24,6 +22,24 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     private ShipBobSettings? _settings;
     private ShipBobApiClient? _apiClient;
     private bool _disposed;
+
+    /// <summary>
+    /// Marks a request built by the webhook simulator: its payload is the whole story, so ShipBob is not asked.
+    /// Only read after the signature check, like the rest of the request.
+    /// </summary>
+    private const string SimulatedHeader = "x-merchello-simulated";
+
+    private const string TopicHeader = "x-webhook-topic";
+
+    /// <summary>
+    /// Topic header of ShipBob API versions 1.0 and 2.0.
+    /// </summary>
+    private const string LegacyTopicHeader = "shipbob-topic";
+
+    /// <summary>
+    /// ShipBob gives a webhook 15 seconds before it counts as failed.
+    /// </summary>
+    private static readonly TimeSpan WebhookLookupTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -79,7 +95,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             2. Navigate to **Settings** → **Integrations** → **Developer API**
             3. Create a new **Personal Access Token** (PAT)
             4. Copy the **Channel ID** from your account settings
-            5. For webhooks, copy the **Webhook Secret** from your webhook configuration
+            5. For webhooks, copy the **Webhook Secret** (`whsec_...`) from your webhook configuration, exactly as ShipBob shows it
 
             ### Required Permissions
 
@@ -92,7 +108,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             [ShipBob API Documentation](https://developer.shipbob.com)
             """,
         SupportsOrderSubmission = true,
+        RecognisesRepeatedOrders = true, // It refuses a second order with the same reference.
         SupportsOrderCancellation = true,
+        AccountSettingKeys = ["ChannelId"],
         SupportsWebhooks = true,
         SupportsPolling = true,
         SupportsProductSync = true,
@@ -134,7 +152,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                 FieldType = ConfigurationFieldType.Password,
                 IsRequired = false,
                 IsSensitive = true,
-                Description = "Secret for validating webhook signatures (optional but recommended)"
+                Description = "The secret ShipBob shows for your webhook, including the whsec_ part. Webhooks are refused without it."
             },
             new ProviderConfigurationField
             {
@@ -263,15 +281,12 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                     result.Error?.Type);
             }
 
-            var centers = result.Data;
-            var activeCenters = centers.Count(c => c.IsActive);
-
             return new FulfilmentConnectionTestResult
             {
                 Success = true,
                 ProviderVersion = _settings.ApiVersion,
                 AccountName = $"Channel {_settings.ChannelId}",
-                WarehouseCount = activeCenters
+                WarehouseCount = result.Data.Count
             };
         }
         catch (Exception ex)
@@ -292,7 +307,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         if (_apiClient == null || _settings == null || !_settings.IsValid)
         {
-            return FulfilmentOrderResult.Failed("ShipBob provider not configured");
+            return FulfilmentOrderResult.Refused("ShipBob provider not configured");
         }
 
         try
@@ -302,6 +317,28 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             _logger.LogDebug("Submitting order {OrderNumber} to ShipBob", request.OrderNumber);
 
             var result = await _apiClient.CreateOrderAsync(shipBobRequest, cancellationToken);
+            var isRefused = result.Error is { StatusCode: 400 or 401 or 403 or 404 or 429 } or { Type: "InvalidBaseUrl" };
+
+            if (result.Error?.StatusCode == 422)
+            {
+                // ShipBob already has an order with this reference: an earlier attempt arrived but its answer did not.
+                var existing = await _apiClient.GetOrdersByReferenceIdsAsync([shipBobRequest.ReferenceId], cancellationToken);
+                var existingOrder = existing.Data?.FirstOrDefault(o =>
+                    string.Equals(o.ReferenceId, shipBobRequest.ReferenceId, StringComparison.OrdinalIgnoreCase));
+                if (existingOrder != null && ShipBobOrderMapper.MapStatus(existingOrder, "").MappedStatus == OrderStatus.Cancelled)
+                {
+                    return FulfilmentOrderResult.Refused(
+                        "ShipBob already has this order and it was cancelled there. ShipBob does not accept the same order twice.",
+                        "OrderCancelledAtProvider");
+                }
+
+                if (existingOrder != null)
+                {
+                    result = new ShipBobApiResult<ShipBobOrderResponse> { Success = true, Data = existingOrder };
+                }
+
+                isRefused = existing.Success && existingOrder == null;
+            }
 
             if (!result.Success || result.Data == null)
             {
@@ -310,7 +347,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
                 return FulfilmentOrderResult.Failed(
                     result.Error?.GetDisplayMessage() ?? "Failed to create order",
-                    result.Error?.Type);
+                    result.Error?.Type) with { IsRefused = isRefused };
             }
 
             var response = result.Data;
@@ -373,7 +410,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             }
 
             // Cancel each shipment
-            var shipments = order.Shipments ?? [];
+            var shipments = (order.Shipments ?? [])
+                .Where(s => ShipBobStatusMapper.MapShipmentStatus(s.Status) != OrderStatus.Cancelled)
+                .ToList();
             var errors = new List<string>();
 
             foreach (var shipment in shipments)
@@ -409,8 +448,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         {
             ReferenceId = request.OrderId.ToString(),
             OrderNumber = request.OrderNumber,
-            ShippingMethod = request.ShippingServiceCode,
-            PurchaseDate = DateTime.UtcNow,
+            ShippingMethod = FirstText(request.ShippingServiceCode, _settings?.DefaultShippingMethod, "Standard"),
+            PurchaseDate = request.OrderDateUtc ?? DateTime.UtcNow,
+            RequestedDeliveryDate = request.RequestedDeliveryDate,
             FulfillmentCenterId = _settings?.DefaultFulfillmentCenterId,
             GiftMessage = request.IsGift ? request.GiftMessage : null,
             Recipient = new ShipBobRecipient
@@ -431,7 +471,8 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             },
             Products = request.LineItems.Select(li => new ShipBobOrderProduct
             {
-                ReferenceId = li.LineItemId.ToString(),
+                // ShipBob finds the product by this reference and creates a new one when it matches nothing.
+                ReferenceId = FirstText(li.Sku) ?? li.LineItemId.ToString(),
                 Sku = li.Sku,
                 Name = li.Name,
                 Quantity = li.Quantity,
@@ -441,6 +482,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             Tags = BuildOrderTags(request)
         };
     }
+
+    private static string? FirstText(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
 
     private static IReadOnlyList<ShipBobTag>? BuildOrderTags(FulfilmentOrderRequest request)
     {
@@ -582,110 +626,32 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             var body = await reader.ReadToEndAsync(cancellationToken);
             request.Body.Position = 0;
 
-            var payload = JsonSerializer.Deserialize<ShipBobWebhookPayload>(body, JsonOptions);
-
-            if (payload?.Data == null)
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new FulfilmentWebhookResult
-                {
-                    Success = false,
-                    ErrorMessage = "Invalid webhook payload"
-                };
+                return FailedWebhook("Invalid webhook payload");
             }
 
-            var topic = request.Headers["x-webhook-topic"].FirstOrDefault() ?? payload.Topic;
-            var eventType = ShipBobStatusMapper.MapWebhookTopic(topic);
+            var topic = FirstText(
+                request.Headers[TopicHeader].FirstOrDefault(),
+                request.Headers[LegacyTopicHeader].FirstOrDefault(),
+                GetText(document.RootElement, "topic"));
+            var mappedTopic = ShipBobStatusMapper.MapWebhookTopic(topic);
+            var eventType = mappedTopic == "unknown" && topic != null ? topic : mappedTopic;
 
             _logger.LogDebug("Processing ShipBob webhook: {Topic} ({EventType})", topic, eventType);
 
-            var statusUpdates = new List<FulfilmentStatusUpdate>();
-            var shipmentUpdates = new List<FulfilmentShipmentUpdate>();
-
-            // Resolve provider reference to the value persisted on Merchello orders.
-            // Prefer ShipBob order ID, then external reference ID, then fallback ID.
-            var providerReference = payload.Data.OrderId?.ToString();
-            var externalReferenceId = payload.Data.ReferenceId;
-            if (string.IsNullOrWhiteSpace(providerReference))
+            if (IsNotAboutOrders(topic))
             {
-                providerReference = externalReferenceId;
-            }
-            if (string.IsNullOrWhiteSpace(providerReference))
-            {
-                providerReference = payload.Data.Id?.ToString();
+                return new FulfilmentWebhookResult { Success = true, EventType = eventType };
             }
 
-            if (string.IsNullOrWhiteSpace(providerReference))
+            if (request.Headers.ContainsKey(SimulatedHeader))
             {
-                return new FulfilmentWebhookResult
-                {
-                    Success = false,
-                    ErrorMessage = "Missing order reference in webhook"
-                };
+                return MapSimulatedWebhook(body, topic, eventType);
             }
 
-            // Create status update
-            var mappedStatus = ShipBobStatusMapper.MapWebhookTopicToStatus(topic);
-            var providerStatus = payload.Data.Status ?? eventType;
-
-            statusUpdates.Add(new FulfilmentStatusUpdate
-            {
-                ProviderReference = providerReference,
-                ProviderStatus = providerStatus,
-                MappedStatus = mappedStatus,
-                StatusDate = payload.Data.UpdatedDate ?? DateTime.UtcNow,
-                ErrorMessage = payload.Data.Exception?.Message,
-                ExtendedData = string.IsNullOrWhiteSpace(externalReferenceId)
-                    ? []
-                    : new Dictionary<string, object>
-                    {
-                        ["ShipBobReferenceId"] = externalReferenceId
-                    }
-            });
-
-            // Process shipment data if present
-            var shipments = GetShipmentsFromPayload(payload.Data);
-            foreach (var shipment in shipments)
-            {
-                if (shipment.Tracking != null)
-                {
-                    var items = shipment.Products?.Select(p => new FulfilmentShippedItem
-                    {
-                        Sku = p.Sku ?? "",
-                        QuantityShipped = p.Quantity
-                    }).ToList();
-
-                    var shipmentMappedStatus = ShipBobStatusMapper.MapShipmentStatus(shipment.Status);
-                    var shippedDate = shipment.Tracking.ShippingDate ?? shipment.ActualFulfillmentDate;
-                    if (!shippedDate.HasValue &&
-                        (mappedStatus is OrderStatus.Shipped or OrderStatus.Completed ||
-                         shipmentMappedStatus is OrderStatus.Shipped or OrderStatus.Completed))
-                    {
-                        shippedDate = payload.Data.UpdatedDate ?? DateTime.UtcNow;
-                    }
-
-                    shipmentUpdates.Add(new FulfilmentShipmentUpdate
-                    {
-                        ProviderReference = providerReference,
-                        ProviderShipmentId = shipment.Id.ToString(),
-                        TrackingNumber = shipment.Tracking.TrackingNumber,
-                        TrackingUrl = shipment.Tracking.TrackingUrl,
-                        Carrier = shipment.Tracking.Carrier,
-                        ShippedDate = shippedDate,
-                        Items = items
-                    });
-                }
-            }
-
-            _logger.LogInformation("Processed ShipBob webhook {Topic} for order {ProviderReference}: {StatusUpdates} status, {ShipmentUpdates} shipments",
-                topic, providerReference, statusUpdates.Count, shipmentUpdates.Count);
-
-            return new FulfilmentWebhookResult
-            {
-                Success = true,
-                EventType = eventType,
-                StatusUpdates = statusUpdates,
-                ShipmentUpdates = shipmentUpdates
-            };
+            return await ReadOrderForWebhookAsync(document.RootElement, topic, eventType, cancellationToken);
         }
         catch (JsonException ex)
         {
@@ -707,21 +673,202 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         }
     }
 
-    private static IReadOnlyList<ShipBobWebhookShipment> GetShipmentsFromPayload(ShipBobWebhookData data)
+    private static FulfilmentWebhookResult FailedWebhook(string error) => new() { Success = false, ErrorMessage = error };
+
+    /// <summary>
+    /// Returns, receiving and billing events carry nothing that Merchello records. They are accepted, because ShipBob
+    /// switches off a webhook that keeps failing.
+    /// </summary>
+    private static bool IsNotAboutOrders(string? topic) =>
+        topic != null &&
+        (topic.StartsWith("return.", StringComparison.OrdinalIgnoreCase) ||
+         topic.StartsWith("wro.", StringComparison.OrdinalIgnoreCase) ||
+         topic.StartsWith("billing.", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Uses the event as a signal and asks ShipBob for the order. An event tells about one parcel, may arrive late, twice or
+    /// out of order, and its payload is not documented. The order has the current state of every parcel.
+    /// </summary>
+    private async Task<FulfilmentWebhookResult> ReadOrderForWebhookAsync(
+        JsonElement payload,
+        string? topic,
+        string eventType,
+        CancellationToken cancellationToken)
     {
-        var result = new List<ShipBobWebhookShipment>();
-
-        if (data.Shipment != null)
+        if (_apiClient == null)
         {
-            result.Add(data.Shipment);
+            return FailedWebhook("ShipBob provider not configured");
         }
 
-        if (data.Shipments != null)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(WebhookLookupTimeout);
+
+        try
         {
-            result.AddRange(data.Shipments);
+            var lookup = await FindOrderAsync(_apiClient, payload, topic, timeout.Token);
+            if (lookup == null)
+            {
+                return FailedWebhook("Missing order reference in webhook");
+            }
+
+            if (lookup.Error?.StatusCode == 404)
+            {
+                _logger.LogInformation("ShipBob webhook {Topic} is about an order that ShipBob does not have", topic);
+                return new FulfilmentWebhookResult { Success = true, EventType = eventType };
+            }
+
+            if (!lookup.Success || lookup.Data == null)
+            {
+                return FailedWebhook($"Could not read the order from ShipBob: {lookup.ErrorMessage}");
+            }
+
+            var order = lookup.Data;
+            if (!Guid.TryParse(order.ReferenceId, out _))
+            {
+                _logger.LogDebug("ShipBob order {ShipBobOrderId} did not come from Merchello; webhook {Topic} ignored", order.Id, topic);
+                return new FulfilmentWebhookResult { Success = true, EventType = eventType };
+            }
+
+            var providerReference = order.Id.ToString(CultureInfo.InvariantCulture);
+            var shipmentUpdates = ShipBobOrderMapper.MapShipmentsTogether(order, providerReference);
+
+            _logger.LogInformation("Processed ShipBob webhook {Topic} for order {ProviderReference}: {ShipmentUpdates} parcels",
+                topic, providerReference, shipmentUpdates.Sum(update => 1 + (update.OtherShipments?.Count ?? 0)));
+
+            return new FulfilmentWebhookResult
+            {
+                Success = true,
+                EventType = eventType,
+                StatusUpdates = [ShipBobOrderMapper.MapStatus(order, providerReference)],
+                ShipmentUpdates = shipmentUpdates
+            };
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return FailedWebhook("ShipBob did not return the order in time");
+        }
+    }
+
+    /// <summary>
+    /// Finds the order an event is about, or null when the payload names no order.
+    /// </summary>
+    private static async Task<ShipBobApiResult<ShipBobOrderResponse>?> FindOrderAsync(
+        ShipBobApiClient apiClient,
+        JsonElement payload,
+        string? topic,
+        CancellationToken cancellationToken)
+    {
+        var data = GetObject(payload, "data") ?? payload;
+        var parcel = GetObject(data, "shipment");
+
+        var orderId = GetId(data, "order_id") ??
+                      (parcel is { } p ? GetId(p, "order_id") : null) ??
+                      (GetObject(data, "order") is { } o ? GetId(o, "id") : null);
+        var id = GetId(data, "id");
+        var isParcelTopic = topic?.Contains("shipment", StringComparison.OrdinalIgnoreCase) == true;
+        if (orderId == null && !isParcelTopic)
+        {
+            orderId = id;
         }
 
-        return result;
+        if (orderId is { } knownOrderId)
+        {
+            return await apiClient.GetOrderAsync(knownOrderId, cancellationToken);
+        }
+
+        if (GetText(data, "reference_id") is { } referenceId)
+        {
+            var orders = await apiClient.GetOrdersByReferenceIdsAsync([referenceId], cancellationToken);
+            var match = orders.Data?.FirstOrDefault(x => string.Equals(x.ReferenceId, referenceId, StringComparison.OrdinalIgnoreCase));
+            return new ShipBobApiResult<ShipBobOrderResponse>
+            {
+                Success = match != null,
+                Data = match,
+                Error = match != null ? null : orders.Error ?? new ShipBobApiError { StatusCode = 404, Message = "Order not found" }
+            };
+        }
+
+        var parcelId = (parcel is { } onlyParcel ? GetId(onlyParcel, "id") : null) ?? id;
+        if (parcelId == null)
+        {
+            return null;
+        }
+
+        var shipment = await apiClient.GetShipmentAsync(parcelId.Value, cancellationToken);
+        return shipment.Data?.OrderId is { } parcelOrderId
+            ? await apiClient.GetOrderAsync(parcelOrderId, cancellationToken)
+            : new ShipBobApiResult<ShipBobOrderResponse>
+            {
+                Success = false,
+                Error = shipment.Error ?? new ShipBobApiError { Message = "ShipBob returned the shipment without its order" }
+            };
+    }
+
+    private static JsonElement? GetObject(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? value : null;
+
+    private static string? GetText(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.String or JsonValueKind.Number
+            ? FirstText(value.ToString())
+            : null;
+
+    private static int? GetId(JsonElement element, string name) =>
+        int.TryParse(GetText(element, name), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
+
+    /// <summary>
+    /// Maps a simulator payload without asking ShipBob, as if the order had only the parcel in the payload.
+    /// </summary>
+    private static FulfilmentWebhookResult MapSimulatedWebhook(string body, string? topic, string eventType)
+    {
+        var data = JsonSerializer.Deserialize<ShipBobWebhookPayload>(body, JsonOptions)?.Data;
+        if (data == null)
+        {
+            return FailedWebhook("Invalid webhook payload");
+        }
+
+        var providerReference = FirstText(
+            data.OrderId?.ToString(CultureInfo.InvariantCulture),
+            data.ReferenceId,
+            data.Id?.ToString(CultureInfo.InvariantCulture));
+        if (providerReference == null)
+        {
+            return FailedWebhook("Missing order reference in webhook");
+        }
+
+        var parcels = (data.Shipment == null ? [] : new[] { data.Shipment })
+            .Concat(data.Shipments ?? [])
+            .Select(s => new ShipBobShipment
+            {
+                Id = s.Id,
+                OrderId = s.OrderId,
+                Status = s.Status ?? data.Status ?? eventType,
+                StatusDetails = s.StatusDetails,
+                Tracking = s.Tracking,
+                Products = s.Products,
+                ActualFulfillmentDate = s.ActualFulfillmentDate,
+                LastUpdatedAt = s.LastUpdatedAt ?? data.UpdatedDate
+            })
+            .ToList();
+        var order = new ShipBobOrderResponse
+        {
+            ReferenceId = data.ReferenceId,
+            Status = data.Status ?? eventType,
+            Shipments = parcels
+        };
+        var status = ShipBobOrderMapper.MapStatus(order, providerReference);
+
+        // A cancelled parcel says nothing about the rest of the order, which the simulator does not know.
+        var isParcelCancellation = ShipBobStatusMapper.MapWebhookTopic(topic) == "cancelled";
+
+        return new FulfilmentWebhookResult
+        {
+            Success = true,
+            EventType = eventType,
+            StatusUpdates = isParcelCancellation
+                ? []
+                : [status with { ErrorMessage = FirstText(data.Exception?.Message, status.ErrorMessage) }],
+            ShipmentUpdates = ShipBobOrderMapper.MapShipmentsTogether(order, providerReference)
+        };
     }
 
     /// <inheritdoc />
@@ -730,11 +877,12 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         IReadOnlyList<FulfilmentWebhookEventTemplate> templates =
         [
-            new() { EventType = "order.shipped", DisplayName = "Order Shipped", Description = "Order status updated to shipped with tracking details." },
-            new() { EventType = "order.shipment.delivered", DisplayName = "Shipment Delivered", Description = "Shipment delivered and order completed." },
-            new() { EventType = "order.shipment.cancelled", DisplayName = "Shipment Cancelled", Description = "Shipment cancelled and order marked cancelled." },
-            new() { EventType = "order.shipment.exception", DisplayName = "Shipment Exception", Description = "Shipment encountered an exception and order placed on hold." },
-            new() { EventType = "order.shipment.on_hold", DisplayName = "Shipment On Hold", Description = "Shipment placed on hold." }
+            new() { EventType = "order.shipped", DisplayName = "Order Shipped", Description = "A parcel left ShipBob. Its shipment and tracking are added to the order." },
+            new() { EventType = "order.delivered", DisplayName = "Order Delivered", Description = "The order was delivered and is completed." },
+            new() { EventType = "order.shipment.delivered", DisplayName = "Shipment Delivered", Description = "A parcel was delivered. The order is completed when all of its parcels are." },
+            new() { EventType = "order.shipment.cancelled", DisplayName = "Shipment Cancelled", Description = "One parcel was cancelled. Only that shipment is cancelled; the order keeps its status." },
+            new() { EventType = "order.shipment.exception", DisplayName = "Shipment Exception", Description = "A parcel cannot be fulfilled and the order is placed on hold." },
+            new() { EventType = "order.shipment.on_hold", DisplayName = "Shipment On Hold", Description = "A parcel was placed on hold at ShipBob and so was the order." }
         ];
 
         return ValueTask.FromResult(templates);
@@ -749,7 +897,8 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         {
             var customHeaders = new Dictionary<string, string>
             {
-                ["x-webhook-topic"] = request.EventType
+                [TopicHeader] = request.EventType,
+                [SimulatedHeader] = "true"
             };
             return ValueTask.FromResult((request.CustomPayload, (IDictionary<string, string>)customHeaders));
         }
@@ -815,16 +964,20 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["x-webhook-topic"] = topic,
+            [TopicHeader] = topic,
+            [SimulatedHeader] = "true",
             [ShipBobWebhookValidator.MessageIdHeader] = messageId,
             [ShipBobWebhookValidator.TimestampHeader] = timestamp.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(_settings?.WebhookSecret))
         {
-            var signedPayload = $"{messageId}.{timestamp}.{payload}";
-            var signature = ComputeHmacSha256(signedPayload, _settings.WebhookSecret);
-            headers[ShipBobWebhookValidator.SignatureHeader] = $"v1,{signature}";
+            var signature = ShipBobWebhookSignature.Compute(
+                messageId,
+                timestamp.ToString(CultureInfo.InvariantCulture),
+                payload,
+                ShipBobWebhookSignature.GetKeys(_settings.WebhookSecret)[0]);
+            headers[ShipBobWebhookValidator.SignatureHeader] = $"v1,{Convert.ToBase64String(signature)}";
         }
         else
         {
@@ -832,16 +985,6 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         }
 
         return ValueTask.FromResult((payload, (IDictionary<string, string>)headers));
-    }
-
-    private static string ComputeHmacSha256(string payload, string secret)
-    {
-        var keyBytes = Encoding.UTF8.GetBytes(secret);
-        var payloadBytes = Encoding.UTF8.GetBytes(payload);
-
-        using var hmac = new HMACSHA256(keyBytes);
-        var hashBytes = hmac.ComputeHash(payloadBytes);
-        return Convert.ToBase64String(hashBytes);
     }
 
     #endregion
@@ -871,47 +1014,50 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             return updates;
         }
 
-        var referenceIdFallback = new List<string>();
-
         try
         {
+            // Merchello stores ShipBob's own order ID. Anything else is a reference ID.
+            var orderIds = new List<int>();
+            var referenceIds = new List<string>();
             foreach (var providerReference in references)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (!int.TryParse(providerReference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var orderId))
+                if (int.TryParse(providerReference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var orderId))
                 {
-                    referenceIdFallback.Add(providerReference);
-                    continue;
+                    orderIds.Add(orderId);
                 }
-
-                var orderResult = await _apiClient.GetOrderAsync(orderId, cancellationToken);
-                if (!orderResult.Success || orderResult.Data == null)
+                else
                 {
-                    _logger.LogWarning(
-                        "Failed to poll ShipBob order by ID {OrderId}: {Error}",
-                        orderId,
-                        orderResult.ErrorMessage);
-                    continue;
+                    referenceIds.Add(providerReference);
                 }
-
-                updates.Add(MapStatusUpdate(orderResult.Data, providerReference));
             }
 
-            if (referenceIdFallback.Count > 0)
+            if (orderIds.Count > 0)
             {
-                var fallbackResult = await _apiClient.GetOrdersByReferenceIdsAsync(referenceIdFallback, cancellationToken);
-
-                if (!fallbackResult.Success || fallbackResult.Data == null)
+                var byId = await _apiClient.GetOrdersByIdsAsync(orderIds, cancellationToken);
+                if (!byId.Success)
                 {
-                    _logger.LogWarning("Failed to poll ShipBob orders by reference IDs: {Error}", fallbackResult.ErrorMessage);
-                    return updates;
+                    _logger.LogWarning("Failed to poll ShipBob orders by ID: {Error}", byId.ErrorMessage);
                 }
 
-                foreach (var order in fallbackResult.Data)
+                foreach (var order in byId.Data ?? [])
                 {
-                    var providerReference = order.ReferenceId ?? order.Id.ToString(CultureInfo.InvariantCulture);
-                    updates.Add(MapStatusUpdate(order, providerReference));
+                    updates.Add(ShipBobOrderMapper.MapStatus(order, order.Id.ToString(CultureInfo.InvariantCulture)));
+                }
+            }
+
+            if (referenceIds.Count > 0)
+            {
+                var byReference = await _apiClient.GetOrdersByReferenceIdsAsync(referenceIds, cancellationToken);
+                if (!byReference.Success)
+                {
+                    _logger.LogWarning("Failed to poll ShipBob orders by reference IDs: {Error}", byReference.ErrorMessage);
+                }
+
+                foreach (var order in byReference.Data ?? [])
+                {
+                    updates.Add(ShipBobOrderMapper.MapStatus(
+                        order,
+                        order.ReferenceId ?? order.Id.ToString(CultureInfo.InvariantCulture)));
                 }
             }
 
@@ -923,67 +1069,6 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         }
 
         return updates;
-    }
-
-    private static FulfilmentStatusUpdate MapStatusUpdate(ShipBobOrderResponse order, string providerReference)
-    {
-        var status = order.Status ?? "Processing";
-        var mappedStatus = ShipBobStatusMapper.MapOrderStatus(status);
-
-        if (order.Shipments is { Count: > 0 })
-        {
-            var shipmentStatuses = order.Shipments
-                .Select(s => (
-                    Shipment: s,
-                    Mapped: ShipBobStatusMapper.MapShipmentStatus(s.Status, s.StatusDetails?.FirstOrDefault()?.Id)))
-                .ToList();
-
-            var activeShipments = shipmentStatuses
-                .Where(x => x.Mapped != OrderStatus.Cancelled)
-                .ToList();
-
-            if (activeShipments.Count == 0)
-            {
-                mappedStatus = OrderStatus.Cancelled;
-            }
-            else if (activeShipments.All(x => x.Mapped == OrderStatus.Completed))
-            {
-                mappedStatus = OrderStatus.Completed;
-            }
-            else if (activeShipments.Any(x => x.Mapped == OrderStatus.OnHold))
-            {
-                mappedStatus = OrderStatus.OnHold;
-            }
-            else if (activeShipments.All(x => x.Mapped is OrderStatus.Shipped or OrderStatus.Completed))
-            {
-                mappedStatus = OrderStatus.Shipped;
-            }
-            else if (activeShipments.Any(x => x.Mapped is OrderStatus.Shipped or OrderStatus.Completed or OrderStatus.PartiallyShipped))
-            {
-                mappedStatus = OrderStatus.PartiallyShipped;
-            }
-            else
-            {
-                var latestActive = activeShipments
-                    .OrderByDescending(x => x.Shipment.LastUpdatedAt ?? x.Shipment.CreatedDate)
-                    .First();
-                mappedStatus = latestActive.Mapped;
-            }
-        }
-
-        return new FulfilmentStatusUpdate
-        {
-            ProviderReference = providerReference,
-            ProviderStatus = status,
-            MappedStatus = mappedStatus,
-            StatusDate = DateTime.UtcNow,
-            ExtendedData = string.IsNullOrWhiteSpace(order.ReferenceId)
-                ? []
-                : new Dictionary<string, object>
-                {
-                    ["ShipBobReferenceId"] = order.ReferenceId
-                }
-        };
     }
 
     #endregion
@@ -1017,50 +1102,33 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
             try
             {
-                var request = new ShipBobProductRequest
+                var lookup = await _apiClient.GetProductsBySkusAsync([product.Sku], cancellationToken);
+                if (!lookup.Success)
                 {
-                    Name = product.Name,
-                    Sku = product.Sku,
-                    Barcode = product.Barcode,
-                    ReferenceId = product.ProductId.ToString(),
-                    UnitPrice = product.Cost
-                };
+                    // Not knowing is not the same as not there: creating it could duplicate the product.
+                    failed++;
+                    errors.Add($"{product.Sku}: {lookup.ErrorMessage}");
+                    continue;
+                }
 
-                // Try to find existing product first
-                var existingResult = await _apiClient.GetProductsBySkusAsync([product.Sku], cancellationToken);
+                // ShipBob's filter can return products whose SKU only looks similar.
+                var (existing, variant) = (lookup.Data ?? [])
+                    .SelectMany(p => (p.Variants ?? []).Select(v => (Product: p, Variant: v)))
+                    .FirstOrDefault(x => string.Equals(x.Variant.Sku?.Trim(), product.Sku.Trim(), StringComparison.OrdinalIgnoreCase));
 
-                if (existingResult.Success && existingResult.Data?.Count > 0)
+                var result = existing == null
+                    ? await _apiClient.CreateProductAsync(MapToNewProduct(product), cancellationToken)
+                    : await _apiClient.UpdateProductAsync(existing.Id, MapToProductUpdate(product, existing, variant), cancellationToken);
+
+                if (result.Success)
                 {
-                    // Update existing
-                    var existing = existingResult.Data[0];
-                    var updateResult = await _apiClient.UpdateProductAsync(existing.Id, request, cancellationToken);
-
-                    if (updateResult.Success)
-                    {
-                        succeeded++;
-                        _logger.LogDebug("Updated product {Sku} in ShipBob", product.Sku);
-                    }
-                    else
-                    {
-                        failed++;
-                        errors.Add($"{product.Sku}: {updateResult.ErrorMessage}");
-                    }
+                    succeeded++;
+                    _logger.LogDebug("Synced product {Sku} to ShipBob", product.Sku);
                 }
                 else
                 {
-                    // Create new
-                    var createResult = await _apiClient.CreateProductAsync(request, cancellationToken);
-
-                    if (createResult.Success)
-                    {
-                        succeeded++;
-                        _logger.LogDebug("Created product {Sku} in ShipBob", product.Sku);
-                    }
-                    else
-                    {
-                        failed++;
-                        errors.Add($"{product.Sku}: {createResult.ErrorMessage}");
-                    }
+                    failed++;
+                    errors.Add($"{product.Sku}: {result.ErrorMessage}");
                 }
             }
             catch (Exception ex)
@@ -1084,6 +1152,48 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         };
     }
 
+    private static ShipBobProductRequest MapToNewProduct(FulfilmentProduct product) => new()
+    {
+        Name = product.Name,
+        Variants =
+        [
+            new ShipBobProductVariantRequest
+            {
+                Sku = product.Sku,
+                Name = product.Name,
+                Barcodes = string.IsNullOrWhiteSpace(product.Barcode) ? null : [new ShipBobBarcode { Value = product.Barcode }]
+            }
+        ]
+    };
+
+    private static ShipBobProductRequest MapToProductUpdate(
+        FulfilmentProduct product,
+        ShipBobProductResponse existing,
+        ShipBobVariant variant)
+    {
+        // The list replaces the one at ShipBob, so barcodes added there are sent back with ours.
+        var barcodes = variant.Barcodes?.Select(b => b.Value).Where(value => !string.IsNullOrWhiteSpace(value)).ToList() ?? [];
+        var isNewBarcode = !string.IsNullOrWhiteSpace(product.Barcode) &&
+                           !barcodes.Contains(product.Barcode, StringComparer.OrdinalIgnoreCase);
+
+        return new ShipBobProductRequest
+        {
+            // A product with several variants keeps its own name; ours is the name of one variant.
+            Name = existing.Variants is { Count: > 1 } && !string.IsNullOrWhiteSpace(existing.Name) ? existing.Name : product.Name,
+            Variants =
+            [
+                new ShipBobProductVariantRequest
+                {
+                    Id = variant.Id,
+                    Name = product.Name,
+                    Barcodes = isNewBarcode
+                        ? [.. barcodes.Append(product.Barcode).Select(value => new ShipBobBarcode { Value = value })]
+                        : null
+                }
+            ]
+        };
+    }
+
     #endregion
 
     #region Inventory Sync
@@ -1094,62 +1204,51 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         if (_apiClient == null || _settings == null || !_settings.IsValid)
         {
-            _logger.LogWarning("Cannot get ShipBob inventory: provider not configured");
-            return [];
+            throw new InvalidOperationException("The ShipBob inventory was not read, because ShipBob is not set up.");
         }
 
-        try
+        var result = await _apiClient.GetInventoryLevelsAsync(cancellationToken: cancellationToken);
+        if (!result.Success || result.Data == null)
         {
-            var result = await _apiClient.GetInventoryLevelsAsync(cancellationToken: cancellationToken);
+            throw new InvalidOperationException($"The ShipBob inventory could not be read. {result.ErrorMessage}".TrimEnd());
+        }
 
-            if (!result.Success || result.Data == null)
+        var levels = new List<FulfilmentInventoryLevel>();
+
+        foreach (var item in result.Data)
+        {
+            // If there are fulfillment center quantities, create one level per center
+            if (item.FulfillmentCenterQuantities?.Count > 0)
             {
-                _logger.LogWarning("Failed to get ShipBob inventory: {Error}", result.ErrorMessage);
-                return [];
-            }
-
-            var levels = new List<FulfilmentInventoryLevel>();
-
-            foreach (var item in result.Data)
-            {
-                // If there are fulfillment center quantities, create one level per center
-                if (item.FulfillmentCenterQuantities?.Count > 0)
+                foreach (var fcQuantity in item.FulfillmentCenterQuantities)
                 {
-                    foreach (var fcQuantity in item.FulfillmentCenterQuantities)
-                    {
-                        levels.Add(new FulfilmentInventoryLevel
-                        {
-                            Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
-                            WarehouseCode = fcQuantity.Name ?? fcQuantity.Id.ToString(),
-                            AvailableQuantity = fcQuantity.FulfillableQuantity,
-                            ReservedQuantity = fcQuantity.CommittedQuantity,
-                            IncomingQuantity = fcQuantity.AwaitingQuantity,
-                            LastUpdated = DateTime.UtcNow
-                        });
-                    }
-                }
-                else
-                {
-                    // Total quantities only
                     levels.Add(new FulfilmentInventoryLevel
                     {
                         Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
-                        AvailableQuantity = item.TotalFulfillableQuantity,
-                        ReservedQuantity = item.TotalCommittedQuantity,
-                        IncomingQuantity = item.TotalAwaitingQuantity,
+                        WarehouseCode = fcQuantity.Name ?? fcQuantity.Id.ToString(),
+                        AvailableQuantity = fcQuantity.FulfillableQuantity,
+                        ReservedQuantity = fcQuantity.CommittedQuantity,
+                        IncomingQuantity = fcQuantity.AwaitingQuantity,
                         LastUpdated = DateTime.UtcNow
                     });
                 }
             }
+            else
+            {
+                // Total quantities only
+                levels.Add(new FulfilmentInventoryLevel
+                {
+                    Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
+                    AvailableQuantity = item.TotalFulfillableQuantity,
+                    ReservedQuantity = item.TotalCommittedQuantity,
+                    IncomingQuantity = item.TotalAwaitingQuantity,
+                    LastUpdated = DateTime.UtcNow
+                });
+            }
+        }
 
-            _logger.LogDebug("Retrieved {Count} inventory levels from ShipBob", levels.Count);
-            return levels;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error getting ShipBob inventory levels");
-            return [];
-        }
+        _logger.LogDebug("Retrieved {Count} inventory levels from ShipBob", levels.Count);
+        return levels;
     }
 
     #endregion

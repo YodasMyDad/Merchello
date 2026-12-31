@@ -42,7 +42,7 @@ public sealed class InvoicePaidTrigger(TriggerInfrastructure infrastructure)
         };
 
         // Deterministic per-invoice idempotency key prevents double-firing across payment/capture transitions.
-        yield return CreateTriggerEvent(notification, output, notification.InvoiceId);
+        yield return CreateTriggerEvent(notification, output, notification.InvoiceId, notification.SettlingPaymentId);
     }
 
     protected override bool CanHandle(InvoicePaidTriggerOutput output, InvoicePaidTriggerSettings? settings)

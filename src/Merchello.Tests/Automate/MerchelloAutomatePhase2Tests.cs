@@ -239,7 +239,7 @@ public class MerchelloAutomatePhase2Tests
 
         result.Status.ShouldBe(ActionResultStatus.Failed);
         result.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
-        result.Exception?.Message.ShouldNotBeNull().ShouldContain("AllowFinancialMutations");
+        result.Exception.ShouldNotBeNull().Message.ShouldContain("AllowFinancialMutations");
     }
 
     [Fact]
@@ -267,14 +267,14 @@ public class MerchelloAutomatePhase2Tests
             .WithSettings(new ProcessRefundActionSettings
             {
                 PaymentId = paymentId.ToString(),
-                Amount = 200m,
+                Amount = "200",
                 Reason = "Customer requested refund"
             })
             .ExecuteAsync();
 
         denied.Status.ShouldBe(ActionResultStatus.Failed);
         denied.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
-        denied.Exception?.Message.ShouldNotBeNull().ShouldContain("exceeds your refund cap");
+        denied.Exception.ShouldNotBeNull().Message.ShouldContain("exceeds your refund cap");
         paymentService.Verify(
             p => p.ProcessRefundAsync(It.IsAny<ProcessRefundParameters>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -306,7 +306,7 @@ public class MerchelloAutomatePhase2Tests
             .WithSettings(new ProcessRefundActionSettings
             {
                 PaymentId = paymentId.ToString(),
-                Amount = 25m,
+                Amount = "25",
                 Reason = "Damaged item partial refund"
             })
             .ExecuteAsync();
@@ -354,7 +354,7 @@ public class MerchelloAutomatePhase2Tests
 
         var captureResult = await ActionTestHarness.For<CapturePaymentAction>()
             .WithService(paymentService.Object)
-            .WithSettings(new CapturePaymentActionSettings { PaymentId = paymentId.ToString(), Amount = 120m })
+            .WithSettings(new CapturePaymentActionSettings { PaymentId = paymentId.ToString(), Amount = "120" })
             .ExecuteAsync();
 
         captureResult.Status.ShouldBe(ActionResultStatus.Success);
@@ -520,7 +520,7 @@ public class MerchelloAutomatePhase2Tests
 
         var regen = await ActionTestHarness.For<RegenerateDownloadLinksAction>()
             .WithService(digitalService.Object)
-            .WithSettings(new RegenerateDownloadLinksActionSettings { InvoiceId = invoiceId.ToString(), NewExpiryDays = 7 })
+            .WithSettings(new RegenerateDownloadLinksActionSettings { InvoiceId = invoiceId.ToString(), NewExpiryDays = "7" })
             .ExecuteAsync();
 
         regen.Status.ShouldBe(ActionResultStatus.Success);

@@ -624,17 +624,10 @@ public class AuditTrailService(
         var storeName = "Merchello";
         if (storeSettingsService != null)
         {
-            try
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.Name))
             {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.Name))
-                {
-                    storeName = runtime.Merchello.Store.Name;
-                }
-            }
-            catch
-            {
-                // Keep default title
+                storeName = runtime.Merchello.Store.Name;
             }
         }
 

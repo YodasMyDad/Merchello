@@ -299,8 +299,8 @@ public class AuditBatchB07GdprAndCustomerLifecycleTests : IClassFixture<ServiceT
         await using var verifyDb = _fixture.CreateDbContext();
 
         var reloadedInvoice = await verifyDb.Invoices.AsNoTracking().FirstAsync(i => i.Id == invoice.Id);
-        reloadedInvoice.ExtendedData["TaxProviderAlias"]?.ToString().ShouldBe("avalara");
-        reloadedInvoice.ExtendedData["TaxProviderTransactionId"]?.ToString().ShouldBe("tx_avalara_keep_123");
+        reloadedInvoice.ExtendedData["TaxProviderAlias"].ShouldNotBeNull().ToString().ShouldBe("avalara");
+        reloadedInvoice.ExtendedData["TaxProviderTransactionId"].ShouldNotBeNull().ToString().ShouldBe("tx_avalara_keep_123");
         (reloadedInvoice.ExtendedData["CustomMerchantMemo"]?.ToString() ?? string.Empty).ShouldNotContain(oldMergedEmail);
         (reloadedInvoice.ExtendedData["CustomMerchantMemo"]?.ToString() ?? string.Empty).ShouldNotContain(fullName);
 

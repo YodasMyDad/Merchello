@@ -42,4 +42,14 @@ public class InitializeCheckoutParameters
     /// When provided, these selections are validated and used instead of auto-selecting cheapest.
     /// </summary>
     public Dictionary<string, string>? PreviousShippingSelections { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Email"/> is the address of the signed-in member, and not one that somebody typed.
+    /// </summary>
+    public bool IsEmailOfMember { get; init; }
+
+    /// <summary>
+    /// Works out what the page shows without saving the basket. Set it to show a checkout that somebody else may still pay.
+    /// </summary>
+    public bool IsPreview { get; init; }
 }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Data.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Providers.Interfaces;
@@ -10,6 +11,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -36,7 +38,23 @@ public class ReviewInvitationJob(
     private static readonly TimeSpan InitialDelay = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(10);
     private const int BatchSize = 50;
+
+    // As written by EmailNotificationHandler
+    private const string EmailEntityType = "ReviewInvitation";
+
     private const int MaxAttempts = 3;
+
+    // AttemptCount goes on after the first e-mail, which took one to three of these
+    private const int MaxReminderAttempts = 6;
+
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromDays(60);
+    private static readonly TimeSpan ReminderCatchUpTime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan OnHoldWait = TimeSpan.FromDays(1);
+
+    // A server that stopped while sending leaves the invitation claimed for this long
+    private static readonly TimeSpan SendLease = TimeSpan.FromMinutes(30);
+
+    private static readonly TimeSpan[] ReminderRetryWaits = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -133,6 +151,9 @@ public class ReviewInvitationJob(
 
         var now = DateTime.UtcNow;
         var reminderCutoff = now.AddDays(-Math.Clamp(reviewSettings.ReminderDelayDays, 1, 90));
+        // The link of the first e-mail can expire before a reminder with a long delay is due. Older invitations get none, so that
+        // switching reminders on does not send one for every old order.
+        var reminderCatchUp = reminderCutoff.Subtract(ReminderCatchUpTime);
         var storeName = !string.IsNullOrWhiteSpace(runtimeSettings.Merchello.Store?.Name)
             ? runtimeSettings.Merchello.Store.Name
             : "Store";
@@ -149,7 +170,7 @@ public class ReviewInvitationJob(
                     .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => i.Status == ReviewInvitationStatus.Scheduled &&
                                 i.ScheduledForUtc <= now &&
-                                i.AttemptCount < MaxAttempts)
+                                i.AttemptCount <= MaxAttempts)
                     .OrderBy(i => i.ScheduledForUtc)
                     .Take(BatchSize)
                     .Select(i => new
@@ -173,7 +194,9 @@ public class ReviewInvitationJob(
                                     i.ReminderSentAtUtc == null &&
                                     i.SentAtUtc.HasValue &&
                                     i.SentAtUtc.Value <= reminderCutoff &&
-                                    i.TokenExpiresUtc > now)
+                                    i.ScheduledForUtc <= now &&
+                                    i.AttemptCount < MaxReminderAttempts &&
+                                    (i.TokenExpiresUtc > now || i.SentAtUtc.Value > reminderCatchUp))
                         .OrderBy(i => i.SentAtUtc)
                         .Take(BatchSize)
                         .Select(i => new
@@ -200,44 +223,18 @@ public class ReviewInvitationJob(
                 break;
             }
 
-            // Generate a fresh raw CSPRNG token in memory and persist only its SHA-256 TokenHash before dispatch
             var rawToken = ReviewFactory.GenerateRawToken();
-            var tokenHash = ReviewFactory.ComputeTokenHash(rawToken);
-            var expiresUtc = DateTime.UtcNow.AddDays(60);
-
-            bool updated;
+            bool claimed;
             try
             {
-                updated = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
-                {
-                    using var prepScope = efCoreScopeProvider.CreateScope();
-                    var didUpdate = await prepScope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, ct);
-                        if (tracked == null)
-                        {
-                            return false;
-                        }
-
-                        if (!isReminder && tracked.Status != ReviewInvitationStatus.Scheduled)
-                        {
-                            return false;
-                        }
-
-                        if (isReminder && (tracked.Status != ReviewInvitationStatus.Sent || tracked.ReminderSentAtUtc.HasValue))
-                        {
-                            return false;
-                        }
-
-                        tracked.TokenHash = tokenHash;
-                        tracked.TokenExpiresUtc = expiresUtc;
-                        tracked.AttemptCount++;
-                        await db.SaveChangesAsync(ct);
-                        return true;
-                    });
-                    prepScope.Complete();
-                    return didUpdate;
-                }, logger, $"review invitation prep {invitation.Id}", ct);
+                claimed = await PrepareSendAsync(
+                    sp,
+                    efCoreScopeProvider,
+                    invitation,
+                    isReminder,
+                    reviewSettings.RequireMarketingConsent,
+                    ReviewFactory.ComputeTokenHash(rawToken),
+                    ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -250,16 +247,13 @@ public class ReviewInvitationJob(
                 continue;
             }
 
-            if (!updated)
+            if (!claimed)
             {
                 continue;
             }
 
             var items = ParseItems(invitation.ProductItemsJson);
             var baseUrl = string.IsNullOrWhiteSpace(websiteUrl) ? string.Empty : websiteUrl;
-            var submitUrl = $"{baseUrl}/reviews/submit/{Uri.EscapeDataString(rawToken)}";
-            var unsubscribeUrl = $"{baseUrl}/reviews/unsubscribe?token={Uri.EscapeDataString(rawToken)}";
-
             var dispatchRequest = new ReviewInvitationDispatchRequest
             {
                 Invitation = invitation,
@@ -267,8 +261,8 @@ public class ReviewInvitationJob(
                 OrderDateUtc = orderDateUtc,
                 StoreName = storeName,
                 StoreWebsiteUrl = websiteUrl,
-                SubmitUrl = submitUrl,
-                UnsubscribeUrl = unsubscribeUrl,
+                SubmitUrl = $"{baseUrl}/reviews/submit/{Uri.EscapeDataString(rawToken)}",
+                UnsubscribeUrl = $"{baseUrl}/reviews/unsubscribe?token={Uri.EscapeDataString(rawToken)}",
                 IsReminder = isReminder,
                 FeedbackDelayDays = reviewSettings.InvitationDelayDays,
                 Items = items
@@ -284,51 +278,15 @@ public class ReviewInvitationJob(
                 dispatchResult = ReviewInvitationDispatchResult.Failed(ex.Message);
             }
 
-            // Persist dispatch outcome in a locally SQLite-retried scope; never throw back to MultiStoreBackgroundJobHelper
-            // after external SendInvitationAsync has already executed, or the whole batch would replay and overwrite TokenHash.
-            var writeCt = ct.IsCancellationRequested ? CancellationToken.None : ct;
+            // Never throw back to MultiStoreBackgroundJobHelper after SendInvitationAsync has run,
+            // or the whole batch would be sent again.
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
-                {
-                    using var writeScope = efCoreScopeProvider.CreateScope();
-                    await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
-                    {
-                        var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, writeCt);
-                        if (tracked == null)
-                        {
-                            return false;
-                        }
-
-                        if (dispatchResult.Success)
-                        {
-                            if (isReminder)
-                            {
-                                tracked.ReminderSentAtUtc = DateTime.UtcNow;
-                            }
-                            else
-                            {
-                                tracked.Status = ReviewInvitationStatus.Sent;
-                                tracked.SentAtUtc = DateTime.UtcNow;
-                                tracked.ExternalReferenceId = dispatchResult.ExternalReferenceId;
-                            }
-
-                            tracked.LastError = null;
-                        }
-                        else
-                        {
-                            tracked.LastError = Truncate(dispatchResult.ErrorMessage, 1000);
-                            if (!isReminder && tracked.AttemptCount >= MaxAttempts)
-                            {
-                                tracked.Status = ReviewInvitationStatus.Failed;
-                            }
-                        }
-
-                        await db.SaveChangesAsync(writeCt);
-                        return true;
-                    });
-                    writeScope.Complete();
-                }, logger, $"review invitation status update {invitation.Id}", writeCt);
+                await UpdateAsync(
+                    efCoreScopeProvider,
+                    invitation.Id,
+                    tracked => ApplyResult(tracked, invitation.ScheduledForUtc, isReminder, dispatchResult),
+                    ct.IsCancellationRequested ? CancellationToken.None : ct);
             }
             catch (Exception ex)
             {
@@ -340,6 +298,227 @@ public class ReviewInvitationJob(
                     isReminder);
             }
         }
+    }
+
+    /// <summary>
+    /// Checks the order and claims the e-mail for this server.
+    /// </summary>
+    /// <returns><c>false</c> when nothing is to be sent now.</returns>
+    private async Task<bool> PrepareSendAsync(
+        IServiceProvider sp,
+        IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+        ReviewInvitation invitation,
+        bool isReminder,
+        bool requireMarketingConsent,
+        string tokenHash,
+        CancellationToken ct)
+    {
+        // An earlier try may have queued the e-mail and stopped before it could say so
+        var wasTriedBefore = isReminder ? invitation.ReminderTokenHash != null : invitation.AttemptCount > 0;
+        if (wasTriedBefore && await HasQueuedEmailAsync(efCoreScopeProvider, invitation.Id, isReminder, ct))
+        {
+            await UpdateAsync(
+                efCoreScopeProvider,
+                invitation.Id,
+                tracked => IsUnchanged(tracked, invitation, isReminder) &&
+                           ApplyResult(
+                               tracked,
+                               invitation.ScheduledForUtc,
+                               isReminder,
+                               ReviewInvitationDispatchResult.Ok(tracked.ExternalReferenceId ?? invitation.Id.ToString("N"))),
+                ct);
+            return false;
+        }
+
+        if (!isReminder && invitation.AttemptCount >= MaxAttempts)
+        {
+            await UpdateAsync(
+                efCoreScopeProvider,
+                invitation.Id,
+                tracked =>
+                {
+                    if (!IsUnchanged(tracked, invitation, isReminder))
+                    {
+                        return false;
+                    }
+
+                    tracked.Status = ReviewInvitationStatus.Failed;
+                    tracked.LastError ??= "The site stopped while the e-mail was being sent.";
+                    return true;
+                },
+                ct);
+            return false;
+        }
+
+        var check = await ReviewInvitationSendCheck.CheckAsync(
+            efCoreScopeProvider,
+            sp.GetService<IPaymentService>(),
+            invitation,
+            requireMarketingConsent,
+            ct);
+
+        var isUpdated = await UpdateAsync(
+            efCoreScopeProvider,
+            invitation.Id,
+            tracked =>
+            {
+                if (!IsUnchanged(tracked, invitation, isReminder))
+                {
+                    return false;
+                }
+
+                switch (check.Decision)
+                {
+                    case ReviewInvitationSendDecision.Postpone:
+                        tracked.ScheduledForUtc = DateTime.UtcNow.Add(OnHoldWait);
+                        tracked.LastError = check.Reason;
+                        break;
+                    case ReviewInvitationSendDecision.Stop when isReminder:
+                        // The first e-mail went out, so its link goes on working
+                        tracked.AttemptCount = MaxReminderAttempts;
+                        tracked.LastError = check.Reason;
+                        break;
+                    case ReviewInvitationSendDecision.Stop:
+                        tracked.Status = ReviewInvitationStatus.Cancelled;
+                        tracked.LastError = check.Reason;
+                        break;
+                    default:
+                        Claim(tracked, isReminder, tokenHash);
+                        break;
+                }
+
+                return true;
+            },
+            ct);
+
+        return isUpdated && check.Decision == ReviewInvitationSendDecision.Send;
+    }
+
+    /// <summary>
+    /// Another server, or the customer, may have changed the invitation since it was read.
+    /// </summary>
+    private static bool IsUnchanged(ReviewInvitation tracked, ReviewInvitation seen, bool isReminder) =>
+        tracked.AttemptCount == seen.AttemptCount &&
+        tracked.ScheduledForUtc == seen.ScheduledForUtc &&
+        tracked.Status == (isReminder ? ReviewInvitationStatus.Sent : ReviewInvitationStatus.Scheduled) &&
+        !(isReminder && tracked.ReminderSentAtUtc.HasValue);
+
+    private static void Claim(ReviewInvitation tracked, bool isReminder, string tokenHash)
+    {
+        var now = DateTime.UtcNow;
+        if (isReminder)
+        {
+            // TokenHash stays: the customer may still open the first e-mail
+            tracked.ReminderTokenHash = tokenHash;
+            tracked.ScheduledForUtc = now.Add(ReminderRetryWaits[Math.Clamp(tracked.AttemptCount - 1, 0, ReminderRetryWaits.Length - 1)]);
+        }
+        else
+        {
+            tracked.TokenHash = tokenHash;
+            tracked.TokenExpiresUtc = now.Add(TokenLifetime);
+            tracked.ScheduledForUtc = now.Add(SendLease);
+        }
+
+        tracked.AttemptCount++;
+    }
+
+    private static bool ApplyResult(
+        ReviewInvitation tracked,
+        DateTime scheduledForUtc,
+        bool isReminder,
+        ReviewInvitationDispatchResult result)
+    {
+        var now = DateTime.UtcNow;
+        tracked.LastError = result.Success ? null : Truncate(result.ErrorMessage, 1000);
+
+        if (isReminder)
+        {
+            if (result.Success)
+            {
+                tracked.ReminderSentAtUtc = now;
+                if (tracked.TokenExpiresUtc < now.Add(TokenLifetime))
+                {
+                    tracked.TokenExpiresUtc = now.Add(TokenLifetime);
+                }
+            }
+            else if (!result.ShouldRetry)
+            {
+                tracked.AttemptCount = MaxReminderAttempts;
+            }
+
+            return true;
+        }
+
+        if (result.Success)
+        {
+            tracked.SentAtUtc = now;
+            tracked.ExternalReferenceId = result.ExternalReferenceId;
+        }
+
+        // The customer may have opted out while the e-mail was on its way
+        if (tracked.Status != ReviewInvitationStatus.Scheduled)
+        {
+            return true;
+        }
+
+        tracked.ScheduledForUtc = scheduledForUtc;
+        if (result.Success)
+        {
+            tracked.Status = ReviewInvitationStatus.Sent;
+        }
+        else if (!result.ShouldRetry || tracked.AttemptCount >= MaxAttempts)
+        {
+            tracked.Status = ReviewInvitationStatus.Failed;
+        }
+
+        return true;
+    }
+
+    private Task<bool> UpdateAsync(
+        IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+        Guid invitationId,
+        Func<ReviewInvitation, bool> update,
+        CancellationToken ct) =>
+        HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var isUpdated = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                await SqlServerRowLock.AcquireAsync<ReviewInvitation>(db, invitationId, ct);
+                var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitationId, ct);
+                if (tracked == null || !update(tracked))
+                {
+                    return false;
+                }
+
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+            return isUpdated;
+        }, logger, $"review invitation update {invitationId}", ct);
+
+    private Task<bool> HasQueuedEmailAsync(
+        IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+        Guid invitationId,
+        bool isReminder,
+        CancellationToken ct)
+    {
+        var topic = isReminder ? Constants.EmailTopics.ReviewReminder : Constants.EmailTopics.ReviewRequest;
+        return HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var isQueued = await scope.ExecuteWithContextAsync(db => db.OutboundDeliveries
+                .AsNoTracking()
+                .AnyAsync(
+                    d => d.EntityType == EmailEntityType &&
+                         d.EntityId == invitationId &&
+                         d.DeliveryType == OutboundDeliveryType.Email &&
+                         d.Topic == topic,
+                    ct));
+            scope.Complete();
+            return isQueued;
+        }, logger, $"review invitation e-mail lookup {invitationId}", ct);
     }
 
     private static List<ReviewInvitationProductItem> ParseItems(string? json)

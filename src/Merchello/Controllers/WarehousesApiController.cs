@@ -198,6 +198,22 @@ public class WarehousesApiController(
     }
 
     /// <summary>
+    /// Add or update multiple service regions on a warehouse in a single atomic operation
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/service-regions/batch")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ServiceRegionsBatchResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AddServiceRegionsBatch(Guid warehouseId, [FromBody] CreateServiceRegionsBatchDto dto, CancellationToken ct)
+    {
+        var result = await warehouseService.AddServiceRegionsBatchAsync(warehouseId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
     /// Update a service region
     /// </summary>
     [HttpPut("warehouses/{warehouseId:guid}/service-regions/{regionId:guid}")]
@@ -777,7 +793,7 @@ public class WarehousesApiController(
             ContactPhone = dto.ContactPhone,
             DefaultFulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
             ShouldClearDefaultFulfilmentProviderId = dto.ShouldClearFulfilmentProviderId,
-            ExtendedData = extendedData
+            ExtendedData = dto.ShouldClearSupplierDirectProfile || dto.SupplierDirectProfile != null ? extendedData : null
         };
 
         var result = await supplierService.UpdateSupplierAsync(parameters, ct);
@@ -1037,7 +1053,10 @@ public class WarehousesApiController(
                 ? new EmailDeliverySettingsDto
                 {
                     RecipientEmail = profile.EmailSettings.RecipientEmail,
-                    CcAddresses = profile.EmailSettings.CcAddresses?.ToList()
+                    CcAddresses = profile.EmailSettings.CcAddresses?.ToList(),
+                    SubjectTemplate = profile.EmailSettings.SubjectTemplate,
+                    AttachCsv = profile.EmailSettings.AttachCsv,
+                    UseEmptyBody = profile.EmailSettings.UseEmptyBody
                 }
                 : null,
             FtpSettings = profile.FtpSettings != null
@@ -1060,7 +1079,11 @@ public class WarehousesApiController(
                         : null,
                     StaticColumns = profile.CsvSettings.StaticColumns.Count > 0
                         ? new Dictionary<string, string>(profile.CsvSettings.StaticColumns)
-                        : null
+                        : null,
+                    FileNameTemplate = profile.CsvSettings.FileNameTemplate,
+                    QuoteAllFields = profile.CsvSettings.QuoteAllFields,
+                    IncludeUtf8Bom = profile.CsvSettings.IncludeUtf8Bom,
+                    SanitizeFormulas = profile.CsvSettings.SanitizeFormulas
                 }
                 : null
         };
@@ -1126,8 +1149,15 @@ public class WarehousesApiController(
             EmailSettings = dto.EmailSettings != null
                 ? new EmailDeliverySettings
                 {
-                    RecipientEmail = dto.EmailSettings.RecipientEmail,
-                    CcAddresses = dto.EmailSettings.CcAddresses?.ToList()
+                    RecipientEmail = string.IsNullOrWhiteSpace(dto.EmailSettings.RecipientEmail)
+                        ? null
+                        : dto.EmailSettings.RecipientEmail.Trim(),
+                    CcAddresses = dto.EmailSettings.CcAddresses?.ToList(),
+                    SubjectTemplate = string.IsNullOrWhiteSpace(dto.EmailSettings.SubjectTemplate)
+                        ? null
+                        : dto.EmailSettings.SubjectTemplate.Trim(),
+                    AttachCsv = dto.EmailSettings.AttachCsv,
+                    UseEmptyBody = dto.EmailSettings.AttachCsv && dto.EmailSettings.UseEmptyBody
                 }
                 : existingProfile?.EmailSettings,
             FtpSettings = ftpSettings,
@@ -1166,6 +1196,17 @@ public class WarehousesApiController(
         if (ccAddresses.Any(cc => !IsValidEmailAddress(cc)))
         {
             return "SupplierDirectProfile.emailSettings.ccAddresses contains an invalid email address.";
+        }
+
+        if (dto.EmailSettings?.SubjectTemplate != null &&
+            !SupplierDirectTemplateResolver.TryValidateTemplate(dto.EmailSettings.SubjectTemplate, out var subjectError))
+        {
+            return $"SupplierDirectProfile.emailSettings.subjectTemplate is invalid: {subjectError}";
+        }
+
+        if (dto.EmailSettings is { UseEmptyBody: true, AttachCsv: false })
+        {
+            return "SupplierDirectProfile.emailSettings.useEmptyBody requires attachCsv to be enabled.";
         }
 
         if (dto.FtpSettings?.Port is { } port && port is <= 0 or > 65535)
@@ -1258,8 +1299,17 @@ public class WarehousesApiController(
     {
         var columns = NormalizeDictionary(dto.Columns, allowEmptyValue: false);
         var staticColumns = NormalizeDictionary(dto.StaticColumns, allowEmptyValue: true);
+        var fileNameTemplate = string.IsNullOrWhiteSpace(dto.FileNameTemplate)
+            ? null
+            : dto.FileNameTemplate.Trim();
 
-        if (columns.Count == 0 && staticColumns.Count == 0)
+        var hasFormattingOverrides =
+            fileNameTemplate != null ||
+            dto.QuoteAllFields ||
+            !dto.IncludeUtf8Bom ||
+            !dto.SanitizeFormulas;
+
+        if (columns.Count == 0 && staticColumns.Count == 0 && !hasFormattingOverrides)
         {
             return null;
         }
@@ -1267,7 +1317,11 @@ public class WarehousesApiController(
         return new CsvColumnMapping
         {
             Columns = columns,
-            StaticColumns = staticColumns
+            StaticColumns = staticColumns,
+            FileNameTemplate = fileNameTemplate,
+            QuoteAllFields = dto.QuoteAllFields,
+            IncludeUtf8Bom = dto.IncludeUtf8Bom,
+            SanitizeFormulas = dto.SanitizeFormulas
         };
     }
 
@@ -1304,6 +1358,12 @@ public class WarehousesApiController(
 
     private static string? ValidateCsvSettings(CsvDeliverySettingsDto dto)
     {
+        if (dto.FileNameTemplate != null &&
+            !SupplierDirectTemplateResolver.TryValidateTemplate(dto.FileNameTemplate, out var fileNameError))
+        {
+            return $"SupplierDirectProfile.csvSettings.fileNameTemplate is invalid: {fileNameError}";
+        }
+
         if (dto.Columns != null)
         {
             var seenFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

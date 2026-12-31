@@ -49,6 +49,7 @@ using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -203,7 +204,7 @@ public class CheckoutPhase1SecurityAndIntegrityTests : IClassFixture<ServiceTest
     }
 
     [Fact]
-    public async Task PaymentService_RecordPayment_RefusesCancelledInvoice()
+    public async Task PaymentService_RecordPayment_KeepsGatewayMoneyAndLeavesInvoiceCancelled()
     {
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: 100m);
@@ -219,8 +220,11 @@ public class CheckoutPhase1SecurityAndIntegrityTests : IClassFixture<ServiceTest
             Amount = 100m
         });
 
-        result.Success.ShouldBeFalse();
-        result.ResultObject.ShouldBeNull();
+        result.Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var stored = await _fixture.DbContext.Invoices.AsNoTracking().Include(i => i.Payments).SingleAsync(i => i.Id == invoice.Id);
+        stored.IsCancelled.ShouldBeTrue();
+        stored.Payments!.Single().TransactionId.ShouldBe("txn_cancelled_1");
     }
 
     [Fact]

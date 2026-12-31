@@ -368,6 +368,8 @@ export interface CreateDiscountDto {
 /** Update discount request DTO */
 export interface UpdateDiscountDto extends CreateDiscountDto {
   id: string;
+  /** dateUpdated of the discount as it was loaded. The save is refused when the discount changed since. */
+  dateUpdated?: string;
   clearEndsAt?: boolean;
   clearTotalUsageLimit?: boolean;
   clearPerCustomerUsageLimit?: boolean;
@@ -388,7 +390,6 @@ export interface UpdateDiscountDto extends CreateDiscountDto {
 export enum DiscountOrderBy {
   DateCreated = "DateCreated",
   Name = "Name",
-  Status = "Status",
   UsageCount = "UsageCount",
 }
 

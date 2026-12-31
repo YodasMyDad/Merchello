@@ -170,6 +170,13 @@ public class MerchelloSettings
     public string ShippingAutoSelectStrategy { get; set; } = "cheapest";
 
     /// <summary>
+    /// How many seconds one carrier (FedEx, UPS, DHL, EasyPost, Shipmondo or your own live-rate provider) gets to answer a
+    /// rate or delivery date request during checkout. Raise it when a carrier account needs longer, for example an EasyPost
+    /// account with many carriers. 1 to 30. Default: 10
+    /// </summary>
+    public int CarrierQuoteTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
     /// Available option type aliases for product options.
     /// These define what kind of attribute the option represents.
     /// Examples: "colour", "size", "material", "pattern"

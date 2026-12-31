@@ -82,4 +82,10 @@ public abstract class CheckoutAbandonedNotificationBase : MerchelloNotification
     /// Snapshot of product/custom line items in the abandoned basket.
     /// </summary>
     public List<AbandonedCheckoutLineItemSnapshot> LineItems { get; set; } = [];
+
+    /// <summary>
+    /// The rows that lead from the items to the total: subtotal, discount, shipping, payment fee and tax. Empty when the
+    /// items are the total.
+    /// </summary>
+    public List<AbandonedCartTotalRow> TotalRows { get; set; } = [];
 }

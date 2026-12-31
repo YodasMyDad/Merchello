@@ -18,7 +18,7 @@ namespace Merchello.Core.Payments.Providers.Opayo;
 /// Uses Hosted Fields card tokenization via Merchant Session Keys (MSK), synchronous Payment/Deferred transactions,
 /// 3D Secure v2 challenges, release/abort/void instructions, and full/partial refunds.
 /// </summary>
-public class OpayoPaymentProvider(
+public partial class OpayoPaymentProvider(
     ILogger<OpayoPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -45,6 +45,11 @@ public class OpayoPaymentProvider(
     });
 
     private volatile OpayoConfig? _config;
+
+    /// <summary>
+    /// Opayo asks to wait this long before asking for a transaction again.
+    /// </summary>
+    internal TimeSpan LookupRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
 
     public bool IsTestMode => Configuration?.IsTestMode ?? true;
 
@@ -289,58 +294,11 @@ public class OpayoPaymentProvider(
             return PaymentResult.Failed("Opayo payment token or transactionId is required.");
         }
 
-        try
-        {
-            using var response = await SendAsync(
-                config,
-                HttpMethod.Get,
-                $"transactions/{Uri.EscapeDataString(transactionId)}",
-                payload: null,
-                cancellationToken);
-
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                logger.LogWarning(
-                    "Opayo transaction lookup failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
-                    (int)response.StatusCode,
-                    transactionId,
-                    TruncateForLog(body));
-                return PaymentResult.Failed($"Opayo transaction lookup failed ({(int)response.StatusCode}).");
-            }
-
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            if (request.InvoiceId != Guid.Empty)
-            {
-                var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
-                if (!MatchesInvoiceVendorTxCode(returnedRef, request.InvoiceId))
-                {
-                    return PaymentResult.Failed("Opayo transaction vendorTxCode is missing or does not match the requested invoice.");
-                }
-            }
-
-            var returnedCurrency = root.TryGetProperty("currency", out var curEl) ? curEl.GetString()?.Trim() : null;
-            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
-            {
-                if (string.IsNullOrWhiteSpace(returnedCurrency) ||
-                    !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    return PaymentResult.Failed($"Opayo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
-                }
-            }
-
-            return MapTransactionResponse(root, transactionId, request.CurrencyCode, request.Amount, requireGatewayAmount: true);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error verifying Opayo transaction {TransactionId}", transactionId);
-            return PaymentResult.Failed("An unexpected error occurred while verifying the Opayo payment.");
-        }
+        return await LookupTransactionAsync(
+            config,
+            request,
+            new OpayoThreeDsReference(transactionId, IsBound: request.InvoiceId == Guid.Empty),
+            cancellationToken);
     }
 
     public override Task<PaymentCaptureResult> CapturePaymentAsync(
@@ -349,12 +307,19 @@ public class OpayoPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Opayo is not configured.");
@@ -434,7 +399,7 @@ public class OpayoPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Opayo release instruction failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Opayo release instruction failed ({(int)response.StatusCode}).");
             }
 
             if (!string.IsNullOrWhiteSpace(body))
@@ -446,7 +411,10 @@ public class OpayoPaymentProvider(
                     if (!string.IsNullOrWhiteSpace(captureStatus) &&
                         !string.Equals(captureStatus, "Ok", StringComparison.OrdinalIgnoreCase))
                     {
-                        return PaymentCaptureResult.Failure($"Opayo release instruction was not accepted (status: {captureStatus}).");
+                        var message = $"Opayo release instruction was not accepted (status: {captureStatus}).";
+                        return captureStatus.Trim().ToLowerInvariant() is "notauthed" or "rejected" or "malformed" or "invalid"
+                            ? PaymentCaptureResult.Failure(message)
+                            : CaptureFailure.Unclear(message);
                     }
                 }
             }
@@ -460,7 +428,7 @@ public class OpayoPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error releasing Opayo deferred transaction {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while releasing the Opayo payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while releasing the Opayo payment.");
         }
     }
 
@@ -549,19 +517,20 @@ public class OpayoPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Opayo is not configured.");
+            return RefundResult.Refused("Opayo is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        string? sentVendorTxCode = null;
         try
         {
             string? resolvedCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -575,7 +544,7 @@ public class OpayoPaymentProvider(
                 var txInfo = await FetchTransactionSummaryAsync(config, request.TransactionId, cancellationToken);
                 if (!txInfo.Success)
                 {
-                    return RefundResult.Failure(txInfo.ErrorMessage ?? "Unable to retrieve Opayo transaction details for refund.");
+                    return RefundResult.Refused(txInfo.ErrorMessage ?? "Unable to retrieve Opayo transaction details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(txInfo.Currency)
@@ -592,7 +561,7 @@ public class OpayoPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -605,6 +574,7 @@ public class OpayoPaymentProvider(
             var vendorTxCode = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
                 ? $"REF-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.IdempotencyKey.Trim())))[..32]}"
                 : $"REF-{Guid.NewGuid():N}"[..32];
+            sentVendorTxCode = vendorTxCode;
 
             using var response = await SendAsync(
                 config,
@@ -629,14 +599,19 @@ public class OpayoPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(body));
-                return RefundResult.Failure($"Opayo refund failed ({(int)response.StatusCode}).");
+                return !CaptureFailure.IsRefusal((int)response.StatusCode) || HasDuplicateReferenceError(body)
+                    ? RefundResult.Failure(DescribeUnknownRefund(vendorTxCode))
+                    : RefundResult.Refused($"Opayo refund failed ({(int)response.StatusCode}).");
             }
 
             using var doc = JsonDocument.Parse(body);
             var refundStatus = doc.RootElement.TryGetProperty("status", out var statusEl) ? statusEl.GetString() : null;
             if (!string.Equals(refundStatus, "Ok", StringComparison.OrdinalIgnoreCase))
             {
-                return RefundResult.Failure($"Opayo refund was not accepted (status: {refundStatus ?? "unknown"}).");
+                var refusal = $"Opayo refund was not accepted (status: {refundStatus ?? "unknown"}).";
+                return refundStatus?.ToLowerInvariant() is "notauthed" or "rejected" or "malformed" or "invalid"
+                    ? RefundResult.Refused(refusal)
+                    : RefundResult.Failure(refusal);
             }
 
             var refundId = doc.RootElement.TryGetProperty("transactionId", out var tid) && !string.IsNullOrWhiteSpace(tid.GetString())
@@ -651,9 +626,14 @@ public class OpayoPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Opayo transaction {TransactionId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Opayo payment.");
+            return sentVendorTxCode is null
+                ? RefundResult.Refused("An unexpected error occurred while refunding the Opayo payment.")
+                : RefundFailure.FromException(ex, DescribeUnknownRefund(sentVendorTxCode), isSent: true);
         }
     }
+
+    private static string DescribeUnknownRefund(string vendorTxCode) =>
+        $"Opayo did not confirm the refund, but may have made it. Check MyOpayo for {vendorTxCode} before you try again.";
 
     public override Task<bool> ValidateWebhookAsync(
         string payload,
@@ -729,10 +709,7 @@ public class OpayoPaymentProvider(
             description = description[..100];
         }
 
-        // Generate unique per-attempt vendorTxCode (max 40 chars: 32 hex + '-' + 7 hex) so payment retries on the same invoice succeed.
-        var vendorTxCode = request.InvoiceId != Guid.Empty
-            ? $"{request.InvoiceId:N}-{Guid.NewGuid().ToString("N")[..7]}"
-            : $"OPY-{Guid.NewGuid():N}"[..32];
+        var vendorTxCode = BuildVendorTxCode(request);
 
         var payload = new Dictionary<string, object?>
         {
@@ -754,6 +731,21 @@ public class OpayoPaymentProvider(
             ["billingAddress"] = billingAddress
         };
 
+        // Opayo made customerEmail and customerPhone mandatory for 3D Secure and fraud screening on 2023-10-30
+        var customerEmail = request.CustomerEmail?.Trim();
+        if (!string.IsNullOrEmpty(customerEmail) && customerEmail.Length <= 80)
+        {
+            payload["customerEmail"] = customerEmail;
+        }
+
+        var customerPhone = NormalizeInternationalPhone(
+            GetFormOrMetadataValue(request, "customerPhone", "billingPhone", "phone"),
+            billingAddress["country"] as string);
+        if (customerPhone != null)
+        {
+            payload["customerPhone"] = customerPhone;
+        }
+
         var sca = BuildStrongCustomerAuthentication(request);
         if (sca != null)
         {
@@ -769,89 +761,205 @@ public class OpayoPaymentProvider(
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogWarning(
-                    "Opayo POST transactions failed ({StatusCode}) for invoice {InvoiceId}: {ResponseBody}",
+                    "Opayo POST transactions failed ({StatusCode}) for invoice {InvoiceId}, vendorTxCode {VendorTxCode}: {ResponseBody}",
                     (int)response.StatusCode,
                     request.InvoiceId,
+                    vendorTxCode,
                     TruncateForLog(body));
-                return PaymentResult.Failed(
-                    $"Opayo payment request failed ({(int)response.StatusCode}).",
-                    ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture));
+                var message = $"Opayo payment request failed ({(int)response.StatusCode}).";
+                var errorCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+                return (int)response.StatusCode is 408 or >= 500 || HasDuplicateReferenceError(body)
+                    ? CreateUnknownOutcome(message, vendorTxCode, errorCode)
+                    : PaymentResult.Failed(message, errorCode);
             }
 
             using var doc = JsonDocument.Parse(body);
-            return MapTransactionResponse(
+            var result = MapTransactionResponse(
+                config,
+                request.InvoiceId,
                 doc.RootElement,
                 fallbackTransactionId: vendorTxCode,
                 expectedCurrency: currency,
-                fallbackAmount: currencyService.FromMinorUnits(minorAmount, currency),
-                requireGatewayAmount: false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+                knownAmount: currencyService.FromMinorUnits(minorAmount, currency));
+            if (!result.IsTransientFailure)
+            {
+                return result;
+            }
+
+            logger.LogError(
+                "Opayo answered transaction {VendorTxCode} for invoice {InvoiceId} without a clear outcome: {ResponseBody}",
+                vendorTxCode,
+                request.InvoiceId,
+                TruncateForLog(body));
+            return CreateUnknownOutcome(result.ErrorMessage!, vendorTxCode, result.ErrorCode);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error creating Opayo transaction for invoice {InvoiceId}", request.InvoiceId);
-            return PaymentResult.Failed("An unexpected error occurred while processing the Opayo payment.");
+            logger.LogError(
+                ex,
+                "Error creating Opayo transaction {VendorTxCode} for invoice {InvoiceId}",
+                vendorTxCode,
+                request.InvoiceId);
+            return CreateUnknownOutcome("An unexpected error occurred while processing the Opayo payment.", vendorTxCode);
         }
     }
+
+    /// <summary>
+    /// Opayo has no webhooks and no lookup by vendorTxCode, so staff must be able to find the payment in MyOpayo.
+    /// </summary>
+    private static PaymentResult CreateUnknownOutcome(string message, string gatewayReference, string? errorCode = null) => new()
+    {
+        Success = false,
+        Status = PaymentResultStatus.Failed,
+        IsTransientFailure = true,
+        ErrorMessage = message,
+        ErrorCode = errorCode,
+        GatewayReference = gatewayReference
+    };
+
+    /// <summary>
+    /// The same attempt always gets the same code, so Opayo refuses to charge it twice. A card identifier works once,
+    /// which makes it the attempt when the caller has no idempotency key. At most 40 characters.
+    /// </summary>
+    private static string BuildVendorTxCode(ProcessPaymentRequest request)
+    {
+        var attempt = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            ? request.PaymentMethodToken!.Trim()
+            : request.IdempotencyKey.Trim();
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(attempt)));
+        return request.InvoiceId != Guid.Empty
+            ? $"{request.InvoiceId:N}-{hash[..7]}"
+            : $"OPY-{hash[..28]}";
+    }
+
+    /// <summary>
+    /// Whether Opayo refused the request because it already has a transaction with this vendorTxCode. The earlier one
+    /// may have been paid.
+    /// </summary>
+    private static bool HasDuplicateReferenceError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object &&
+                   (IsDuplicateReference(root, "code") ||
+                    IsDuplicateReference(root, "statusCode") ||
+                    (root.TryGetProperty("errors", out var errors) &&
+                     errors.ValueKind == JsonValueKind.Array &&
+                     errors.EnumerateArray().Any(error => error.ValueKind == JsonValueKind.Object && IsDuplicateReference(error, "code"))));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // 4001 and 4042: the vendorTxCode was used before. 4002: it is in use by an active transaction.
+    private static bool IsDuplicateReference(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var code) && code.ToString() is "4001" or "4002" or "4042";
 
     private async Task<PaymentResult> CompleteThreeDsChallengeAsync(
         OpayoConfig config,
         ProcessPaymentRequest request,
-        string threeDsTransactionId,
+        string threeDsReference,
         string cRes,
         CancellationToken cancellationToken)
     {
+        if (ReadThreeDsReference(config, request.InvoiceId, threeDsReference) is not { } reference)
+        {
+            return PaymentResult.Failed("Opayo 3DS transaction does not match the requested invoice.");
+        }
+
+        var transactionId = reference.TransactionId;
+
         try
         {
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
-                $"transactions/{Uri.EscapeDataString(threeDsTransactionId)}/3d-secure-challenge",
+                $"transactions/{Uri.EscapeDataString(transactionId)}/3d-secure-challenge",
                 new { cRes },
+                cancellationToken);
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(body);
+                var result = VerifyAndMapTransaction(config, request, doc.RootElement, reference);
+                if (!result.IsTransientFailure)
+                {
+                    return result;
+                }
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Opayo 3DS challenge completion failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
+                    (int)response.StatusCode,
+                    transactionId,
+                    TruncateForLog(body));
+                if ((int)response.StatusCode is 400 or 404 or 422)
+                {
+                    return PaymentResult.Failed($"Opayo 3D Secure verification failed ({(int)response.StatusCode}).");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error completing Opayo 3DS challenge for transaction {TransactionId}", transactionId);
+        }
+
+        // The card may have been authorised without us seeing the answer, and Opayo has no webhook to tell us later.
+        // A repeated completion is also refused with 403.
+        var outcome = await LookupTransactionAsync(config, request, reference, cancellationToken);
+        if (IsInconclusive(outcome))
+        {
+            await Task.Delay(LookupRetryDelay, cancellationToken);
+            outcome = await LookupTransactionAsync(config, request, reference, cancellationToken);
+        }
+
+        return IsInconclusive(outcome)
+            ? CreateUnknownOutcome("The outcome of the Opayo 3D Secure payment could not be confirmed.", transactionId)
+            : outcome;
+
+        static bool IsInconclusive(PaymentResult lookup) =>
+            lookup.IsTransientFailure || lookup.Status == PaymentResultStatus.RequiresAction || lookup.ErrorCode is "400" or "404";
+    }
+
+    private async Task<PaymentResult> LookupTransactionAsync(
+        OpayoConfig config,
+        ProcessPaymentRequest request,
+        OpayoThreeDsReference reference,
+        CancellationToken cancellationToken)
+    {
+        var transactionId = reference.TransactionId;
+        try
+        {
+            using var response = await SendAsync(
+                config,
+                HttpMethod.Get,
+                $"transactions/{Uri.EscapeDataString(transactionId)}",
+                payload: null,
                 cancellationToken);
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogWarning(
-                    "Opayo 3DS challenge completion failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
+                    "Opayo transaction lookup failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
                     (int)response.StatusCode,
-                    threeDsTransactionId,
+                    transactionId,
                     TruncateForLog(body));
-                return PaymentResult.Failed($"Opayo 3D Secure verification failed ({(int)response.StatusCode}).");
+                var message = $"Opayo transaction lookup failed ({(int)response.StatusCode}).";
+                var errorCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+                return (int)response.StatusCode is 400 or 404
+                    ? PaymentResult.Failed(message, errorCode)
+                    : PaymentResult.TransientFailure(message, errorCode);
             }
 
             using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-
-            if (request.InvoiceId != Guid.Empty)
-            {
-                var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
-                if (!MatchesInvoiceVendorTxCode(returnedRef, request.InvoiceId))
-                {
-                    return PaymentResult.Failed("Opayo 3DS transaction vendorTxCode is missing or does not match the requested invoice.");
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
-            {
-                var returnedCurrency = root.TryGetProperty("currency", out var curEl) ? curEl.GetString()?.Trim() : null;
-                if (string.IsNullOrWhiteSpace(returnedCurrency) ||
-                    !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    return PaymentResult.Failed($"Opayo 3DS transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
-                }
-            }
-
-            return MapTransactionResponse(
-                root,
-                fallbackTransactionId: threeDsTransactionId,
-                expectedCurrency: request.CurrencyCode,
-                fallbackAmount: request.Amount,
-                requireGatewayAmount: true);
+            return VerifyAndMapTransaction(config, request, doc.RootElement, reference);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -859,17 +967,97 @@ public class OpayoPaymentProvider(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error completing Opayo 3DS challenge for transaction {TransactionId}", threeDsTransactionId);
-            return PaymentResult.Failed("An unexpected error occurred while completing Opayo 3D Secure verification.");
+            logger.LogError(ex, "Error verifying Opayo transaction {TransactionId}", transactionId);
+            return PaymentResult.TransientFailure("An unexpected error occurred while verifying the Opayo payment.");
         }
     }
 
+    private PaymentResult VerifyAndMapTransaction(
+        OpayoConfig config,
+        ProcessPaymentRequest request,
+        JsonElement root,
+        OpayoThreeDsReference reference)
+    {
+        if (!IsDeclined(root))
+        {
+            // Opayo does not document vendorTxCode in any response, so its absence says nothing about the payment
+            var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(returnedRef))
+            {
+                if (!reference.IsBound)
+                {
+                    return PaymentResult.TransientFailure("Opayo transaction could not be matched to the requested invoice.");
+                }
+            }
+            else if (request.InvoiceId != Guid.Empty && !MatchesInvoiceVendorTxCode(returnedRef, request.InvoiceId))
+            {
+                return PaymentResult.Failed("Opayo transaction vendorTxCode does not match the requested invoice.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                var returnedCurrency = root.TryGetProperty("currency", out var curEl) ? curEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedCurrency))
+                {
+                    // We signed the reference ourselves, for a payment in the currency of this invoice
+                    if (!reference.IsBound)
+                    {
+                        return PaymentResult.TransientFailure("Opayo transaction did not report a currency.");
+                    }
+                }
+                else if (!string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentMismatch.Create(
+                        isMoneyTaken: true, // A declined transaction does not come here
+                        $"Opayo transaction currency ({returnedCurrency}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        reference.TransactionId);
+                }
+            }
+        }
+
+        return MapTransactionResponse(
+            config,
+            request.InvoiceId,
+            root,
+            fallbackTransactionId: reference.TransactionId,
+            expectedCurrency: request.CurrencyCode,
+            knownAmount: reference.Amount);
+    }
+
+    /// <summary>
+    /// Whether Opayo reported a final outcome that took no money. A repeated vendorTxCode is not one.
+    /// </summary>
+    private static bool IsDeclined(JsonElement root)
+    {
+        if (IsDuplicateReference(root, "statusCode"))
+        {
+            return false;
+        }
+
+        var status = root.TryGetProperty("status", out var statusEl) ? statusEl.GetString()?.Trim().ToUpperInvariant() : null;
+        if (status == "ERROR")
+        {
+            // 2015 is Opayo's "check MyOpayo for the status of the transaction"
+            return !root.TryGetProperty("statusCode", out var codeEl) || codeEl.ToString() != "2015";
+        }
+
+        return status is "NOTAUTHED" or "REJECTED" or "MALFORMED" or "INVALID";
+    }
+
+    /// <param name="config">The configuration in use.</param>
+    /// <param name="invoiceId">The invoice being paid.</param>
+    /// <param name="root">The transaction as Opayo returned it.</param>
+    /// <param name="fallbackTransactionId">The ID to keep when Opayo returns none.</param>
+    /// <param name="expectedCurrency">The currency we asked for.</param>
+    /// <param name="knownAmount">The amount we asked for. Opayo only returns it when a transaction is looked up.</param>
     private PaymentResult MapTransactionResponse(
+        OpayoConfig config,
+        Guid invoiceId,
         JsonElement root,
         string fallbackTransactionId,
         string? expectedCurrency,
-        decimal? fallbackAmount,
-        bool requireGatewayAmount)
+        decimal? knownAmount)
     {
         var transactionId = root.TryGetProperty("transactionId", out var tidEl) && !string.IsNullOrWhiteSpace(tidEl.GetString())
             ? tidEl.GetString()!
@@ -883,9 +1071,7 @@ public class OpayoPaymentProvider(
         var hasGatewayAmount = TryExtractTotalMinorAmount(root, out var minor);
         var resolvedAmount = hasGatewayAmount
             ? currencyService.FromMinorUnits(minor, currency)
-            : (!requireGatewayAmount && fallbackAmount.HasValue
-                ? currencyService.Round(fallbackAmount.Value, currency)
-                : 0m);
+            : currencyService.Round(knownAmount ?? 0m, currency);
 
         var normalizedStatus = status.Trim().ToUpperInvariant();
         var isDeferred = string.Equals(txType.Trim(), "Deferred", StringComparison.OrdinalIgnoreCase);
@@ -894,7 +1080,7 @@ public class OpayoPaymentProvider(
         {
             if (resolvedAmount <= 0m)
             {
-                return PaymentResult.Failed("Opayo completed transaction did not report a valid amount.");
+                return PaymentResult.TransientFailure("Opayo completed transaction did not report a valid amount.");
             }
 
             return isDeferred
@@ -906,7 +1092,7 @@ public class OpayoPaymentProvider(
         {
             if (resolvedAmount <= 0m)
             {
-                return PaymentResult.Failed("Opayo authorized transaction did not report a valid amount.");
+                return PaymentResult.TransientFailure("Opayo authorized transaction did not report a valid amount.");
             }
 
             return PaymentResult.Authorized(transactionId, resolvedAmount);
@@ -918,6 +1104,7 @@ public class OpayoPaymentProvider(
             var cReq = root.TryGetProperty("cReq", out var creqEl)
                 ? creqEl.GetString()
                 : (root.TryGetProperty("creq", out var creqLowerEl) ? creqLowerEl.GetString() : null);
+            var threeDsReference = CreateThreeDsReference(config, invoiceId, transactionId, resolvedAmount);
 
             return new PaymentResult
             {
@@ -933,9 +1120,8 @@ public class OpayoPaymentProvider(
                     {
                         ["acsUrl"] = acsUrl,
                         ["creq"] = cReq,
-                        ["cReq"] = cReq,
-                        ["threeDsTransactionId"] = transactionId,
-                        ["transactionId"] = transactionId
+                        ["threeDsTransactionId"] = threeDsReference,
+                        ["transactionId"] = threeDsReference
                     }
                 }
             };
@@ -951,7 +1137,48 @@ public class OpayoPaymentProvider(
             return PaymentResult.Cancelled("Opayo payment was cancelled.");
         }
 
-        return PaymentResult.Failed($"Opayo transaction status: {status}", status);
+        var message = $"Opayo transaction status: {status}";
+        // Opayo refuses a second transaction with the same vendorTxCode, so this is about the one attempt that has it
+        return IsDeclined(root)
+            ? PaymentResult.Declined(normalizedStatus is "NOTAUTHED" or "REJECTED" ? "Your card was declined." : message, status)
+            : PaymentResult.TransientFailure(message, status);
+    }
+
+    /// <summary>
+    /// Signs the transaction id and amount for the browser round trip, so the challenge can only be completed against the
+    /// invoice it was raised for, and we still know the amount when Opayo does not return it.
+    /// </summary>
+    private static string CreateThreeDsReference(OpayoConfig config, Guid invoiceId, string transactionId, decimal amount) =>
+        SignThreeDsReference(config, invoiceId, amount > 0m
+            ? string.Create(CultureInfo.InvariantCulture, $"{transactionId}|{amount}")
+            : transactionId);
+
+    private static string SignThreeDsReference(OpayoConfig config, Guid invoiceId, string content) =>
+        $"{content}.{ComputeHmacSha256Hex($"{invoiceId:N}|{content}", config.BasicAuth)}";
+
+    /// <returns>Null when the reference belongs to another invoice.</returns>
+    private static OpayoThreeDsReference? ReadThreeDsReference(OpayoConfig config, Guid invoiceId, string reference)
+    {
+        var separator = reference.LastIndexOf('.');
+        if (separator <= 0)
+        {
+            return new OpayoThreeDsReference(reference, IsBound: invoiceId == Guid.Empty);
+        }
+
+        var content = reference[..separator];
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(reference),
+                Encoding.UTF8.GetBytes(SignThreeDsReference(config, invoiceId, content))))
+        {
+            return null;
+        }
+
+        // A challenge started before an update has no amount
+        var parts = content.Split('|', 2);
+        return new OpayoThreeDsReference(
+            parts[0],
+            IsBound: true,
+            parts.Length == 2 && decimal.TryParse(parts[1], NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) ? amount : null);
     }
 
     private async Task<OpayoTransactionSummary> FetchTransactionSummaryAsync(
@@ -1205,6 +1432,35 @@ public class OpayoPaymentProvider(
         return "127.0.0.1";
     }
 
+    /// <summary>
+    /// Opayo only accepts "+", country code and number, so a number we cannot express that way is left out.
+    /// </summary>
+    private static string? NormalizeInternationalPhone(string? rawPhone, string? countryCode)
+    {
+        if (string.IsNullOrWhiteSpace(rawPhone))
+        {
+            return null;
+        }
+
+        var trimmed = rawPhone.Trim().Replace("(0)", string.Empty, StringComparison.Ordinal);
+        var digits = string.Concat(trimmed.Where(char.IsAsciiDigit));
+        string? international = null;
+        if (trimmed.StartsWith('+'))
+        {
+            international = digits;
+        }
+        else if (digits.StartsWith("00", StringComparison.Ordinal))
+        {
+            international = digits[2..];
+        }
+        else if (digits.StartsWith('0') && countryCode is "GB" or "IE")
+        {
+            international = (countryCode == "GB" ? "44" : "353") + digits[1..];
+        }
+
+        return international is { Length: >= 7 and <= 18 } ? $"+{international}" : null;
+    }
+
     private static string TruncateField(string value, int maxLength)
     {
         var trimmed = value.Trim();
@@ -1343,6 +1599,11 @@ public class OpayoPaymentProvider(
         bool IsDeferred,
         string RestHost,
         string BaseUrl);
+
+    /// <param name="TransactionId">Opayo's transaction ID.</param>
+    /// <param name="IsBound">Whether our signature proves that the transaction belongs to the invoice.</param>
+    /// <param name="Amount">The amount the transaction was created with, when known.</param>
+    private sealed record OpayoThreeDsReference(string TransactionId, bool IsBound, decimal? Amount = null);
 
     private sealed record OpayoTransactionSummary(
         bool Success,

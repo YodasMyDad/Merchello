@@ -57,9 +57,9 @@ public interface IMerchelloAction
 | `SidebarJsModule` | `string?` | No | ES module URL for `Sidebar` actions |
 | `SidebarElementTag` | `string?` | No | Custom element tag for `Sidebar` actions |
 | `SidebarSize` | `string` | No | `"small"`, `"medium"` (default), `"large"` |
-| `RequiredPermission` | `string?` | No | Optional granular `Merchello.*` verb (e.g. `MerchelloPermissions.Orders.Write`); enforced automatically by `ActionsApiController`. When `null`, a safe default is derived from `Category` and `Behavior` (see below; [Permissions & Roles](../store-configuration/permissions-and-rbac.md)) |
+| `RequiredPermission` | `string?` | No | Optional granular `Merchello.*` verb (e.g. `MerchelloPermissions.Orders.Write`); enforced automatically by the Backoffice and by automations. When `null`, a safe default is derived from `Category` and `Behavior` (see below; [Permissions & Roles](../store-configuration/permissions-and-rbac.md)) |
 
-**Default permission derivation when `RequiredPermission` is `null` (`ActionsApiController`):**
+**Default permission derivation when `RequiredPermission` is `null` (the same in the Backoffice and in an [automation](../automation/actions.md)):**
 
 - `Customer`: `Download` → `Merchello.Customers.Export`, `Sidebar` → `Merchello.Customers.Read`, `ServerSide` → `Merchello.Customers.Write`
 - `Order` / `Invoice`: `Download` or `Sidebar` → `Merchello.Orders.Read`, `ServerSide` → `Merchello.Orders.Write`

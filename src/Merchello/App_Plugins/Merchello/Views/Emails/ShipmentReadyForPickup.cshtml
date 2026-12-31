@@ -27,7 +27,7 @@
     @Html.Mjml().Heading("Your Order Is Ready for Pickup!")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      Great news! Your order <strong>#@orderNumber</strong> is packed and ready for collection@if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> }. Please bring your order number when you come to pick it up.
+      Great news! Your order <strong>#@orderNumber</strong> is packed and ready for collection@{ if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> } }. Please bring your order number when you come to pick it up.
     </mj-text>
   </mj-column>
 </mj-section>
@@ -37,7 +37,7 @@
 <mj-section padding="0 20px">
   <mj-column>
     @Html.Mjml().Heading("Items Ready for Pickup", level: 2)
-    @Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @Html.Mjml().InvoiceLineItemsTable(shipment.LineItems, invoice)
   </mj-column>
 </mj-section>
 }
@@ -86,7 +86,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      Questions about your pickup? Contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      Questions about your pickup? Contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

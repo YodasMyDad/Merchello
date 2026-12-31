@@ -30,6 +30,12 @@ public class CheckoutSettings
     /// </summary>
     public int LogoMaxWidth { get; set; } = 200;
 
+    /// <summary>
+    /// Controls the column layout of Express Checkout wallet buttons on the checkout page.
+    /// Defaults to <see cref="ExpressCheckoutLayout.Auto"/>.
+    /// </summary>
+    public ExpressCheckoutLayout ExpressCheckoutLayout { get; set; } = ExpressCheckoutLayout.Auto;
+
     // === Colors ===
 
     /// <summary>
@@ -208,15 +214,8 @@ public class CheckoutSettings
     /// URL to a custom JavaScript file loaded in the checkout.
     /// Use this to add analytics tracking (GTM, Facebook Pixel, etc.), A/B testing, or other custom scripts.
     /// The script can listen to checkout events via window.MerchelloCheckout.on('event', callback).
+    /// Set it in the Backoffice: Merchello, Store Settings, Checkout, Flow &amp; Recovery, Custom Script URL
+    /// (for example <c>/js/checkout-analytics.js</c>). A value in appsettings.json is not used once the store settings are saved.
     /// </summary>
-    /// <example>
-    /// <code>
-    /// "Merchello": {
-    ///   "Checkout": {
-    ///     "CustomScriptUrl": "/js/checkout-analytics.js"
-    ///   }
-    /// }
-    /// </code>
-    /// </example>
     public string? CustomScriptUrl { get; set; }
 }

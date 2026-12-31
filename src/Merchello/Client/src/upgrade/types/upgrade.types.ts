@@ -18,6 +18,7 @@ export interface UpgradeStatusDto {
   completedUtc: string | null;
   upgradeDismissed: boolean;
   legacyUnpaidInvoiceExpirationPaused: boolean;
+  isUpgradeStateUnreadable?: boolean;
   blockerCount: number;
   warningCount: number;
   autoFixableCount: number;

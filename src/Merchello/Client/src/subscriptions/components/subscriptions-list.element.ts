@@ -8,7 +8,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
 import type { PageChangeEventDetail, PaginationState } from "@shared/types/pagination.types.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
@@ -24,17 +24,24 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { getCurrentUserPermissions } from "@permissions/services/permissions.store.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 import {
   normalizeBillingInterval,
   normalizeSubscriptionStatus,
   type BillingInterval,
   type SubscriptionAddressDto,
+  type SubscriptionRenewalPriceChangeDto,
   type SubscriptionDetailDto,
   type SubscriptionListItemDto,
   type SubscriptionMetricsDto,
   type SubscriptionStatus,
 } from "@subscriptions/types/subscription.types.js";
 import "@subscriptions/components/selling-plans-list.element.js";
+
+interface SubscriptionSaveAnswer {
+  data?: SubscriptionDetailDto;
+  error?: Error;
+}
 
 export function formatSubscriptionCadence(interval: BillingInterval | number | string, count: number): string {
   const normalized = normalizeBillingInterval(interval).toLowerCase();
@@ -354,10 +361,23 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       });
       return;
     }
-    this._busyId = this._selected.id;
+    const { id, quantity, renewalTotal } = this._selected;
+    this._busyId = id;
     try {
-      const { data, error } = await MerchelloApi.updateSubscriptionQuantity(this._selected.id, qty);
-      if (!this.isConnected) return;
+      // Sending the total of today makes the server answer with the total of a higher quantity, and change nothing yet.
+      const { data, error } = await this._saveWithConfirmedRenewalTotal(
+        (confirmedTotal) => MerchelloApi.updateSubscriptionQuantity(id, qty, confirmedTotal),
+        ({ formattedCurrentRenewalTotal, formattedNewRenewalTotal }) =>
+          localizeTerm(
+            this,
+            "merchelloSubscriptions_renewalQuantityPriceChangeConfirm",
+            "This quantity raises each renewal from %0% to %1%. Make sure that the customer agrees. Nothing has been changed yet.",
+            formattedCurrentRenewalTotal,
+            formattedNewRenewalTotal,
+          ),
+        qty > quantity ? (renewalTotal ?? 0) : undefined,
+      );
+      if (!this.isConnected || error instanceof RenewalPriceChangeError) return;
       if (error || !data) {
         this.#notificationContext?.peek("danger", {
           data: {
@@ -542,13 +562,22 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
   private async _handleSaveShippingAddress(): Promise<void> {
     if (this._busyId !== null || !this._selected || !this._canWrite) return;
-    this._busyId = this._selected.id;
+    const id = this._selected.id;
+    const address = this._editAddress;
+    this._busyId = id;
     try {
-      const { data, error } = await MerchelloApi.updateSubscriptionShippingAddress(
-        this._selected.id,
-        this._editAddress,
+      const { data, error } = await this._saveWithConfirmedRenewalTotal(
+        (confirmedTotal) => MerchelloApi.updateSubscriptionShippingAddress(id, address, confirmedTotal),
+        ({ formattedCurrentRenewalTotal, formattedNewRenewalTotal }) =>
+          localizeTerm(
+            this,
+            "merchelloSubscriptions_renewalPriceChangeConfirm",
+            "Delivery to this address raises each renewal from %0% to %1%. Make sure that the customer agrees. Nothing has been changed yet.",
+            formattedCurrentRenewalTotal,
+            formattedNewRenewalTotal,
+          ),
       );
-      if (!this.isConnected) return;
+      if (!this.isConnected || error instanceof RenewalPriceChangeError) return;
       if (error || !data) {
         this.#notificationContext?.peek("danger", {
           data: {
@@ -572,6 +601,54 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       await this._loadData();
     } finally {
       this._busyId = null;
+    }
+  }
+
+  /** Saves, and asks staff about the new renewal total when the server does. The answer keeps that question when staff decline. */
+  private async _saveWithConfirmedRenewalTotal(
+    save: (confirmedTotal?: number) => Promise<SubscriptionSaveAnswer>,
+    describe: (priceChange: SubscriptionRenewalPriceChangeDto) => string,
+    knownTotal?: number,
+  ): Promise<SubscriptionSaveAnswer> {
+    let answer = await save(knownTotal);
+    // The price can change again while staff read the question, so they confirm every new total.
+    while (answer.error instanceof RenewalPriceChangeError) {
+      const { priceChange } = answer.error;
+      if (!this.isConnected || !(await this._confirmRenewalPriceChange(priceChange, describe(priceChange)))) break;
+      answer = await save(priceChange.newRenewalTotal);
+    }
+    return answer;
+  }
+
+  private async _confirmRenewalPriceChange(priceChange: SubscriptionRenewalPriceChangeDto, content: string): Promise<boolean> {
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloSubscriptions_updateFailed", "Update failed"),
+          message: priceChange.error,
+        },
+      });
+      return false;
+    }
+
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloSubscriptions_renewalPriceChangeHeadline", "Renewals will cost more"),
+        content,
+        confirmLabel: localizeTerm(
+          this,
+          "merchelloSubscriptions_renewalPriceChangeSave",
+          "Save and charge %0% per renewal",
+          priceChange.formattedNewRenewalTotal,
+        ),
+        color: "warning",
+      },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -665,7 +742,6 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   override render() {
-    const locale = getActiveBackofficeLocale(this);
     const refreshLabel = localizeTerm(this, "merchelloCommon_refresh", "Refresh");
     const detailsLabel = localizeTerm(this, "merchelloSubscriptions_details", "Details");
     const pauseLabel = localizeTerm(this, "merchelloCommon_pause", "Pause");
@@ -837,11 +913,11 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colPlan", "Plan")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colCustomer", "Customer")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}</uui-table-head-cell>
+                            <uui-table-head-cell class="shown-in-detail">${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}</uui-table-head-cell>
                             <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_amount", "Amount")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colGateway", "Gateway")}</uui-table-head-cell>
+                            <uui-table-head-cell class="shown-in-detail">${localizeTerm(this, "merchelloSubscriptions_colGateway", "Gateway")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colNextBilling", "Next Billing")}</uui-table-head-cell>
-                            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                            <uui-table-head-cell class="actions-col shown-in-detail">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                           </uui-table-head>
                           ${this._items.map((sub) => {
                             const statusName = normalizeSubscriptionStatus(sub.status);
@@ -897,19 +973,19 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                     ? html`<div class="subtext warn-text">${localizeTerm(this, "merchelloSubscriptions_failedAttempts", "%0% failed attempt(s)", sub.paymentFailureCount!)}</div>`
                                     : nothing}
                                 </uui-table-cell>
-                                <uui-table-cell class="nowrap-col">
+                                <uui-table-cell class="nowrap-col shown-in-detail">
                                   ${formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount)}
                                 </uui-table-cell>
                                 <uui-table-cell class="numeric-col">
-                                  ${formatCurrency(sub.amount, sub.currencyCode)}
+                                  ${formatCurrency(sub.renewalTotal ?? sub.amount, sub.currencyCode)}
                                 </uui-table-cell>
-                                <uui-table-cell class="nowrap-col">${sub.paymentProviderAlias}</uui-table-cell>
+                                <uui-table-cell class="nowrap-col shown-in-detail">${sub.paymentProviderAlias}</uui-table-cell>
                                 <uui-table-cell class="nowrap-col">
                                   ${sub.nextBillingDate
-                                    ? new Date(sub.nextBillingDate).toLocaleDateString(locale)
+                                    ? formatCalendarDay(sub.nextBillingDate)
                                     : "—"}
                                 </uui-table-cell>
-                                <uui-table-cell class="actions-col" @click=${(e: Event) => e.stopPropagation()}>
+                                <uui-table-cell class="actions-col shown-in-detail" @click=${(e: Event) => e.stopPropagation()}>
                                   <div class="actions-cell">
                                     <uui-button
                                       compact
@@ -1104,6 +1180,19 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             ? html`<div><strong>${localizeTerm(this, "merchelloSubscriptions_sellingPlanLabel", "Selling Plan")}:</strong> ${sub.sellingPlanName}</div>`
             : nothing}
           <div><strong>${localizeTerm(this, "merchelloCommon_amount", "Amount")}:</strong> ${formatCurrency(sub.amount, sub.currencyCode)} × ${sub.quantity}</div>
+          ${sub.renewalTotal != null
+            ? html`<div><strong>${localizeTerm(this, "merchelloSubscriptions_renewalTotalLabel", "Each renewal")}:</strong> ${formatCurrency(sub.renewalTotal, sub.currencyCode)}${sub.hasFreeRenewalShipping
+                ? ` (${localizeTerm(this, "merchelloSubscriptions_freeRenewalShippingToggle", "Free shipping on renewals")})`
+                : ""}</div>`
+            : nothing}
+          ${sub.pendingRenewalTotal != null
+            ? html`<div class="subtext warn-text">${localizeTerm(
+                this,
+                "merchelloSubscriptions_pendingRenewalTotal",
+                "A change to %0% waits until the customer approves it at the payment provider.",
+                formatCurrency(sub.pendingRenewalTotal, sub.currencyCode),
+              )}</div>`
+            : nothing}
           <div><strong>${localizeTerm(this, "merchelloSubscriptions_provider", "Provider")}:</strong> ${sub.paymentProviderAlias} (<code>${sub.providerSubscriptionId}</code>)</div>
           ${sub.savedPaymentMethodLabel
             ? html`<div><strong>${localizeTerm(this, "merchelloSubscriptions_paymentMethodLabel", "Payment Method")}:</strong> ${sub.savedPaymentMethodLabel}</div>`
@@ -1114,7 +1203,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                   <strong>${localizeTerm(this, "merchelloSubscriptions_skippedCyclesLabel", "Skipped Deliveries")}:</strong>
                   ${sub.skippedBillingCyclesCount}
                   ${sub.nextDeliverySkippedUntilUtc
-                    ? ` (${localizeTerm(this, "merchelloSubscriptions_skippedUntil", "next billing %0%", new Date(sub.nextDeliverySkippedUntilUtc).toLocaleDateString(locale))})`
+                    ? ` (${localizeTerm(this, "merchelloSubscriptions_skippedUntil", "next billing %0%", formatCalendarDay(sub.nextDeliverySkippedUntilUtc))})`
                     : ""}
                 </div>
               `
@@ -1123,7 +1212,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             ? html`
                 <div>
                   <strong>${localizeTerm(this, "merchelloSubscriptions_trialEnds", "Trial Ends")}:</strong>
-                  ${new Date(sub.trialEndsAt).toLocaleDateString(locale)}
+                  ${formatCalendarDay(sub.trialEndsAt)}
                 </div>
               `
             : nothing}
@@ -1131,7 +1220,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             ? html`
                 <div>
                   <strong>${localizeTerm(this, "merchelloSubscriptions_currentPeriod", "Current Period")}:</strong>
-                  ${new Date(sub.currentPeriodStart).toLocaleDateString(locale)} – ${new Date(sub.currentPeriodEnd).toLocaleDateString(locale)}
+                  ${formatCalendarDay(sub.currentPeriodStart)} – ${formatCalendarDay(sub.currentPeriodEnd)}
                 </div>
               `
             : nothing}
@@ -1488,7 +1577,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                         ${inv.total != null ? html` — ${formatCurrency(inv.total, inv.currencyCode || sub.currencyCode)}` : nothing}
                       </div>
                       <small class="subtext">
-                        ${new Date(inv.periodStart).toLocaleDateString(locale)} – ${new Date(inv.periodEnd).toLocaleDateString(locale)}
+                        ${formatCalendarDay(inv.periodStart)} – ${formatCalendarDay(inv.periodEnd)}
                         ${inv.providerInvoiceId ? ` • ${inv.providerInvoiceId}` : ""}
                       </small>
                     </li>
@@ -1585,6 +1674,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
         .layout.has-detail {
           grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
           align-items: start;
+        }
+        .layout.has-detail .shown-in-detail {
+          display: none;
         }
       }
       uui-table-row.selected-row {

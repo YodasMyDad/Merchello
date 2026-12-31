@@ -237,6 +237,8 @@ export interface EmailDeliveryDetailDto extends EmailDeliveryDto {
   replyTo: string | null;
   attachmentNames: string[];
   isBodyRedacted: boolean;
+  /** Recipients, subject and body are hidden because this user may not view customers. */
+  isCustomerDataHidden?: boolean;
 }
 
 // Paginated email deliveries DTO

@@ -18,7 +18,9 @@
   <ItemGroup>
     <PackageVersion Include="Umbraco.Cms.Core" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Persistence.EFCore" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Persistence.EFCore.Sqlite" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Persistence.Sqlite" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Persistence.SqlServer" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Web.Website" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Web.Common" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Api.Common" Version="$(UmbracoCmsPackageVersion)" />
@@ -66,6 +68,13 @@
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
   </ItemGroup>
 
+  <!-- Examine 3.10.0 brings the Lucene.Net version without the known advisories. Pin Examine and not Lucene.Net itself: a stable
+       package may not depend on a prerelease (NU5104). Merchello.Tests needs Examine 4 for the Umbraco Search provider. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Merchello.Tests'">
+    <PackageVersion Include="Examine" Version="3.10.0" />
+    <PackageVersion Include="Examine.Lucene" Version="3.10.0" />
+  </ItemGroup>
+
   <!-- Core Libraries -->
   <ItemGroup>
     <PackageVersion Include="HtmlSanitizer" Version="11.0.75" />
@@ -99,6 +108,7 @@
 
   <!-- Testing -->
   <ItemGroup>
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />

@@ -11,6 +11,7 @@ using Amazon.Pay.API.Types;
 using Amazon.Pay.API.WebStore;
 using Amazon.Pay.API.WebStore.Charge;
 using Amazon.Pay.API.WebStore.CheckoutSession;
+using Amazon.Pay.API.WebStore.Dispute;
 using Amazon.Pay.API.WebStore.Interfaces;
 using Amazon.Pay.API.WebStore.Refund;
 using Amazon.Pay.API.WebStore.Types;
@@ -49,6 +50,9 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
     private const string MethodAlias = "amazonpay";
     private const int MaxCachedSigningCerts = 32;
     private static readonly TimeSpan MaxWebhookTimestampSkew = TimeSpan.FromMinutes(15);
+
+    // SNS signs the original publish time, and Amazon Pay retries a timed-out IPN hourly for 3 hours
+    private static readonly TimeSpan MaxWebhookAge = TimeSpan.FromHours(4);
 
     private static readonly JsonSerializerOptions WebhookJsonOptions = new()
     {
@@ -135,6 +139,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         Description = "Accept payments via Amazon Pay using the buyer's Amazon account. Supports auth & capture, refunds, and IPN webhooks.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
@@ -487,6 +492,35 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 () => client.CompleteCheckoutSession(checkoutSessionId, completeRequest),
                 cancellationToken);
 
+            if (!completeResponse.Success && MayBeCompleted(completeResponse))
+            {
+                // Amazon charges at the first completion, and a session tells afterwards how that went
+                var session = await Task.Run(() => client.GetCheckoutSession(checkoutSessionId), cancellationToken);
+                switch (session?.Success == true ? session.StatusDetails?.State?.Trim().ToLowerInvariant() : null)
+                {
+                    case "completed":
+                        var reference = await FindMerchantReferenceAsync(client, session!, cancellationToken);
+                        if (string.IsNullOrWhiteSpace(reference))
+                        {
+                            return PaymentMismatch.CreateWithoutReference(isKnownUnpaid: false, session!.ChargeId ?? session.ChargePermissionId);
+                        }
+
+                        if (ParseGuidOrNull(reference) != request.InvoiceId)
+                        {
+                            return PaymentResult.Failed("The Amazon Pay session belongs to another order.", "invoice_mismatch");
+                        }
+
+                        completeResponse = session!;
+                        break;
+                    case "canceled":
+                        return PaymentResult.Declined(
+                            session!.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the payment.",
+                            session.StatusDetails?.ReasonCode);
+                    default:
+                        return PaymentResult.TransientFailure("Amazon Pay did not say whether the payment was made.");
+                }
+            }
+
             if (!completeResponse.Success)
             {
                 var safeReason = ExtractSafeErrorSummary(completeResponse.RawResponse);
@@ -496,10 +530,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     completeResponse.Status,
                     completeResponse.RequestId,
                     safeReason);
-                return PaymentResult.Failed(
-                    string.IsNullOrWhiteSpace(safeReason)
-                        ? "Failed to complete Amazon Pay checkout session."
-                        : $"Failed to complete Amazon Pay checkout session: {safeReason}");
+                var errorMessage = string.IsNullOrWhiteSpace(safeReason)
+                    ? "Failed to complete Amazon Pay checkout session."
+                    : $"Failed to complete Amazon Pay checkout session: {safeReason}";
+                return completeResponse.Status is 401 or 403
+                    ? PaymentResult.TransientFailure(errorMessage)
+                    : PaymentResult.Failed(errorMessage);
             }
 
             ChargeResponse chargeResponse;
@@ -518,7 +554,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         existingChargeId,
                         chargeResponse.Status,
                         ExtractSafeErrorSummary(chargeResponse.RawResponse));
-                    return PaymentResult.Failed("Failed to retrieve Amazon Pay charge status.");
+                    return PaymentResult.TransientFailure("Failed to retrieve Amazon Pay charge status.");
                 }
             }
             else
@@ -526,7 +562,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 var chargePermissionId = completeResponse.ChargePermissionId;
                 if (string.IsNullOrWhiteSpace(chargePermissionId))
                 {
-                    return PaymentResult.Failed("Amazon Pay did not return a charge ID or charge permission ID.");
+                    return PaymentResult.TransientFailure("Amazon Pay did not return a charge ID or charge permission ID.");
                 }
 
                 var chargeRequest = new CreateChargeRequest(chargePermissionId, amount, currency)
@@ -536,7 +572,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
                 var headers = new Dictionary<string, string>
                 {
-                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
+                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey ?? checkoutSessionId)
                 };
 
                 chargeResponse = await Task.Run(
@@ -551,10 +587,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         request.InvoiceId,
                         chargeResponse.Status,
                         safeReason);
-                    return PaymentResult.Failed(
-                        string.IsNullOrWhiteSpace(safeReason)
-                            ? "Amazon Pay charge failed."
-                            : $"Amazon Pay charge failed: {safeReason}");
+                    var errorMessage = string.IsNullOrWhiteSpace(safeReason)
+                        ? "Amazon Pay charge failed."
+                        : $"Amazon Pay charge failed: {safeReason}";
+                    return IsUnknownOutcome(chargeResponse)
+                        ? PaymentResult.TransientFailure(errorMessage)
+                        : PaymentResult.Failed(errorMessage);
                 }
             }
 
@@ -565,9 +603,11 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 ?? chargeResponse.ChargeAmount?.CurrencyCode;
             if (reportedCurrency.HasValue && reportedCurrency.Value != currency)
             {
-                return PaymentResult.Failed(
+                return PaymentMismatch.Create(
+                    status is not ("declined" or "canceled" or "cancelled" or "nonchargeable"),
                     $"Amazon Pay charge currency ({reportedCurrency.Value}) does not match expected currency ({currency}).",
-                    "currency_mismatch");
+                    "currency_mismatch",
+                    transactionId);
             }
 
             var chargedAmount = chargeResponse.CaptureAmount?.Amount
@@ -579,18 +619,65 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 "captured" => PaymentResult.Completed(transactionId, chargedAmount),
                 "authorized" => PaymentResult.Authorized(transactionId, chargedAmount),
                 "pending" or "authorizationinitiated" or "captureinitiated" => PaymentResult.Pending(transactionId, chargedAmount),
-                "declined" or "canceled" or "cancelled" or "nonchargeable" => PaymentResult.Failed(
+                "declined" or "canceled" or "cancelled" or "nonchargeable" => PaymentResult.Declined(
                     chargeResponse.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the charge.",
                     chargeResponse.StatusDetails?.ReasonCode),
-                _ => PaymentResult.Failed($"Unexpected Amazon Pay charge state: {chargeResponse.StatusDetails?.State ?? "unknown"}")
+                _ => PaymentResult.TransientFailure($"Unexpected Amazon Pay charge state: {chargeResponse.StatusDetails?.State ?? "unknown"}")
             };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
+            // The SDK throws for timeouts, lost connections and unreadable responses, none of which rule out a charge
             _logger.LogError(ex, "Amazon Pay payment processing failed for invoice {InvoiceId}", request.InvoiceId);
-            return PaymentResult.Failed($"Amazon Pay error: {ex.Message}");
+            return PaymentResult.TransientFailure($"Amazon Pay error: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The order that a completed session was for. Amazon shows a completed session without merchantMetadata and refers to
+    /// the charge permission for it. A charge only has it for recurring payments. See:
+    /// https://developer.amazon.com/docs/amazon-pay-api-v2/checkout-session.html#complete-checkout-session
+    /// </summary>
+    /// <returns>Null when Amazon does not say it.</returns>
+    private static async Task<string?> FindMerchantReferenceAsync(
+        IWebStoreClient client,
+        CheckoutSessionResponse session,
+        CancellationToken cancellationToken)
+    {
+        var reference = session.MerchantMetadata?.MerchantReferenceId;
+        if (string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(session.ChargePermissionId))
+        {
+            var permission = await Task.Run(() => client.GetChargePermission(session.ChargePermissionId), cancellationToken);
+            reference = permission?.Success == true ? permission.MerchantMetadata?.MerchantReferenceId : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(session.ChargeId))
+        {
+            var charge = await Task.Run(() => client.GetCharge(session.ChargeId), cancellationToken);
+            reference = charge?.Success == true ? charge.MerchantMetadata?.MerchantReferenceId : null;
+        }
+
+        return reference;
+    }
+
+    /// <summary>
+    /// Whether an unsuccessful SDK response leaves the charge outcome unknown. The SDK reports status 0 once its
+    /// own retries of 408, 425, 429 and 5xx responses are exhausted. A refusal after such a retry can be about the retry.
+    /// </summary>
+    private static bool IsUnknownOutcome(AmazonPayResponse response) =>
+        response.Status is 0 or 408 or 425 or 429 or >= 500 || response.Retries > 0;
+
+    /// <summary>
+    /// Whether an earlier completion of the session may have gone through. See:
+    /// https://developer.amazon.com/docs/amazon-pay-api-v2/checkout-session.html#complete-checkout-session
+    /// </summary>
+    private static bool MayBeCompleted(CheckoutSessionResponse response) =>
+        IsUnknownOutcome(response) ||
+        response.RawResponse?.Contains("InvalidCheckoutSessionStatus", StringComparison.OrdinalIgnoreCase) == true;
 
     // =====================================================
     // Capture, Void & Refunds
@@ -604,12 +691,19 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is null)
         {
@@ -707,7 +801,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var captureRequest = new CaptureChargeRequest(roundedAmount, resolvedCurrency);
             var headers = new Dictionary<string, string>
             {
-                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(idempotencyKey: null)
+                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
             };
 
             var captureResponse = await Task.Run(
@@ -723,10 +817,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     captureResponse.Status,
                     captureResponse.RequestId,
                     safeReason);
-                return PaymentCaptureResult.Failure(
-                    string.IsNullOrWhiteSpace(safeReason)
-                        ? $"Amazon Pay capture failed (HTTP {captureResponse.Status})."
-                        : $"Amazon Pay capture failed: {safeReason}");
+                var message = string.IsNullOrWhiteSpace(safeReason)
+                    ? $"Amazon Pay capture failed (HTTP {captureResponse.Status})."
+                    : $"Amazon Pay capture failed: {safeReason}";
+                return IsUnknownOutcome(captureResponse)
+                    ? CaptureFailure.Unclear(message)
+                    : CaptureFailure.FromStatus(captureResponse.Status, message);
             }
 
             var state = captureResponse.StatusDetails?.State?.Trim().ToLowerInvariant();
@@ -744,6 +840,11 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);
             }
 
+            if (state is { Length: > 0 } and not ("captured" or "completed"))
+            {
+                return CaptureFailure.Unclear($"Unexpected Amazon Pay charge state: {captureResponse.StatusDetails?.State}.");
+            }
+
             return PaymentCaptureResult.Successful(
                 transactionId: captureResponse.ChargeId ?? transactionId.Trim(),
                 amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);
@@ -751,7 +852,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error capturing Amazon Pay charge {ChargeId}", transactionId);
-            return PaymentCaptureResult.Failure($"Amazon Pay capture error: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Amazon Pay capture error: {ex.Message}");
         }
     }
 
@@ -811,19 +912,20 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         var config = _config;
         if (config is null)
         {
-            return RefundResult.Failure("Amazon Pay is not configured.");
+            return RefundResult.Refused("Amazon Pay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Charge ID is required for Amazon Pay refund.");
+            return RefundResult.Refused("Charge ID is required for Amazon Pay refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var client = CreateClient(config);
@@ -845,7 +947,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         chargeId,
                         existingCharge.Status,
                         reason);
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         string.IsNullOrWhiteSpace(reason)
                             ? "Failed to retrieve Amazon Pay charge before refund."
                             : $"Failed to retrieve Amazon Pay charge: {reason}");
@@ -855,7 +957,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 {
                     if (!TryParseCurrency(request.CurrencyCode, out resolvedCurrency))
                     {
-                        return RefundResult.Failure($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
+                        return RefundResult.Refused($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
                     }
                 }
                 else
@@ -864,7 +966,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         ?? existingCharge.ChargeAmount?.CurrencyCode;
                     if (!chargeCurrency.HasValue)
                     {
-                        return RefundResult.Failure("Could not determine currency for Amazon Pay refund.");
+                        return RefundResult.Refused("Could not determine currency for Amazon Pay refund.");
                     }
 
                     resolvedCurrency = chargeCurrency.Value;
@@ -887,7 +989,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             {
                 if (!TryParseCurrency(request.CurrencyCode, out resolvedCurrency))
                 {
-                    return RefundResult.Failure($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
+                    return RefundResult.Refused($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
                 }
 
                 resolvedAmount = request.Amount.Value;
@@ -895,14 +997,14 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
             if (!IsCurrencySupportedForRegion(config.Region, resolvedCurrency))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"Currency '{resolvedCurrency}' is not supported for Amazon Pay region '{config.Region}'.");
             }
 
             var roundedAmount = RoundAmount(resolvedAmount, resolvedCurrency.ToString());
             if (roundedAmount <= 0m)
             {
-                return RefundResult.Failure("Remaining refundable amount must be greater than zero.");
+                return RefundResult.Refused("Remaining refundable amount must be greater than zero.");
             }
 
             var refundRequest = new CreateRefundRequest(chargeId, roundedAmount, resolvedCurrency);
@@ -917,6 +1019,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
             };
 
+            isSent = true;
             var refundResponse = await Task.Run(
                 () => client.CreateRefund(refundRequest, headers),
                 cancellationToken);
@@ -930,7 +1033,8 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     refundResponse.Status,
                     refundResponse.RequestId,
                     safeReason);
-                return RefundResult.Failure(
+                return RefundFailure.FromStatus(
+                    refundResponse.Status,
                     string.IsNullOrWhiteSpace(safeReason)
                         ? $"Amazon Pay refund failed (HTTP {refundResponse.Status})."
                         : $"Amazon Pay refund failed: {safeReason}");
@@ -939,7 +1043,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var state = refundResponse.StatusDetails?.State?.Trim().ToLowerInvariant();
             if (state == "declined")
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     refundResponse.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the refund.",
                     refundResponse.StatusDetails?.ReasonCode);
             }
@@ -951,7 +1055,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error refunding Amazon Pay charge {ChargeId}", request.TransactionId);
-            return RefundResult.Failure($"Amazon Pay refund error: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Amazon Pay refund error: {ex.Message}", isSent);
         }
     }
 
@@ -1028,10 +1132,11 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             return false;
         }
 
-        if ((DateTimeOffset.UtcNow - envelopeTimestamp).Duration() > MaxWebhookTimestampSkew)
+        var envelopeAge = DateTimeOffset.UtcNow - envelopeTimestamp;
+        if (envelopeAge > MaxWebhookAge || envelopeAge < -MaxWebhookTimestampSkew)
         {
             _logger.LogWarning(
-                "Amazon Pay SNS webhook validation failed: Timestamp '{Timestamp}' is outside the 15-minute replay window.",
+                "Amazon Pay SNS webhook validation failed: Timestamp '{Timestamp}' is outside the accepted delivery window.",
                 envelope.Timestamp);
             return false;
         }
@@ -1079,14 +1184,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             return false;
         }
 
+        // Outside the try: a certificate that can't be downloaded says nothing about the signature, and rejecting
+        // the message as invalid would stop Amazon from sending it again.
+        var certBytes = await GetSnsSigningCertificateBytesAsync(envelope.SigningCertUrl, cancellationToken);
+
         try
         {
-            var certBytes = await GetSnsSigningCertificateBytesAsync(envelope.SigningCertUrl, cancellationToken);
-            if (certBytes is null || certBytes.Length == 0)
-            {
-                return false;
-            }
-
             using var cert = X509CertificateLoader.LoadCertificate(certBytes);
             var nowUtc = DateTime.UtcNow;
             if (nowUtc < cert.NotBefore.ToUniversalTime() || nowUtc > cert.NotAfter.ToUniversalTime())
@@ -1259,6 +1362,65 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     reason: reason);
             }
 
+            if (objectType is "CHARGEBACK" or "DISPUTE")
+            {
+                if (client is not IDisputesClient disputesClient)
+                {
+                    return WebhookProcessingResult.Failure(
+                        "Amazon Pay client does not support dispute lookups.");
+                }
+
+                var dispute = await Task.Run(() => disputesClient.GetDispute(objectId), cancellationToken);
+                if (!dispute.Success)
+                {
+                    return WebhookProcessingResult.Failure(
+                        $"Failed to retrieve authoritative Amazon Pay dispute '{objectId}' (HTTP {dispute.Status}).");
+                }
+
+                Guid? invoiceId = null;
+                if (!string.IsNullOrWhiteSpace(ipn.ChargePermissionId))
+                {
+                    var permission = await Task.Run(() => client.GetChargePermission(ipn.ChargePermissionId), cancellationToken);
+                    if (permission.Success)
+                    {
+                        invoiceId = ParseGuidOrNull(permission.MerchantMetadata?.MerchantReferenceId);
+                    }
+                }
+
+                if (!invoiceId.HasValue && !string.IsNullOrWhiteSpace(dispute.ChargeId))
+                {
+                    var charge = await Task.Run(() => client.GetCharge(dispute.ChargeId), cancellationToken);
+                    if (charge.Success)
+                    {
+                        invoiceId = ParseGuidOrNull(charge.MerchantMetadata?.MerchantReferenceId);
+                        if (!invoiceId.HasValue && !string.IsNullOrWhiteSpace(charge.ChargePermissionId))
+                        {
+                            var permission = await Task.Run(() => client.GetChargePermission(charge.ChargePermissionId), cancellationToken);
+                            if (permission.Success)
+                            {
+                                invoiceId = ParseGuidOrNull(permission.MerchantMetadata?.MerchantReferenceId);
+                            }
+                        }
+                    }
+                }
+
+                var disputeReason = dispute.StatusDetails?.ReasonDescription
+                    ?? dispute.StatusDetails?.ReasonCode
+                    ?? dispute.FilingReason;
+
+                return MapDisputeStateToWebhookResult(
+                    disputeState: dispute.StatusDetails?.State,
+                    resolution: dispute.StatusDetails?.Resolution,
+                    disputeId: dispute.DisputeId ?? objectId,
+                    originalChargeId: dispute.ChargeId ?? ipn.ChargeId,
+                    invoiceId: invoiceId,
+                    amount: dispute.DisputeAmount?.Amount,
+                    currencyCode: dispute.DisputeAmount?.CurrencyCode?.ToString(),
+                    eventId: eventId,
+                    reason: disputeReason,
+                    occurredAtUtc: dispute.StatusDetails?.LastUpdatedTimestamp);
+            }
+
             return WebhookProcessingResult.Successful(
                 eventType: WebhookEventType.Unknown,
                 transactionId: objectId,
@@ -1325,6 +1487,38 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 Description = "Fired when an Amazon Pay refund transitions to Refunded.",
                 Category = WebhookEventCategory.Refund,
                 MerchelloEventType = WebhookEventType.RefundCompleted
+            },
+            new()
+            {
+                EventType = "REFUND.DECLINED",
+                DisplayName = "Refund Declined",
+                Description = "Fired when an Amazon Pay refund that was accepted is later declined.",
+                Category = WebhookEventCategory.Refund,
+                MerchelloEventType = WebhookEventType.RefundFailed
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.ACTION_REQUIRED",
+                DisplayName = "Chargeback Opened (Action Required)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is opened and requires merchant response.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeOpened
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.RESOLVED_WON",
+                DisplayName = "Chargeback Resolved (Merchant Won)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is resolved in the merchant's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.RESOLVED_LOST",
+                DisplayName = "Chargeback Resolved (Buyer Won)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is resolved in the buyer's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
             }
         ];
 
@@ -1347,17 +1541,26 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         }
 
         var normalizedEvent = (parameters.EventType ?? "CHARGE.CAPTURED").Trim().ToUpperInvariant();
-        var (objectType, state) = normalizedEvent switch
+        var (objectType, state, resolution) = normalizedEvent switch
         {
-            "CHARGE.AUTHORIZED" => ("CHARGE", "Authorized"),
-            "CHARGE.DECLINED" => ("CHARGE", "Declined"),
-            "CHARGE.CANCELED" or "CHARGE.CANCELLED" => ("CHARGE", "Canceled"),
-            "REFUND.REFUNDED" => ("REFUND", "Refunded"),
-            _ => ("CHARGE", "Captured")
+            "CHARGE.AUTHORIZED" => ("CHARGE", "Authorized", (string?)null),
+            "CHARGE.DECLINED" => ("CHARGE", "Declined", (string?)null),
+            "CHARGE.CANCELED" or "CHARGE.CANCELLED" => ("CHARGE", "Canceled", (string?)null),
+            "REFUND.REFUNDED" => ("REFUND", "Refunded", (string?)null),
+            "REFUND.DECLINED" => ("REFUND", "Declined", (string?)null),
+            "CHARGEBACK.ACTION_REQUIRED" => ("CHARGEBACK", "ActionRequired", (string?)null),
+            "CHARGEBACK.RESOLVED_WON" => ("CHARGEBACK", "Resolved", "MerchantWon"),
+            "CHARGEBACK.RESOLVED_LOST" => ("CHARGEBACK", "Resolved", "BuyerWon"),
+            _ => ("CHARGE", "Captured", (string?)null)
         };
 
         var objectId = string.IsNullOrWhiteSpace(parameters.TransactionId)
-            ? (objectType == "REFUND" ? $"S01-REF-{Guid.NewGuid():N}"[..24] : $"S01-CHG-{Guid.NewGuid():N}"[..24])
+            ? objectType switch
+            {
+                "REFUND" => $"S01-REF-{Guid.NewGuid():N}"[..24],
+                "CHARGEBACK" => $"S01-DSP-{Guid.NewGuid():N}"[..24],
+                _ => $"S01-CHG-{Guid.NewGuid():N}"[..24]
+            }
             : parameters.TransactionId.Trim();
         var currency = string.IsNullOrWhiteSpace(parameters.Currency)
             ? "USD"
@@ -1370,11 +1573,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             ObjectType = objectType,
             ObjectId = objectId,
             ChargePermissionId = $"S01-CP-{Guid.NewGuid():N}"[..24],
-            ChargeId = objectType == "REFUND" ? $"S01-CHG-{Guid.NewGuid():N}"[..24] : objectId,
+            ChargeId = objectType is "REFUND" or "CHARGEBACK" ? $"S01-CHG-{Guid.NewGuid():N}"[..24] : objectId,
             NotificationType = "STATE_CHANGE",
             NotificationId = notificationId,
             NotificationVersion = "V2",
             State = state,
+            Resolution = resolution,
             Amount = parameters.Amount,
             CurrencyCode = currency,
             MerchantReferenceId = parameters.InvoiceId?.ToString()
@@ -1487,7 +1691,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         sb.Append(key).Append('\n').Append(value).Append('\n');
     }
 
-    private async Task<byte[]?> GetSnsSigningCertificateBytesAsync(string certUrl, CancellationToken cancellationToken)
+    private async Task<byte[]> GetSnsSigningCertificateBytesAsync(string certUrl, CancellationToken cancellationToken)
     {
         if (SigningCertCache.TryGetValue(certUrl, out var cachedBytes))
         {
@@ -1496,20 +1700,9 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
         var client = _httpClientFactory?.CreateClient("AmazonPay") ?? FallbackHttpClient.Value;
         using var response = await client.GetAsync(certUrl, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogWarning(
-                "Failed to fetch Amazon Pay SNS signing certificate from {Url}: HTTP {Status}",
-                certUrl,
-                response.StatusCode);
-            return null;
-        }
+        response.EnsureSuccessStatusCode();
 
         var pemOrDerBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        if (pemOrDerBytes.Length == 0)
-        {
-            return null;
-        }
 
         // Validate it parses as a real X.509 certificate before caching its raw DER bytes
         using var parsedCert = X509CertificateLoader.LoadCertificate(pemOrDerBytes);
@@ -1554,6 +1747,21 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 currencyCode: ipn.CurrencyCode,
                 eventId: eventId,
                 reason: null);
+        }
+
+        if (objectType is "CHARGEBACK" or "DISPUTE")
+        {
+            return MapDisputeStateToWebhookResult(
+                disputeState: ipn.State,
+                resolution: ipn.Resolution,
+                disputeId: objectId,
+                originalChargeId: ipn.ChargeId,
+                invoiceId: invoiceId,
+                amount: ipn.Amount,
+                currencyCode: ipn.CurrencyCode,
+                eventId: eventId,
+                reason: null,
+                occurredAtUtc: null);
         }
 
         return WebhookProcessingResult.Successful(
@@ -1642,10 +1850,20 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         if (normalized == "declined")
         {
             _logger.LogWarning(
-                "Amazon Pay refund {RefundId} for charge {ChargeId} transitioned to Declined ({Reason}). Leaving original payment untouched.",
+                "Amazon Pay refund {RefundId} for charge {ChargeId} transitioned to Declined ({Reason}).",
                 refundId,
                 originalChargeId,
                 reason);
+
+            return WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.RefundFailed,
+                transactionId: refundId,
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId,
+                currencyCode: currencyCode,
+                originalTransactionId: originalChargeId,
+                reason: reason);
         }
 
         return WebhookProcessingResult.Successful(
@@ -1657,6 +1875,71 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             currencyCode: currencyCode,
             originalTransactionId: originalChargeId,
             reason: reason);
+    }
+
+    private static WebhookProcessingResult MapDisputeStateToWebhookResult(
+        string? disputeState,
+        string? resolution,
+        string disputeId,
+        string? originalChargeId,
+        Guid? invoiceId,
+        decimal? amount,
+        string? currencyCode,
+        string eventId,
+        string? reason,
+        DateTime? occurredAtUtc)
+    {
+        var normalizedState = disputeState?.Trim().ToLowerInvariant();
+        if (normalizedState is "actionrequired" or "underreview" or "open")
+        {
+            var opened = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeOpened,
+                transactionId: disputeId,
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId,
+                currencyCode: currencyCode,
+                originalTransactionId: originalChargeId,
+                reason: reason);
+            opened.OccurredAtUtc = occurredAtUtc;
+            return opened;
+        }
+
+        if (normalizedState is "resolved" or "closed")
+        {
+            var normalizedResolution = resolution?.Trim().ToLowerInvariant();
+            var outcome = normalizedResolution switch
+            {
+                "merchantwon" or "nofault" => "won",
+                "buyerwon" => "lost",
+                _ => "resolved_unknown"
+            };
+
+            var resolved = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeResolved,
+                transactionId: disputeId,
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId,
+                currencyCode: currencyCode,
+                originalTransactionId: originalChargeId,
+                reason: reason,
+                disputeOutcome: outcome);
+            resolved.OccurredAtUtc = occurredAtUtc;
+            return resolved;
+        }
+
+        var unknown = WebhookProcessingResult.Successful(
+            eventType: WebhookEventType.Unknown,
+            transactionId: disputeId,
+            invoiceId: invoiceId,
+            amount: amount,
+            eventId: eventId,
+            currencyCode: currencyCode,
+            originalTransactionId: originalChargeId,
+            reason: reason);
+        unknown.OccurredAtUtc = occurredAtUtc;
+        return unknown;
     }
 
     private IWebStoreClient CreateClient(AmazonPayConfig config) =>

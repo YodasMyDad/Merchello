@@ -39,9 +39,10 @@ public class Basket
     public DateTime DateUpdated { get; set; } = DateTime.UtcNow;
 
     /// <summary>
-    /// Concurrency token to detect conflicting basket modifications (e.g., multiple tabs)
+    /// Concurrency token to detect conflicting basket modifications (e.g., multiple tabs).
+    /// Empty until the basket is stored: a basket with a stamp is only ever updated, never added again.
     /// </summary>
-    public string ConcurrencyStamp { get; set; } = Guid.NewGuid().ToString();
+    public string ConcurrencyStamp { get; set; } = string.Empty;
 
     /// <summary>
     /// Currency of this basket

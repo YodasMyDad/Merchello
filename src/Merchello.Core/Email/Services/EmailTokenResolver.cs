@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
@@ -9,7 +11,13 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Returns.Extensions;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Models;
 
 namespace Merchello.Core.Email.Services;
 
@@ -242,6 +250,11 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
             double dbl => dbl.ToString("0.00", CultureInfo.InvariantCulture),
             float flt => flt.ToString("0.00", CultureInfo.InvariantCulture),
             bool b => b ? "Yes" : "No",
+            OrderStatus status => status.ToLabel(),
+            ShipmentStatus status => status.ToLabel(),
+            ReturnStatus status => status.GetStatusLabel(),
+            SubscriptionStatus status => status.GetStatusLabel(),
+            Enum other => SplitCamelCase(other.ToString()),
             _ => value.ToString() ?? ""
         };
     }

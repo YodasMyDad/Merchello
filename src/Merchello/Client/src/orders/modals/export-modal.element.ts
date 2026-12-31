@@ -156,6 +156,42 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
             item.storeCurrencyCode
           ),
       },
+      // Added later than the columns above, so at the end: bookkeeping imports can go by position
+      { header: "Discount", accessor: (item) => this._formatCsvAmount(item.discount, item.currencyCode) },
+      { header: "Payment Fee", accessor: (item) => this._formatCsvAmount(item.paymentFee, item.currencyCode) },
+      { header: "Tax Included", accessor: (item) => (item.pricesIncludeTax ? "Yes" : "No") },
+      {
+        header: "Discount (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.discountInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.discount : null),
+            item.storeCurrencyCode
+          ),
+      },
+      {
+        header: "Payment Fee (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.paymentFeeInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.paymentFee : null),
+            item.storeCurrencyCode
+          ),
+      },
+      {
+        header: "Adjustments After Tax",
+        accessor: (item) => this._formatCsvAmount(item.adjustmentsAfterTax, item.currencyCode),
+      },
+      {
+        header: "Adjustments After Tax (Store)",
+        // No amount in the store currency although there is an adjustment: not known, so not 0
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.adjustmentsAfterTaxInStoreCurrency ??
+              (item.currencyCode === item.storeCurrencyCode || item.adjustmentsAfterTax === 0
+                ? item.adjustmentsAfterTax
+                : null),
+            item.storeCurrencyCode
+          ),
+      },
     ];
 
     // Generate and download CSV

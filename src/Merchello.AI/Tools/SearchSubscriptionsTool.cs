@@ -60,11 +60,9 @@ public sealed class SearchSubscriptionsTool(
             return new { totalCount = 0, items = Array.Empty<object>() };
         }
 
-        SubscriptionStatus? parsedStatus = null;
-        if (!string.IsNullOrWhiteSpace(args.Status) &&
-            Enum.TryParse<SubscriptionStatus>(args.Status.Trim(), ignoreCase: true, out var statusVal))
+        if (!MerchelloAIToolResults.TryParseFilter<SubscriptionStatus>(args.Status, "status", out var parsedStatus, out var statusError))
         {
-            parsedStatus = statusVal;
+            return statusError;
         }
 
         var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
@@ -84,6 +82,7 @@ public sealed class SearchSubscriptionsTool(
         return new
         {
             totalCount = page.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             metrics = new
             {
                 metrics.ActiveCount,

@@ -24,8 +24,34 @@ public interface IMjmlHelper
     IHtmlContent Spacer(int height = 20);
     IHtmlContent OrderSummary(Invoice invoice);
     IHtmlContent AddressBlock(Address? address, string? title = null);
+
+    /// <summary>
+    /// The same, without the name of the person when <paramref name="showName"/> is false: at a pickup location that is the shopper.
+    /// </summary>
+    IHtmlContent AddressBlock(Address? address, string? title, bool showName) => AddressBlock(address, title);
+
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null);
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol);
+
+    /// <summary>
+    /// A table of an invoice's lines, or some of them, priced the way the invoice's totals are.
+    /// </summary>
+    IHtmlContent InvoiceLineItemsTable(
+        IEnumerable<LineItem> items,
+        Invoice? invoice,
+        bool hidePrices = false,
+        string? culture = null) =>
+        LineItemsTable(items, invoice?.CurrencyCode, invoice?.CurrencySymbol);
+
     IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items);
+
+    /// <summary>
+    /// The items of an abandoned cart, followed by the rows that lead to its total.
+    /// </summary>
+    IHtmlContent AbandonedCartItems(
+        IEnumerable<AbandonedCheckoutLineItemSnapshot>? items,
+        IEnumerable<AbandonedCartTotalRow>? totalRows) =>
+        AbandonedCartItems(items);
+
     IHtmlContent UpsellSuggestions(MerchelloNotification notification);
 }

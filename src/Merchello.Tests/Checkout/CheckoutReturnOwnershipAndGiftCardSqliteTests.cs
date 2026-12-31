@@ -13,6 +13,9 @@ using Merchello.Core.GiftCards.Services;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
@@ -84,6 +87,37 @@ public class CheckoutReturnOwnershipAndGiftCardSqliteTests
         var authorized = await guard.ValidateReturnOwnershipAsync(invoice);
 
         authorized.ShouldBeTrue();
+    }
+
+    /// <summary>Orders from before 2.5.0, or from before the shop's store had its row, have no store.</summary>
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(false, null, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    public async Task ValidateReturnOwnershipAsync_OrderWithoutStore_BelongsToTheDefaultStoreOnly(
+        bool isDefaultStore,
+        bool? isOrderOfThisStore,
+        bool isAccepted)
+    {
+        var activeStoreId = Guid.NewGuid();
+        var invoice = new Invoice
+        {
+            Id = Guid.NewGuid(),
+            BasketId = Guid.NewGuid(),
+            StoreId = isOrderOfThisStore == null ? null : isOrderOfThisStore.Value ? activeStoreId : Guid.NewGuid()
+        };
+        var storeContext = new StoreContext();
+        using var store = storeContext.BeginScope(activeStoreId, isDefaultStore ? "default" : "outlet", isDefaultStore);
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Headers.Cookie =
+            $"{StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext)}={invoice.BasketId}";
+
+        var guard = CreateGuardService(httpContext, storeContext: storeContext);
+
+        (await guard.ValidateReturnOwnershipAsync(invoice)).ShouldBe(isAccepted);
     }
 
     [Fact]
@@ -267,7 +301,8 @@ public class CheckoutReturnOwnershipAndGiftCardSqliteTests
         HttpContext httpContext,
         ICheckoutSessionService? checkoutSessionService = null,
         IPaymentService? paymentService = null,
-        IDataProtectionProvider? dataProtectionProvider = null)
+        IDataProtectionProvider? dataProtectionProvider = null,
+        IStoreContext? storeContext = null)
     {
         var checkoutServiceMock = new Mock<ICheckoutService>();
         checkoutServiceMock
@@ -288,7 +323,8 @@ public class CheckoutReturnOwnershipAndGiftCardSqliteTests
             new Mock<IMemberManager>().Object,
             httpContextAccessorMock.Object,
             NullLogger<CheckoutPaymentGuardService>.Instance,
-            dataProtectionProvider: dataProtectionProvider);
+            dataProtectionProvider: dataProtectionProvider,
+            storeContext: storeContext);
     }
 
     private sealed class FakeSessionFeature(ISession session) : ISessionFeature

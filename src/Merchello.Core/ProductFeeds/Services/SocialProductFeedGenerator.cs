@@ -4,6 +4,7 @@ using System.Xml;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -39,7 +40,9 @@ public class SocialProductFeedGenerator(
     ILogger<SocialProductFeedGenerator> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingCostResolver? shippingCostResolver = null,
-    ITaxProviderManager? taxProviderManager = null) : ISocialProductFeedGenerator
+    ITaxProviderManager? taxProviderManager = null,
+    IPriceResolutionService? priceResolutionService = null,
+    IMarketService? marketService = null) : ISocialProductFeedGenerator
 {
     private const string GoogleNamespace = "http://base.google.com/ns/1.0";
     private const int MaxAdditionalImageLinks = 10;
@@ -59,7 +62,9 @@ public class SocialProductFeedGenerator(
         logger,
         storeSettingsService,
         shippingCostResolver,
-        taxProviderManager);
+        taxProviderManager,
+        priceResolutionService,
+        marketService);
 
     internal int BatchSize { get; set; } = 500;
 
@@ -132,6 +137,7 @@ public class SocialProductFeedGenerator(
             }
 
             _pipeline.PreloadBatchMediaUrls(run, batch);
+            await _pipeline.PreloadBatchPricesAsync(run, batch, cancellationToken);
 
             foreach (var product in batch)
             {
@@ -248,6 +254,7 @@ public class SocialProductFeedGenerator(
             }
 
             _pipeline.PreloadBatchMediaUrls(run, batch);
+            await _pipeline.PreloadBatchPricesAsync(run, batch, cancellationToken);
 
             foreach (var product in batch)
             {

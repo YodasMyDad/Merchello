@@ -2,7 +2,6 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
@@ -12,12 +11,6 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class UpsellRuleProposalHandler(IUpsellService upsellService) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.UpsellRule;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -33,100 +26,120 @@ public class UpsellRuleProposalHandler(IUpsellService upsellService) : IMcpPropo
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        UpsellPayload? payload;
-        try
+        if (!McpProposalArguments<UpsellPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<UpsellPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid upsell rule arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null)
-        {
-            result.AddErrorMessage("Upsell rule arguments are required.");
-            return result;
-        }
-
-        if (string.IsNullOrWhiteSpace(payload.Name) || string.IsNullOrWhiteSpace(payload.Heading))
-        {
-            result.AddErrorMessage("name and heading are required.");
-            return result;
-        }
-
-        payload.Name = payload.Name.Trim();
-        payload.Heading = payload.Heading.Trim();
+        var payload = args.Value;
         payload.MaxProducts = Math.Clamp(payload.MaxProducts, 1, 20);
 
-        if (payload.StartsAt.HasValue && payload.EndsAt.HasValue && payload.EndsAt.Value <= payload.StartsAt.Value)
-        {
-            result.AddErrorMessage("endsAt must be after startsAt.");
-            return result;
-        }
-
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
-
+        UpsellRule? existing = null;
         if (payload.Id.HasValue)
         {
-            var existing = await upsellService.GetByIdAsync(payload.Id.Value, ct);
+            existing = await upsellService.GetByIdAsync(payload.Id.Value, ct);
             if (existing == null)
             {
-                result.AddErrorMessage($"Upsell rule '{payload.Id}' was not found.");
-                return result;
+                return McpProposalResult.Rejected($"Upsell rule '{payload.Id}' was not found.");
             }
 
-            targetIds.Add($"upsell:{existing.Id:D}");
-            changes.Add(new McpProposalChangeItem
+            if (args.FirstNull("name", "heading", "startsAt", "triggerRules", "recommendationRules") is { } field)
             {
-                Entity = "UpsellRule",
-                Field = payload.Name,
-                Operation = "update",
-                OldValue = $"{existing.Name} (Heading='{existing.Heading}', MaxProducts={existing.MaxProducts})",
-                NewValue = $"{payload.Name} (Heading='{payload.Heading}', MaxProducts={payload.MaxProducts}, Location={payload.DisplayLocation})"
-            });
+                return McpProposalResult.Rejected($"{field} cannot be cleared. Leave it out to keep its value.");
+            }
         }
-        else
+        else if (string.IsNullOrWhiteSpace(payload.Name) || string.IsNullOrWhiteSpace(payload.Heading))
         {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "UpsellRule",
-                Field = payload.Name,
-                Operation = "create",
-                NewValue = $"{payload.Name} (Heading='{payload.Heading}', MaxProducts={payload.MaxProducts}, Location={payload.DisplayLocation})"
-            });
+            return McpProposalResult.Rejected("name and heading are required.");
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        var startsAt = args.Has("startsAt") ? payload.StartsAt : existing?.StartsAt;
+        var endsAt = args.Has("endsAt") ? payload.EndsAt : existing?.EndsAt;
+        if ((args.Has("startsAt") || args.Has("endsAt")) && startsAt.HasValue && endsAt.HasValue && endsAt.Value <= startsAt.Value)
+        {
+            return McpProposalResult.Rejected("endsAt must be after startsAt.");
+        }
+
+        var name = existing?.Name ?? payload.Name;
+        var heading = existing?.Heading ?? payload.Heading;
+        IReadOnlyList<string> targetIds = existing != null ? [$"upsell:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(existing != null ? args.ToChangePayload() : args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        var preview = new McpProposalPreview
+        return new CrudResult<McpStagedProposalData>
         {
-            Changes = changes,
-            AffectedCount = 1
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Update Upsell Rule: {McpProposalText.Quote(name)}" : $"Create Upsell Rule: {McpProposalText.Quote(name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} upsell rule {McpProposalText.Quote(name)} ({McpProposalText.Quote(heading)}).",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { AffectedCount = 1, Skipped = args.Ignored },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        result.ResultObject = new McpStagedProposalData
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        if (!McpProposalArguments<UpsellPayload>.TryRead(payload, out var args, out _))
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = payload.Id.HasValue ? $"Update Upsell Rule: {payload.Name}" : $"Create Upsell Rule: {payload.Name}",
-            Summary = $"{(payload.Id.HasValue ? "Update" : "Create")} upsell rule '{payload.Name}' ('{payload.Heading}').",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
+            return null;
+        }
 
-        return result;
+        if (!args.Value.Id.HasValue)
+        {
+            return McpProposalState.ForNew(
+                $"UpsellRule: {args.Value.Name}",
+                [
+                    new McpProposalChangeItem
+                    {
+                        Entity = $"UpsellRule: {args.Value.Name}",
+                        Field = "Status",
+                        NewValue = (args.Value.StartsAt > DateTime.UtcNow ? UpsellStatus.Scheduled : UpsellStatus.Draft).ToString(),
+                        Operation = "create"
+                    }
+                ]);
+        }
+
+        var existing = await upsellService.GetByIdAsync(args.Value.Id.Value, ct);
+        if (existing == null)
+        {
+            return null;
+        }
+
+        var status = existing.Status;
+        if ((args.Has("startsAt") || args.Has("endsAt")) &&
+            existing.Status is UpsellStatus.Active or UpsellStatus.Scheduled or UpsellStatus.Expired)
+        {
+            var now = DateTime.UtcNow;
+            var endsAt = args.Has("endsAt") ? args.Value.EndsAt : existing.EndsAt;
+            status = endsAt <= now ? UpsellStatus.Expired
+                : (args.Value.StartsAt ?? existing.StartsAt) > now ? UpsellStatus.Scheduled
+                : UpsellStatus.Active;
+        }
+
+        var label = $"UpsellRule: {existing.Name}";
+        return McpProposalState.ForExisting(
+            label,
+            McpProposalJson.ToObject(ToPayload(existing)),
+            status == existing.Status
+                ? null
+                :
+                [
+                    new McpProposalChangeItem
+                    {
+                        Entity = label,
+                        Field = "Status",
+                        OldValue = existing.Status.ToString(),
+                        NewValue = status.ToString(),
+                        Note = "The status follows the start and end date."
+                    }
+                ]);
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -142,11 +155,11 @@ public class UpsellRuleProposalHandler(IUpsellService upsellService) : IMcpPropo
             object snapshotObj = existing == null
                 ? new { missing = true, id }
                 : new { missing = false, existing.Id, existing.Name, existing.Heading, existing.Status, existing.DateUpdated };
-            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snapshotObj, JsonOptions));
+            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snapshotObj));
         }
 
         var name = payload.TryGetProperty("name", out var nEl) ? nEl.GetString() : string.Empty;
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(new { mode = "create", name }, JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(new { mode = "create", name }));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -154,59 +167,25 @@ public class UpsellRuleProposalHandler(IUpsellService upsellService) : IMcpPropo
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<UpsellPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
+        using var payloadDoc = JsonDocument.Parse(proposal.PayloadJson ?? "{}");
+        if (!McpProposalArguments<UpsellPayload>.TryRead(payloadDoc.RootElement, out var args, out var error))
         {
-            result.AddErrorMessage("Invalid upsell rule payload.");
-            return result;
+            return McpProposalResult.NotApplied(error);
         }
 
+        var payload = args.Value;
         if (payload.Id.HasValue)
         {
-            var upd = await upsellService.UpdateAsync(payload.Id.Value, new UpdateUpsellParameters
-            {
-                Name = payload.Name,
-                Description = payload.Description,
-                Heading = payload.Heading,
-                Message = payload.Message,
-                Priority = payload.Priority,
-                MaxProducts = payload.MaxProducts,
-                SortBy = payload.SortBy,
-                SuppressIfInCart = payload.SuppressIfInCart,
-                DisplayLocation = payload.DisplayLocation,
-                CheckoutMode = payload.CheckoutMode,
-                DefaultChecked = payload.DefaultChecked,
-                AutoAddToBasket = payload.AutoAddToBasket,
-                StartsAt = payload.StartsAt,
-                EndsAt = payload.EndsAt,
-                TriggerRules = payload.TriggerRules,
-                RecommendationRules = payload.RecommendationRules
-            }, ct);
+            // A property that is not in the payload is null here, which the service leaves alone.
+            var changes = payloadDoc.RootElement.Deserialize<UpdateUpsellParameters>(McpProposalJson.Options)!;
+            changes.Description = args.IsNull("description") ? string.Empty : changes.Description;
+            changes.Message = args.IsNull("message") ? string.Empty : changes.Message;
+            changes.ClearEndsAt = args.IsNull("endsAt");
 
-            if (!upd.Success || upd.ResultObject == null)
-            {
-                foreach (var msg in upd.Messages)
-                {
-                    result.Messages.Add(msg);
-                }
-
-                if (result.Success)
-                {
-                    result.AddErrorMessage("Failed to update upsell rule.");
-                }
-
-                return result;
-            }
-
-            result.ResultObject = new
-            {
-                id = upd.ResultObject.Id,
-                name = upd.ResultObject.Name,
-                heading = upd.ResultObject.Heading,
-                status = upd.ResultObject.Status.ToString()
-            };
-            return result;
+            var upd = await upsellService.UpdateAsync(payload.Id.Value, changes, ct);
+            return upd.Success && upd.ResultObject != null
+                ? McpProposalResult.Applied(ToOutput(upd.ResultObject))
+                : McpProposalResult.NotApplied(upd, "Failed to update upsell rule.");
         }
 
         var create = await upsellService.CreateAsync(new CreateUpsellParameters
@@ -230,29 +209,64 @@ public class UpsellRuleProposalHandler(IUpsellService upsellService) : IMcpPropo
             RecommendationRules = payload.RecommendationRules
         }, ct);
 
-        if (!create.Success || create.ResultObject == null)
+        return create.Success && create.ResultObject != null
+            ? McpProposalResult.Applied(ToOutput(create.ResultObject))
+            : McpProposalResult.NotApplied(create, "Failed to create upsell rule.");
+    }
+
+    private static object ToOutput(UpsellRule rule) => new
+    {
+        id = rule.Id,
+        name = rule.Name,
+        heading = rule.Heading,
+        status = rule.Status.ToString()
+    };
+
+    private static UpsellPayload ToPayload(UpsellRule rule) => new()
+    {
+        Id = rule.Id,
+        Name = rule.Name,
+        Description = rule.Description,
+        Heading = rule.Heading,
+        Message = rule.Message,
+        Priority = rule.Priority,
+        MaxProducts = rule.MaxProducts,
+        SortBy = rule.SortBy,
+        SuppressIfInCart = rule.SuppressIfInCart,
+        DisplayLocation = rule.DisplayLocation,
+        CheckoutMode = rule.CheckoutMode,
+        DefaultChecked = rule.DefaultChecked,
+        AutoAddToBasket = rule.AutoAddToBasket,
+        StartsAt = rule.StartsAt,
+        EndsAt = rule.EndsAt,
+        TriggerRules = rule.TriggerRules.Select(ToTriggerRule).ToList(),
+        RecommendationRules = rule.RecommendationRules.Select(r => new CreateUpsellRecommendationRuleParameters
         {
-            foreach (var msg in create.Messages)
-            {
-                result.Messages.Add(msg);
-            }
+            RecommendationType = r.RecommendationType,
+            RecommendationIds = r.GetRecommendationIdsList(),
+            MatchTriggerFilters = r.MatchTriggerFilters,
+            MatchFilterIds = r.GetMatchFilterIdsList()
+        }).ToList()
+    };
 
-            if (result.Success)
-            {
-                result.AddErrorMessage("Failed to create upsell rule.");
-            }
+    /// <summary>
+    /// Basket value triggers keep their amounts, not IDs, in <see cref="UpsellTriggerRule.TriggerIds"/>.
+    /// </summary>
+    private static CreateUpsellTriggerRuleParameters ToTriggerRule(UpsellTriggerRule rule)
+    {
+        var amounts = rule.TriggerIds?.TrimStart().StartsWith('{') == true
+            ? JsonSerializer.Deserialize<CreateUpsellTriggerRuleParameters>(rule.TriggerIds, McpProposalJson.Options)
+            : null;
 
-            return result;
-        }
-
-        result.ResultObject = new
+        return new CreateUpsellTriggerRuleParameters
         {
-            id = create.ResultObject.Id,
-            name = create.ResultObject.Name,
-            heading = create.ResultObject.Heading,
-            status = create.ResultObject.Status.ToString()
+            TriggerType = rule.TriggerType,
+            TriggerIds = amounts == null ? rule.GetTriggerIdsList() : null,
+            Value = amounts?.Value,
+            Min = amounts?.Min,
+            Max = amounts?.Max,
+            ExtractFilterIds = rule.GetExtractFilterIdsList()
         };
-        return result;
     }
 
     private sealed class UpsellPayload

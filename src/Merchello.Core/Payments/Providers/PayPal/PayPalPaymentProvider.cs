@@ -1,12 +1,15 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.PayPal.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Returns.Services;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
@@ -33,9 +36,9 @@ namespace Merchello.Core.Payments.Providers.PayPal;
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/paypal
 /// Required webhook events: CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED,
-/// PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.REFUNDED
+/// PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.DECLINED, PAYMENT.CAPTURE.REFUNDED, PAYMENT.REFUND.FAILED
 /// </remarks>
-public class PayPalPaymentProvider(
+public partial class PayPalPaymentProvider(
     IHttpClientFactory httpClientFactory,
     ICurrencyService? currencyService = null,
     ILogger<PayPalPaymentProvider>? logger = null) : PaymentProviderBase, ISubscriptionPaymentProvider, IDisposable
@@ -44,6 +47,12 @@ public class PayPalPaymentProvider(
     {
         "HUF", "JPY", "TWD", "KRW"
     };
+
+    private static readonly TimeSpan MaxWebhookClockSkew = TimeSpan.FromMinutes(15);
+
+    // PayPal retries for up to 3 days and doesn't document re-stamping retries. Rejecting them would lose paid
+    // orders, and replays are already ignored by webhook event ID.
+    private static readonly TimeSpan MaxWebhookAge = TimeSpan.FromDays(3) + MaxWebhookClockSkew;
 
     private static readonly JsonSerializerOptions WebhookJsonOptions = new()
     {
@@ -79,11 +88,6 @@ public class PayPalPaymentProvider(
     /// </summary>
     private const string PayPalPaymentAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/paypal-unified-adapter.js";
 
-    /// <summary>
-    /// SVG icon for Pay Later (clock with currency symbol).
-    /// </summary>
-    private const string PayLaterIconSvg = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" fill="#FFD140"/><path d="M12 6v6l4 2" stroke="#003087" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 16.5l2.5 2.5" stroke="#003087" stroke-width="2" stroke-linecap="round"/></svg>""";
-
     /// <inheritdoc />
     public override PaymentProviderMetadata Metadata => new()
     {
@@ -94,6 +98,7 @@ public class PayPalPaymentProvider(
         Description = "Accept payments via PayPal. Supports PayPal Checkout and Pay Later options.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = true,
@@ -127,8 +132,9 @@ public class PayPalPaymentProvider(
             4. Select these events:
                - `CHECKOUT.ORDER.APPROVED`
                - `PAYMENT.CAPTURE.COMPLETED`
-               - `PAYMENT.CAPTURE.DENIED`
+               - `PAYMENT.CAPTURE.DENIED` and `PAYMENT.CAPTURE.DECLINED`
                - `PAYMENT.CAPTURE.REFUNDED`
+               - `PAYMENT.REFUND.FAILED`
             5. Click **Save**
             6. Copy the **Webhook ID** from the webhook list
 
@@ -184,12 +190,14 @@ public class PayPalPaymentProvider(
             Alias = "paylater",
             DisplayName = "Pay Later",
             Icon = "icon-paypal",
-            IconHtml = PayLaterIconSvg,
+            IconHtml = ProviderBrandLogoCatalog.PayPal,
             Description = "Buy now and pay over time with PayPal Pay Later.",
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = false,
             DefaultSortOrder = 15,
-            MethodType = PaymentMethodTypes.BuyNowPayLater
+            MethodType = PaymentMethodTypes.BuyNowPayLater,
+            // PayPal excludes recurring payment integrations from Pay Later
+            SupportsSubscriptions = false
         }
     ];
 
@@ -325,7 +333,8 @@ public class PayPalPaymentProvider(
                 request.ReturnUrl,
                 ("invoiceId", request.InvoiceId.ToString()),
                 ("provider", "paypal"),
-                ("vaultSetup", "true"));
+                ("vaultSetup", "true"),
+                ("keptFor", OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId) ? "order" : "customer"));
             var vaultSetup = await CreateVaultSetupSessionAsync(
                 new VaultSetupRequest
                 {
@@ -529,6 +538,9 @@ public class PayPalPaymentProvider(
             return PaymentResult.Failed("PayPal order ID is required.");
         }
 
+        // Until capture/authorize is sent nothing can have been charged, so only failures after that are ambiguous
+        var paymentAttempted = false;
+
         try
         {
             var ordersController = _client.OrdersController;
@@ -550,16 +562,18 @@ public class PayPalPaymentProvider(
                 request.CurrencyCode);
             if (preCaptureValidationError != null)
             {
-                return PaymentResult.Failed(preCaptureValidationError, "ORDER_MISMATCH");
+                var takenId = FindTakenPayment(existingOrder, request.InvoiceId);
+                return PaymentMismatch.Create(takenId != null, preCaptureValidationError, "ORDER_MISMATCH", takenId);
             }
 
+            var isAlreadyFinalised = IsAlreadyFinalisedForInvoice(existingOrder, request.InvoiceId);
             var paypalRequestId = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
                 ? TruncateRequestId(request.IdempotencyKey)
                 : null;
 
             // Handle Authorize-only orders
             if (existingOrder.Intent == CheckoutPaymentIntent.Authorize ||
-                _captureIntent == CheckoutPaymentIntent.Authorize)
+                (!isAlreadyFinalised && _captureIntent == CheckoutPaymentIntent.Authorize))
             {
                 var authorizeInput = new AuthorizeOrderInput()
                 {
@@ -568,11 +582,13 @@ public class PayPalPaymentProvider(
                     PaypalRequestId = paypalRequestId
                 };
 
-                var authResponse = await ordersController.AuthorizeOrderAsync(authorizeInput, cancellationToken);
-                var authOrder = authResponse.Data;
+                paymentAttempted = true;
+                var authOrder = isAlreadyFinalised
+                    ? ToAuthorizeResponse(existingOrder)
+                    : (await ordersController.AuthorizeOrderAsync(authorizeInput, cancellationToken)).Data;
                 if (authOrder is null)
                 {
-                    return PaymentResult.Failed("Failed to authorize PayPal order.");
+                    return PaymentResult.TransientFailure("PayPal did not confirm the authorization.");
                 }
 
                 if (authOrder.Status == OrderStatus.Completed)
@@ -581,7 +597,12 @@ public class PayPalPaymentProvider(
                     var authorization = purchaseUnit?.Payments?.Authorizations?.FirstOrDefault();
                     if (authorization?.Status is AuthorizationStatus.Denied or AuthorizationStatus.Voided)
                     {
-                        return PaymentResult.Failed($"PayPal authorization status was {authorization.Status}.");
+                        return PaymentResult.Declined($"PayPal authorization status was {authorization.Status}.");
+                    }
+
+                    if (authorization?.Status is not (null or AuthorizationStatus.Created or AuthorizationStatus.Pending))
+                    {
+                        return PaymentResult.TransientFailure($"Unexpected PayPal authorization status: {authorization.Status}.");
                     }
 
                     var transactionId = authorization?.Id ?? authOrder.Id ?? orderId;
@@ -601,7 +622,7 @@ public class PayPalPaymentProvider(
                         request.CurrencyCode);
                     if (postAuthError != null)
                     {
-                        return PaymentResult.Failed(postAuthError, "AMOUNT_MISMATCH");
+                        return PaymentMismatch.Create(isMoneyTaken: true, postAuthError, "AMOUNT_MISMATCH", transactionId);
                     }
 
                     if (authorization?.Status == AuthorizationStatus.Pending)
@@ -628,7 +649,8 @@ public class PayPalPaymentProvider(
                     OrderStatus.Approved => PaymentResult.Failed(
                         "PayPal order was approved but authorization did not complete.",
                         "ORDER_NOT_AUTHORIZED"),
-                    OrderStatus.Voided => PaymentResult.Failed("Payment was cancelled."),
+                    OrderStatus.Voided => PaymentResult.Declined("Payment was cancelled."),
+                    null or OrderStatus._Unknown => PaymentResult.TransientFailure("PayPal returned an unrecognised order status."),
                     _ => PaymentResult.Failed($"Unexpected order status: {authOrder.Status}")
                 };
             }
@@ -641,12 +663,14 @@ public class PayPalPaymentProvider(
                 PaypalRequestId = paypalRequestId
             };
 
-            var response = await ordersController.CaptureOrderAsync(captureInput, cancellationToken);
-            var order = response.Data;
+            paymentAttempted = true;
+            var order = isAlreadyFinalised
+                ? existingOrder
+                : (await ordersController.CaptureOrderAsync(captureInput, cancellationToken)).Data;
 
             if (order is null)
             {
-                return PaymentResult.Failed("Failed to capture PayPal order.");
+                return PaymentResult.TransientFailure("PayPal did not confirm the capture.");
             }
 
             // Check if capture was successful
@@ -657,9 +681,13 @@ public class PayPalPaymentProvider(
                 var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
                 if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
                 {
-                    return capture.Status == CaptureStatus.Pending
-                        ? PaymentResult.Pending(capture.Id ?? order.Id ?? orderId, request.Amount ?? 0m)
-                        : PaymentResult.Failed($"PayPal capture status was {capture.Status}.");
+                    return capture.Status switch
+                    {
+                        CaptureStatus.Pending => PaymentResult.Pending(capture.Id ?? order.Id ?? orderId, request.Amount ?? 0m),
+                        CaptureStatus.Declined or CaptureStatus.Failed or CaptureStatus.Refunded =>
+                            PaymentResult.Declined($"PayPal capture status was {capture.Status}."),
+                        _ => PaymentResult.TransientFailure($"Unexpected PayPal capture status: {capture.Status}.")
+                    };
                 }
 
                 var transactionId = capture?.Id ?? order.Id ?? orderId;
@@ -679,7 +707,7 @@ public class PayPalPaymentProvider(
                     request.CurrencyCode);
                 if (postCaptureValidationError != null)
                 {
-                    return PaymentResult.Failed(postCaptureValidationError, "AMOUNT_MISMATCH");
+                    return PaymentMismatch.Create(isMoneyTaken: true, postCaptureValidationError, "AMOUNT_MISMATCH", transactionId);
                 }
 
                 var vaultDetails = ExtractVaultDetailsFromWallet(
@@ -708,12 +736,19 @@ public class PayPalPaymentProvider(
                     "PayPal order was approved but capture did not complete.",
                     "ORDER_NOT_CAPTURED"),
 
-                OrderStatus.Voided => PaymentResult.Failed(
+                OrderStatus.Voided => PaymentResult.Declined(
                     "Payment was cancelled."),
+
+                null or OrderStatus._Unknown => PaymentResult.TransientFailure(
+                    "PayPal returned an unrecognised order status."),
 
                 _ => PaymentResult.Failed(
                     $"Unexpected order status: {order.Status}")
             };
+        }
+        catch (ApiException ex) when (paymentAttempted && IsAmbiguousStatusCode(ex.ResponseCode))
+        {
+            return PaymentResult.TransientFailure(ex.Message, ex.ResponseCode.ToString());
         }
         catch (ApiException ex)
         {
@@ -723,7 +758,9 @@ public class PayPalPaymentProvider(
         }
         catch (Exception ex)
         {
-            return PaymentResult.Failed(ex.Message);
+            return paymentAttempted
+                ? PaymentResult.TransientFailure(ex.Message)
+                : PaymentResult.Failed(ex.Message);
         }
     }
 
@@ -838,6 +875,9 @@ public class PayPalPaymentProvider(
             return ExpressCheckoutResult.Failed("PayPal order ID is required.");
         }
 
+        // Until capture/authorize is sent nothing can have been charged, so only failures after that are ambiguous
+        var paymentAttempted = false;
+
         try
         {
             var ordersController = _client.OrdersController;
@@ -852,6 +892,10 @@ public class PayPalPaymentProvider(
                 return ExpressCheckoutResult.Failed("PayPal order not found.");
             }
 
+            var invoiceId = request.ProviderData?.TryGetValue("invoiceId", out var rawInvoiceId) == true
+                ? TryParseGuid(rawInvoiceId)
+                : null;
+            var takenId = FindTakenPayment(existingOrder, invoiceId ?? Guid.Empty);
             var preCaptureError = ValidatePayPalOrderAgainstExpected(
                 existingOrder,
                 expectedInvoiceId: Guid.Empty, // Express orders may be created before the invoice exists
@@ -859,7 +903,9 @@ public class PayPalPaymentProvider(
                 expectedCurrency: request.Currency);
             if (preCaptureError != null)
             {
-                return ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
+                return takenId != null
+                    ? PaymentMismatch.CreateExpress(preCaptureError, "AMOUNT_MISMATCH", takenId)
+                    : ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
             }
 
             string? expressRequestId = null;
@@ -869,9 +915,21 @@ public class PayPalPaymentProvider(
                 expressRequestId = TruncateRequestId(idemKey.Trim());
             }
 
+            var isAlreadyFinalised = IsAlreadyFinalisedForInvoice(existingOrder, invoiceId ?? Guid.Empty);
+            if (takenId != null && !isAlreadyFinalised)
+            {
+                // Paid earlier, but linking the order to the invoice failed. PayPal would refuse a second capture.
+                return PaymentMismatch.CreateExpress("PayPal does not say which order this payment is for.", "ORDER_MISMATCH", takenId);
+            }
+
+            if (invoiceId.HasValue && !isAlreadyFinalised)
+            {
+                await BindExpressOrderToInvoiceAsync(request.PaymentToken, existingOrder, invoiceId.Value, cancellationToken);
+            }
+
             // Handle Authorize-only orders
             if (existingOrder.Intent == CheckoutPaymentIntent.Authorize ||
-                _captureIntent == CheckoutPaymentIntent.Authorize)
+                (!isAlreadyFinalised && _captureIntent == CheckoutPaymentIntent.Authorize))
             {
                 var authorizeInput = new AuthorizeOrderInput()
                 {
@@ -880,11 +938,13 @@ public class PayPalPaymentProvider(
                     PaypalRequestId = expressRequestId
                 };
 
-                var authResponse = await ordersController.AuthorizeOrderAsync(authorizeInput, cancellationToken);
-                var authOrder = authResponse.Data;
+                paymentAttempted = true;
+                var authOrder = isAlreadyFinalised
+                    ? ToAuthorizeResponse(existingOrder)
+                    : (await ordersController.AuthorizeOrderAsync(authorizeInput, cancellationToken)).Data;
                 if (authOrder is null)
                 {
-                    return ExpressCheckoutResult.Failed("Failed to authorize PayPal order.");
+                    return ExpressCheckoutResult.TransientFailure("PayPal did not confirm the authorization.");
                 }
 
                 if (authOrder.Status == OrderStatus.Completed)
@@ -894,6 +954,11 @@ public class PayPalPaymentProvider(
                     if (authorization?.Status is AuthorizationStatus.Denied or AuthorizationStatus.Voided)
                     {
                         return ExpressCheckoutResult.Failed($"PayPal authorization status was {authorization.Status}.");
+                    }
+
+                    if (authorization?.Status is not (null or AuthorizationStatus.Created or AuthorizationStatus.Pending))
+                    {
+                        return ExpressCheckoutResult.TransientFailure($"Unexpected PayPal authorization status: {authorization.Status}.");
                     }
 
                     var transactionId = authorization?.Id ?? authOrder.Id ?? request.PaymentToken;
@@ -913,7 +978,7 @@ public class PayPalPaymentProvider(
                         request.Currency);
                     if (postAuthError != null)
                     {
-                        return ExpressCheckoutResult.Failed(postAuthError, "AMOUNT_MISMATCH");
+                        return PaymentMismatch.CreateExpress(postAuthError, "AMOUNT_MISMATCH", transactionId);
                     }
 
                     if (authorization?.Status == AuthorizationStatus.Pending)
@@ -936,6 +1001,8 @@ public class PayPalPaymentProvider(
                     OrderStatus.Voided => ExpressCheckoutResult.Failed(
                         "Payment was cancelled.",
                         errorCode: "VOIDED"),
+                    null or OrderStatus._Unknown => ExpressCheckoutResult.TransientFailure(
+                        "PayPal returned an unrecognised order status."),
                     _ => ExpressCheckoutResult.Failed(
                         $"Unexpected order status: {authOrder.Status}",
                         errorCode: authOrder.Status?.ToString())
@@ -951,12 +1018,14 @@ public class PayPalPaymentProvider(
                 PaypalRequestId = expressRequestId
             };
 
-            var response = await ordersController.CaptureOrderAsync(captureInput, cancellationToken);
-            var order = response.Data;
+            paymentAttempted = true;
+            var order = isAlreadyFinalised
+                ? existingOrder
+                : (await ordersController.CaptureOrderAsync(captureInput, cancellationToken)).Data;
 
             if (order is null)
             {
-                return ExpressCheckoutResult.Failed("Failed to capture PayPal order.");
+                return ExpressCheckoutResult.TransientFailure("PayPal did not confirm the capture.");
             }
 
             if (order.Status == OrderStatus.Completed)
@@ -968,7 +1037,9 @@ public class PayPalPaymentProvider(
                     capture.Status != CaptureStatus.Completed &&
                     capture.Status != CaptureStatus.Pending)
                 {
-                    return ExpressCheckoutResult.Failed($"PayPal capture status was {capture.Status}.");
+                    return capture.Status is CaptureStatus.Declined or CaptureStatus.Failed or CaptureStatus.Refunded
+                        ? ExpressCheckoutResult.Failed($"PayPal capture status was {capture.Status}.")
+                        : ExpressCheckoutResult.TransientFailure($"Unexpected PayPal capture status: {capture.Status}.");
                 }
 
                 var transactionId = capture?.Id ?? order.Id ?? request.PaymentToken;
@@ -988,7 +1059,7 @@ public class PayPalPaymentProvider(
                     request.Currency);
                 if (postCaptureError != null)
                 {
-                    return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
+                    return PaymentMismatch.CreateExpress(postCaptureError, "AMOUNT_MISMATCH", transactionId);
                 }
 
                 if (capture?.Status == CaptureStatus.Pending)
@@ -1016,10 +1087,17 @@ public class PayPalPaymentProvider(
                     "Payment was cancelled.",
                     errorCode: "VOIDED"),
 
+                null or OrderStatus._Unknown => ExpressCheckoutResult.TransientFailure(
+                    "PayPal returned an unrecognised order status."),
+
                 _ => ExpressCheckoutResult.Failed(
                     $"Unexpected order status: {order.Status}",
                     errorCode: order.Status?.ToString())
             };
+        }
+        catch (ApiException ex) when (paymentAttempted && IsAmbiguousStatusCode(ex.ResponseCode))
+        {
+            return ExpressCheckoutResult.TransientFailure(ex.Message, ex.ResponseCode.ToString());
         }
         catch (ApiException ex)
         {
@@ -1029,9 +1107,110 @@ public class PayPalPaymentProvider(
         }
         catch (Exception ex)
         {
-            return ExpressCheckoutResult.Failed(ex.Message);
+            return paymentAttempted
+                ? ExpressCheckoutResult.TransientFailure(ex.Message)
+                : ExpressCheckoutResult.Failed(ex.Message);
         }
     }
+
+    /// <summary>
+    /// Express orders are created before the invoice exists. PayPal copies custom_id onto the capture, and it is the only
+    /// link the webhooks have back to the invoice when a capture is pending or its response was lost.
+    /// </summary>
+    private async Task BindExpressOrderToInvoiceAsync(
+        string orderId,
+        PaypalServerSdk.Standard.Models.Order order,
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        if (TryParseGuid(purchaseUnit?.CustomId) == invoiceId)
+        {
+            return;
+        }
+
+        try
+        {
+            await _client!.OrdersController.PatchOrderAsync(
+                new PatchOrderInput
+                {
+                    Id = orderId,
+                    Body =
+                    [
+                        new Patch
+                        {
+                            Op = PatchOp.Add,
+                            Path = $"/purchase_units/@reference_id=='{purchaseUnit?.ReferenceId ?? "default"}'/custom_id",
+                            MValue = JsonValue.FromString(invoiceId.ToString())
+                        }
+                    ]
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The capture itself is usually confirmed synchronously, so don't lose the sale over the fallback link
+            _logger?.LogWarning(
+                ex,
+                "Could not link PayPal express order {OrderId} to invoice {InvoiceId}; its webhooks will not be matched.",
+                orderId,
+                invoiceId);
+        }
+    }
+
+    /// <summary>
+    /// Whether an earlier attempt for this invoice already captured/authorized the order. PayPal rejects a second
+    /// capture (ORDER_ALREADY_CAPTURED), which would otherwise be reported as a decline of a paid order.
+    /// </summary>
+    private static bool IsAlreadyFinalisedForInvoice(PaypalServerSdk.Standard.Models.Order order, Guid invoiceId)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        return invoiceId != Guid.Empty &&
+               order.Status == OrderStatus.Completed &&
+               TryParseGuid(purchaseUnit?.CustomId) == invoiceId &&
+               (purchaseUnit?.Payments?.Captures?.Count > 0 || purchaseUnit?.Payments?.Authorizations?.Count > 0);
+    }
+
+    /// <summary>
+    /// The payment that an earlier request already made with this PayPal order, unless the order names another invoice.
+    /// </summary>
+    private static string? FindTakenPayment(PaypalServerSdk.Standard.Models.Order order, Guid invoiceId)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        var namedInvoice = purchaseUnit?.CustomId ?? purchaseUnit?.ReferenceId;
+        if (order.Status != OrderStatus.Completed ||
+            (!string.IsNullOrWhiteSpace(namedInvoice) &&
+             !string.Equals(namedInvoice, "default", StringComparison.OrdinalIgnoreCase) && // PayPal's own value for "not given"
+             TryParseGuid(namedInvoice) != invoiceId))
+        {
+            return null;
+        }
+
+        var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+        if (capture != null)
+        {
+            return capture.Status is CaptureStatus.Declined or CaptureStatus.Failed or CaptureStatus.Refunded ? null : capture.Id ?? order.Id;
+        }
+
+        var authorization = purchaseUnit?.Payments?.Authorizations?.FirstOrDefault();
+        return authorization == null || authorization.Status is AuthorizationStatus.Denied or AuthorizationStatus.Voided
+            ? null
+            : authorization.Id ?? order.Id;
+    }
+
+    private static OrderAuthorizeResponse ToAuthorizeResponse(PaypalServerSdk.Standard.Models.Order order) => new()
+    {
+        Id = order.Id,
+        Status = order.Status,
+        Payer = order.Payer,
+        PaymentSource = new OrderAuthorizeResponsePaymentSource { Paypal = order.PaymentSource?.Paypal },
+        PurchaseUnits = order.PurchaseUnits
+    };
+
+    /// <summary>
+    /// Whether a charge request's response leaves the outcome unknown. Other 4xx responses mean nothing was charged.
+    /// </summary>
+    private static bool IsAmbiguousStatusCode(int statusCode) => statusCode is < 400 or 408 or >= 500;
 
     /// <summary>
     /// Patches an in-progress PayPal Express Checkout order server-side after a shipping address
@@ -1288,12 +1467,19 @@ public class PayPalPaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_client is null)
         {
             return PaymentCaptureResult.Failure("PayPal is not configured.");
@@ -1317,7 +1503,7 @@ public class PayPalPaymentProvider(
             {
                 AuthorizationId = transactionId,
                 Prefer = "return=representation",
-                PaypalRequestId = TruncateRequestId($"cap-{transactionId}-{Guid.NewGuid():N}")
+                PaypalRequestId = TruncateRequestId(request.IdempotencyKey is { } key ? $"cap-{key}" : $"cap-{transactionId}-{Guid.NewGuid():N}")
             };
 
             // Add capture request body if partial amount specified
@@ -1359,7 +1545,7 @@ public class PayPalPaymentProvider(
 
             if (capture is null)
             {
-                return PaymentCaptureResult.Failure("Failed to capture PayPal authorization.");
+                return CaptureFailure.Unclear("PayPal gave no details of the capture.");
             }
 
             if (capture.Status is CaptureStatus.Declined or CaptureStatus.Failed)
@@ -1373,9 +1559,7 @@ public class PayPalPaymentProvider(
                 capture.Status != CaptureStatus.Completed &&
                 capture.Status != CaptureStatus.Pending)
             {
-                return PaymentCaptureResult.Failure(
-                    $"Unexpected PayPal capture status: {capture.Status}.",
-                    capture.Status.ToString());
+                return CaptureFailure.Unclear($"Unexpected PayPal capture status: {capture.Status}.");
             }
 
             var capturedAmount = decimal.TryParse(
@@ -1401,13 +1585,11 @@ public class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return PaymentCaptureResult.Failure(
-                errorMessage: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            return CaptureFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -1469,9 +1651,10 @@ public class PayPalPaymentProvider(
     {
         if (_client is null)
         {
-            return RefundResult.Failure("PayPal is not configured.");
+            return RefundResult.Refused("PayPal is not configured.");
         }
 
+        var isSent = false;
         try
         {
             var paymentsController = _client.PaymentsController;
@@ -1481,7 +1664,7 @@ public class PayPalPaymentProvider(
                 CaptureId = request.TransactionId,
                 Prefer = "return=representation",
                 PaypalRequestId = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
-                    ? TruncateRequestId(request.IdempotencyKey)
+                    ? GetRefundRequestId(request.IdempotencyKey)
                     : TruncateRequestId($"ref-{request.TransactionId}-{Guid.NewGuid():N}")
             };
 
@@ -1506,7 +1689,7 @@ public class PayPalPaymentProvider(
 
                     if (string.IsNullOrWhiteSpace(refundCurrency))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             "Unable to determine currency for PayPal refund.");
                     }
 
@@ -1527,6 +1710,7 @@ public class PayPalPaymentProvider(
                 refundInput.Body = refundRequestBody;
             }
 
+            isSent = true;
             var response = await paymentsController.RefundCapturedPaymentAsync(refundInput, cancellationToken);
             var refund = response.Data;
 
@@ -1537,7 +1721,7 @@ public class PayPalPaymentProvider(
 
             if (refund.Status is RefundStatus.Failed or RefundStatus.Cancelled)
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"PayPal refund status was {refund.Status}.",
                     refund.Status.ToString());
             }
@@ -1565,13 +1749,13 @@ public class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return RefundResult.Failure(
-                errorMessage: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            return isSent
+                ? RefundFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString())
+                : RefundResult.Refused(ex.Message, ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 
@@ -1600,57 +1784,51 @@ public class PayPalPaymentProvider(
             return false;
         }
 
-        try
-        {
-            // Get required headers (case-insensitive lookup)
-            var transmissionId = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-ID");
-            var transmissionTime = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-TIME");
-            var certUrl = GetHeaderValue(headers, "PAYPAL-CERT-URL");
-            var authAlgo = GetHeaderValue(headers, "PAYPAL-AUTH-ALGO");
-            var transmissionSig = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-SIG");
+        // Get required headers (case-insensitive lookup)
+        var transmissionId = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-ID");
+        var transmissionTime = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-TIME");
+        var certUrl = GetHeaderValue(headers, "PAYPAL-CERT-URL");
+        var authAlgo = GetHeaderValue(headers, "PAYPAL-AUTH-ALGO");
+        var transmissionSig = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-SIG");
 
-            // All required headers must be present
-            if (string.IsNullOrEmpty(transmissionId) ||
-                string.IsNullOrEmpty(transmissionTime) ||
-                string.IsNullOrEmpty(certUrl) ||
-                string.IsNullOrEmpty(authAlgo) ||
-                string.IsNullOrEmpty(transmissionSig))
-            {
-                return false;
-            }
-
-            // Enforce replay freshness window on signed PAYPAL-TRANSMISSION-TIME header (+/- 15 minutes)
-            if (!DateTimeOffset.TryParse(
-                    transmissionTime.Trim(),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out var parsedTransmissionTime) ||
-                Math.Abs((DateTimeOffset.UtcNow - parsedTransmissionTime).TotalMinutes) > 15)
-            {
-                return false;
-            }
-
-            // Validate that we have a valid JSON payload (trim leading whitespace / UTF-8 BOM)
-            var trimmedPayload = payload?.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-            if (string.IsNullOrEmpty(trimmedPayload) || !trimmedPayload.StartsWith('{'))
-            {
-                return false;
-            }
-
-            // Call PayPal's verify-webhook-signature API
-            return await VerifyWebhookSignatureAsync(
-                transmissionId,
-                transmissionTime,
-                certUrl,
-                authAlgo,
-                transmissionSig,
-                trimmedPayload,
-                cancellationToken);
-        }
-        catch
+        // All required headers must be present
+        if (string.IsNullOrEmpty(transmissionId) ||
+            string.IsNullOrEmpty(transmissionTime) ||
+            string.IsNullOrEmpty(certUrl) ||
+            string.IsNullOrEmpty(authAlgo) ||
+            string.IsNullOrEmpty(transmissionSig))
         {
             return false;
         }
+
+        // Enforce replay freshness window on signed PAYPAL-TRANSMISSION-TIME header
+        if (!DateTimeOffset.TryParse(
+                transmissionTime.Trim(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedTransmissionTime) ||
+            DateTimeOffset.UtcNow - parsedTransmissionTime > MaxWebhookAge ||
+            parsedTransmissionTime - DateTimeOffset.UtcNow > MaxWebhookClockSkew)
+        {
+            return false;
+        }
+
+        // Validate that we have a valid JSON payload (trim leading whitespace / UTF-8 BOM)
+        var trimmedPayload = payload?.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        if (string.IsNullOrEmpty(trimmedPayload) || !trimmedPayload.StartsWith('{') || !IsJson(trimmedPayload))
+        {
+            return false;
+        }
+
+        // Call PayPal's verify-webhook-signature API
+        return await VerifyWebhookSignatureAsync(
+            transmissionId,
+            transmissionTime,
+            certUrl,
+            authAlgo,
+            transmissionSig,
+            trimmedPayload,
+            cancellationToken);
     }
 
     /// <summary>
@@ -1680,8 +1858,21 @@ public class PayPalPaymentProvider(
         return null;
     }
 
+    private static bool IsJson(string text)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// Calls PayPal's verify-webhook-signature API to validate the webhook.
+    /// Asks PayPal whether it sent this event. Throws when PayPal gives no verdict, because "invalid" would be wrong.
     /// </summary>
     private async Task<bool> VerifyWebhookSignatureAsync(
         string transmissionId,
@@ -1692,44 +1883,54 @@ public class PayPalPaymentProvider(
         string webhookPayload,
         CancellationToken cancellationToken)
     {
-        // Parse the webhook payload as a JSON element for the request
-        using var webhookEventDoc = JsonDocument.Parse(webhookPayload);
-        var webhookEvent = webhookEventDoc.RootElement;
-
-        var verifyPayload = new
+        using var buffer = new MemoryStream();
+        await using (var writer = new Utf8JsonWriter(buffer))
         {
-            auth_algo = authAlgo,
-            cert_url = certUrl,
-            transmission_id = transmissionId,
-            transmission_sig = transmissionSig,
-            transmission_time = transmissionTime,
-            webhook_id = _webhookId,
-            webhook_event = webhookEvent
-        };
+            writer.WriteStartObject();
+            writer.WriteString("auth_algo", authAlgo);
+            writer.WriteString("cert_url", certUrl);
+            writer.WriteString("transmission_id", transmissionId);
+            writer.WriteString("transmission_sig", transmissionSig);
+            writer.WriteString("transmission_time", transmissionTime);
+            writer.WriteString("webhook_id", _webhookId);
 
-        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
-        var serialized = JsonSerializer.Serialize(verifyPayload, jsonOptions);
+            // The signature covers the text as PayPal wrote it: serializing it again changes spaces, accents and quotes
+            writer.WritePropertyName("webhook_event");
+            writer.WriteRawValue(webhookPayload, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
 
-        var (success, _, body, _) = await SendPayPalRestRequestAsync(
+        var (success, statusCode, body, errorMessage) = await SendPayPalRestRequestAsync(
             HttpMethod.Post,
             "/v1/notifications/verify-webhook-signature",
-            jsonBody: serialized,
+            jsonBody: Encoding.UTF8.GetString(buffer.ToArray()),
             cancellationToken: cancellationToken);
 
-        if (!success || string.IsNullOrWhiteSpace(body))
+        if (!success)
         {
-            return false;
+            if (statusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
+            {
+                _logger?.LogWarning(
+                    "PayPal refused to check a webhook signature ({StatusCode}). Check that the webhook ID in the PayPal settings is right.",
+                    (int)statusCode);
+                return false;
+            }
+
+            throw new HttpRequestException(
+                errorMessage ?? $"PayPal could not check the webhook signature (HTTP {(int)statusCode}).",
+                inner: null,
+                statusCode);
         }
 
         using var verifyDoc = JsonDocument.Parse(body);
-
-        // Check verification_status is "SUCCESS"
-        if (verifyDoc.RootElement.TryGetProperty("verification_status", out var status))
+        if (verifyDoc.RootElement.ValueKind != JsonValueKind.Object ||
+            !verifyDoc.RootElement.TryGetProperty("verification_status", out var status) ||
+            status.ValueKind != JsonValueKind.String)
         {
-            return string.Equals(status.GetString(), "SUCCESS", StringComparison.OrdinalIgnoreCase);
+            throw new HttpRequestException("PayPal did not say whether the webhook signature is valid.");
         }
 
-        return false;
+        return string.Equals(status.GetString(), "SUCCESS", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <inheritdoc />
@@ -1782,8 +1983,10 @@ public class PayPalPaymentProvider(
         {
             "CHECKOUT.ORDER.APPROVED" => HandleOrderApproved(webhookEvent),
             "PAYMENT.CAPTURE.COMPLETED" => HandleCaptureCompleted(webhookEvent),
-            "PAYMENT.CAPTURE.DENIED" => HandleCaptureDenied(webhookEvent),
+            "PAYMENT.CAPTURE.DENIED" or "PAYMENT.CAPTURE.DECLINED" => HandleCaptureDenied(webhookEvent),
             "PAYMENT.CAPTURE.REFUNDED" => HandleCaptureRefunded(webhookEvent),
+            "PAYMENT.REFUND.FAILED" when !string.IsNullOrWhiteSpace(webhookEvent.Resource?.Id) =>
+                HandleRefundFailed(webhookEvent),
             "PAYMENT.CAPTURE.REVERSED" => HandleCaptureReversed(webhookEvent),
             "PAYMENT.AUTHORIZATION.CREATED" => HandleAuthorizationCreated(webhookEvent),
             "PAYMENT.AUTHORIZATION.VOIDED" => HandleAuthorizationVoided(webhookEvent),
@@ -1805,6 +2008,10 @@ public class PayPalPaymentProvider(
                 HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionResumed),
             "BILLING.SUBSCRIPTION.EXPIRED" =>
                 HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionEnded),
+            // Such as a new plan that the buyer approved. The subscription is still ACTIVE after a failed payment, so the
+            // status says nothing new.
+            "BILLING.SUBSCRIPTION.UPDATED" when string.Equals(webhookEvent.Resource?.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionResumed, keepsStatus: true),
             "VAULT.PAYMENT-TOKEN.CREATED" => HandleVaultPaymentTokenCreated(webhookEvent),
             _ => WebhookProcessingResult.Successful(
                 WebhookEventType.Unknown,
@@ -1881,7 +2088,10 @@ public class PayPalPaymentProvider(
             reason: reason);
     }
 
-    private static WebhookProcessingResult HandlePayPalSubscriptionLifecycle(PayPalWebhookEvent webhookEvent, WebhookEventType eventType)
+    private static WebhookProcessingResult HandlePayPalSubscriptionLifecycle(
+        PayPalWebhookEvent webhookEvent,
+        WebhookEventType eventType,
+        bool keepsStatus = false)
     {
         var resource = webhookEvent.Resource;
         var subId = resource?.Id ?? resource?.BillingAgreementId;
@@ -1927,7 +2137,8 @@ public class PayPalPaymentProvider(
         {
             ProviderSubscriptionId = subId,
             ProviderPlanId = resource?.PlanId,
-            Status = mappedStatus,
+            Status = keepsStatus ? null : mappedStatus,
+            KeepsStatus = keepsStatus,
             Quantity = qty,
             CurrentPeriodEndUtc = nextBillingUtc,
             NextBillingDateUtc = nextBillingUtc,
@@ -2021,6 +2232,23 @@ public class PayPalPaymentProvider(
             eventId: webhookEvent.Id,
             currencyCode: resource?.Amount?.EffectiveCurrencyCode,
             originalTransactionId: originalCaptureId);
+    }
+
+    private static WebhookProcessingResult HandleRefundFailed(PayPalWebhookEvent webhookEvent)
+    {
+        var resource = webhookEvent.Resource!;
+
+        return WebhookProcessingResult.Successful(
+            eventType: WebhookEventType.RefundFailed,
+            transactionId: resource.Id!,
+            invoiceId: TryParseGuid(resource.CustomId),
+            amount: ParseWebhookDecimal(resource.Amount?.EffectiveValue),
+            eventId: webhookEvent.Id,
+            currencyCode: resource.Amount?.EffectiveCurrencyCode,
+            originalTransactionId: ExtractUpLinkLastSegment(resource.Links),
+            reason: !string.IsNullOrWhiteSpace(resource.StatusDetails?.Reason)
+                ? resource.StatusDetails.Reason
+                : "PayPal could not complete the refund");
     }
 
     private WebhookProcessingResult HandleCaptureReversed(PayPalWebhookEvent webhookEvent)
@@ -2173,7 +2401,7 @@ public class PayPalPaymentProvider(
                 outcomeCode ?? "<null>");
         }
 
-        return WebhookProcessingResult.Successful(
+        var result = WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeResolved,
             transactionId: disputeId,
             invoiceId: invoiceId,
@@ -2183,6 +2411,9 @@ public class PayPalPaymentProvider(
             originalTransactionId: sellerTxId,
             reason: reason,
             disputeOutcome: disputeOutcome);
+        // An appeal can give the dispute another outcome later
+        result.OccurredAtUtc = webhookEvent.CreateTime?.UtcDateTime;
+        return result;
     }
 
     private async Task<(
@@ -2371,6 +2602,14 @@ public class PayPalPaymentProvider(
             },
             new()
             {
+                EventType = "PAYMENT.REFUND.FAILED",
+                DisplayName = "Refund Failed",
+                Description = "Fired when an accepted refund later fails. Use the refund's transaction ID.",
+                Category = WebhookEventCategory.Refund,
+                MerchelloEventType = WebhookEventType.RefundFailed
+            },
+            new()
+            {
                 EventType = "PAYMENT.CAPTURE.REVERSED",
                 DisplayName = "Capture Reversed",
                 Description = "Fired when a previously captured payment is reversed.",
@@ -2472,6 +2711,14 @@ public class PayPalPaymentProvider(
                 Description = "Fired when a PayPal subscription expires.",
                 Category = WebhookEventCategory.Other,
                 MerchelloEventType = WebhookEventType.SubscriptionEnded
+            },
+            new()
+            {
+                EventType = "BILLING.SUBSCRIPTION.UPDATED",
+                DisplayName = "Subscription Updated",
+                Description = "Fired when a PayPal subscription is updated, such as a new amount.",
+                Category = WebhookEventCategory.Other,
+                MerchelloEventType = WebhookEventType.SubscriptionResumed
             }
         ];
 
@@ -2509,6 +2756,7 @@ public class PayPalPaymentProvider(
             "PAYMENT.CAPTURE.COMPLETED" => GenerateCaptureCompletedPayload(transactionId, invoiceId, amount, currency, timestamp),
             "PAYMENT.CAPTURE.DENIED" => GenerateCaptureDeniedPayload(transactionId, invoiceId, amount, currency, timestamp),
             "PAYMENT.CAPTURE.REFUNDED" => GenerateCaptureRefundedPayload(transactionId, invoiceId, amount, currency, timestamp),
+            "PAYMENT.REFUND.FAILED" => GenerateRefundFailedPayload(transactionId, invoiceId, amount, currency, timestamp),
             "PAYMENT.CAPTURE.REVERSED" => GenerateCaptureReversedPayload(transactionId, invoiceId, amount, currency, timestamp),
             "PAYMENT.AUTHORIZATION.CREATED" => GenerateAuthorizationPayload("PAYMENT.AUTHORIZATION.CREATED", "CREATED", transactionId, invoiceId, amount, currency, timestamp),
             "PAYMENT.AUTHORIZATION.VOIDED" => GenerateAuthorizationPayload("PAYMENT.AUTHORIZATION.VOIDED", "VOIDED", transactionId, invoiceId, amount, currency, timestamp),
@@ -2517,7 +2765,7 @@ public class PayPalPaymentProvider(
             "CUSTOMER.DISPUTE.CREATED" => GenerateDisputePayload("CUSTOMER.DISPUTE.CREATED", transactionId, invoiceId, amount, currency, timestamp, resolved: false),
             "CUSTOMER.DISPUTE.RESOLVED" => GenerateDisputePayload("CUSTOMER.DISPUTE.RESOLVED", transactionId, invoiceId, amount, currency, timestamp, resolved: true, parameters.DisputeOutcome),
             "PAYMENT.SALE.COMPLETED" => GenerateSubscriptionSaleCompletedPayload(transactionId, amount, currency, timestamp),
-            "BILLING.SUBSCRIPTION.PAYMENT.FAILED" or "BILLING.SUBSCRIPTION.CANCELLED" or "BILLING.SUBSCRIPTION.SUSPENDED" or "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.EXPIRED" =>
+            "BILLING.SUBSCRIPTION.PAYMENT.FAILED" or "BILLING.SUBSCRIPTION.CANCELLED" or "BILLING.SUBSCRIPTION.SUSPENDED" or "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.EXPIRED" or "BILLING.SUBSCRIPTION.UPDATED" =>
                 GenerateSubscriptionLifecyclePayload(parameters.EventType.ToUpperInvariant(), transactionId, timestamp),
             _ => GenerateCaptureCompletedPayload(transactionId, invoiceId, amount, currency, timestamp)
         };
@@ -2696,6 +2944,32 @@ public class PayPalPaymentProvider(
                             "currency_code": "{{currency}}",
                             "value": "{{amount}}"
                         }
+                    },
+                    "create_time": "{{timestamp}}",
+                    "update_time": "{{timestamp}}"
+                }
+            }
+            """;
+    }
+
+    private static string GenerateRefundFailedPayload(string refundId, Guid invoiceId, string amount, string currency, string timestamp)
+    {
+        var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
+        return $$"""
+            {
+                "id": "{{webhookId}}",
+                "event_version": "1.0",
+                "create_time": "{{timestamp}}",
+                "resource_type": "refund",
+                "event_type": "PAYMENT.REFUND.FAILED",
+                "summary": "Refund failed for {{currency}} {{amount}}",
+                "resource": {
+                    "id": "{{refundId}}",
+                    "status": "FAILED",
+                    "custom_id": "{{invoiceId}}",
+                    "amount": {
+                        "currency_code": "{{currency}}",
+                        "value": "{{amount}}"
                     },
                     "create_time": "{{timestamp}}",
                     "update_time": "{{timestamp}}"
@@ -2929,6 +3203,7 @@ public class PayPalPaymentProvider(
                 "summary": "PayPal subscription lifecycle event",
                 "resource": {
                     "id": "{{subscriptionId}}",
+                    "status": "ACTIVE",
                     "plan_id": "P-TESTPLAN123",
                     "quantity": "1"
                 }
@@ -3226,7 +3501,8 @@ public class PayPalPaymentProvider(
                     ? statusProp.GetString()
                     : null;
 
-                if (string.Equals(status, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+                // The customer can only pay an invoice once
+                if (status?.ToUpperInvariant() is "CANCELLED" or "PAID" or "MARKED_AS_PAID" or "REFUNDED" or "PARTIALLY_REFUNDED" or "MARKED_AS_REFUNDED")
                 {
                     return true;
                 }
@@ -3352,6 +3628,13 @@ public class PayPalPaymentProvider(
             }
 
             return accessToken;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                                   (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // Report as an authentication failure so callers know the PayPal request itself was never sent
+            _logger?.LogWarning(ex, "PayPal access token request failed.");
+            return null;
         }
         finally
         {
@@ -3883,6 +4166,8 @@ public class PayPalPaymentProvider(
             return PaymentResult.Failed("PayPal client secret is not configured.");
         }
 
+        var paymentAttempted = false;
+
         try
         {
             var isAuthorizeMode = _captureIntent == CheckoutPaymentIntent.Authorize;
@@ -3926,6 +4211,7 @@ public class PayPalPaymentProvider(
                 ? TruncateRequestId(request.IdempotencyKey.Trim())
                 : TruncateRequestId($"vault-{request.InvoiceId:N}-{Guid.NewGuid():N}");
 
+            paymentAttempted = true;
             var (orderOk, orderStatusCode, orderResponseContent, authErr) = await SendPayPalRestRequestAsync(
                 HttpMethod.Post,
                 "/v2/checkout/orders",
@@ -3948,7 +4234,10 @@ public class PayPalPaymentProvider(
                     "PayPal vaulted order creation failed ({StatusCode}): {Body}",
                     (int)orderStatusCode,
                     orderResponseContent);
-                return PaymentResult.Failed($"PayPal order creation failed ({(int)orderStatusCode}).");
+                var orderError = $"PayPal order creation failed ({(int)orderStatusCode}).";
+                return IsAmbiguousStatusCode((int)orderStatusCode)
+                    ? PaymentResult.TransientFailure(orderError)
+                    : PaymentResult.Failed(orderError);
             }
 
             using var orderDoc = JsonDocument.Parse(orderResponseContent);
@@ -3988,18 +4277,26 @@ public class PayPalPaymentProvider(
                         action,
                         (int)actionStatusCode,
                         actionResponseContent);
-                    return PaymentResult.Failed($"PayPal {action} failed ({(int)actionStatusCode}).");
+                    var actionError = $"PayPal {action} failed ({(int)actionStatusCode}).";
+                    return IsAmbiguousStatusCode((int)actionStatusCode)
+                        ? PaymentResult.TransientFailure(actionError)
+                        : PaymentResult.Failed(actionError);
                 }
 
                 using var actionDoc = JsonDocument.Parse(actionResponseContent);
                 return BuildVaultedPaymentResult(actionDoc.RootElement, orderId!, request.Amount, normalizedCurrency, isAuthorizeMode);
             }
 
-            return PaymentResult.Failed($"Unexpected order status: {orderStatus}");
+            var unexpectedStatus = $"Unexpected order status: {orderStatus}";
+            return orderStatus is "CREATED" or "SAVED" or "PAYER_ACTION_REQUIRED" or "VOIDED"
+                ? PaymentResult.Failed(unexpectedStatus)
+                : PaymentResult.TransientFailure(unexpectedStatus);
         }
         catch (Exception ex)
         {
-            return PaymentResult.Failed($"PayPal error: {ex.Message}");
+            return paymentAttempted
+                ? PaymentResult.TransientFailure($"PayPal error: {ex.Message}")
+                : PaymentResult.Failed($"PayPal error: {ex.Message}");
         }
     }
 
@@ -4124,7 +4421,9 @@ public class PayPalPaymentProvider(
                 !string.Equals(status, expectedSuccessStatus, StringComparison.OrdinalIgnoreCase) &&
                 !(isAuthorizeMode && string.Equals(status, "COMPLETED", StringComparison.OrdinalIgnoreCase)))
             {
-                return PaymentResult.Failed($"PayPal vaulted payment status was {status}.", status);
+                return status.ToUpperInvariant() is "DECLINED" or "DENIED" or "FAILED" or "VOIDED" or "REFUNDED"
+                    ? PaymentResult.Declined($"PayPal vaulted payment status was {status}.", status)
+                    : PaymentResult.TransientFailure($"Unexpected PayPal vaulted payment status: {status}.", status);
             }
         }
 
@@ -4147,7 +4446,7 @@ public class PayPalPaymentProvider(
         var validationError = ValidatePayPalCapturedAmountAndCurrency(actualAmount, actualCurrency, expectedAmount, expectedCurrency);
         if (validationError != null)
         {
-            return PaymentResult.Failed(validationError, "AMOUNT_MISMATCH");
+            return PaymentMismatch.Create(isMoneyTaken: true, validationError, "AMOUNT_MISMATCH", transactionId);
         }
 
         string? settlementCurrency = null;
@@ -4310,6 +4609,16 @@ public class PayPalPaymentProvider(
         return null;
     }
 
+    /// <summary>
+    /// PayPal's refund reference allows 10,000 characters, but its idempotency guide speaks of 38. The numbered refunds of
+    /// a return differ only after that, so each gets a UUID made from its key. All other keys are sent as released versions
+    /// sent them: PayPal could pay a refund twice when it is repeated with another ID.
+    /// </summary>
+    private static string GetRefundRequestId(string key) =>
+        ReturnRefundPlans.IsNumberedKey(key)
+            ? new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16)).ToString()
+            : TruncateRequestId(key);
+
     private static string TruncateRequestId(string key) =>
         key.Length <= 108 ? key : key[..108];
 
@@ -4326,7 +4635,10 @@ public class PayPalPaymentProvider(
         SupportsTrialPeriods = true,
         SupportsCancelAtPeriodEnd = false,
         SupportsSkipNextBilling = false,
-        SupportsPaymentMethodChange = false
+        SupportsPaymentMethodChange = false,
+        SupportsRenewalShipping = true,
+        // The buyer still has to approve it at PayPal. One that was made without our knowledge is never approved, so it charges nothing.
+        SupportsSafeCreateRetry = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -4336,9 +4648,17 @@ public class PayPalPaymentProvider(
         try
         {
             var effectivePlanId = request.ProviderPlanId;
+            var billsShipping = string.IsNullOrWhiteSpace(effectivePlanId) && request.ShippingAmount is > 0m;
             if (string.IsNullOrWhiteSpace(effectivePlanId))
             {
-                var (planId, planErr) = await EnsureDynamicPayPalPlanAsync(request, ct);
+                var (planId, planErr) = await EnsureDynamicPayPalPlanAsync(
+                    request.ProductId,
+                    request.PlanName,
+                    request.CurrencyCode,
+                    billsShipping ? request.RenewalTotal : request.UnitAmount,
+                    request.BillingInterval,
+                    request.BillingIntervalCount,
+                    ct);
                 if (planErr != null || string.IsNullOrWhiteSpace(planId))
                 {
                     return ProviderSubscriptionResult.Failed(
@@ -4351,7 +4671,7 @@ public class PayPalPaymentProvider(
             var payloadObj = new Dictionary<string, object?>
             {
                 ["plan_id"] = effectivePlanId,
-                ["quantity"] = Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
+                ["quantity"] = billsShipping ? "1" : Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
                 ["subscriber"] = new { email_address = request.CustomerEmail },
                 ["custom_id"] = request.CustomerId.ToString()
             };
@@ -4457,20 +4777,25 @@ public class PayPalPaymentProvider(
     /// an explicit <c>PayPal:PlanId</c> on the product root (mirroring Stripe's dynamic PriceData provisioning).
     /// </summary>
     private async Task<(string? PlanId, string? Error)> EnsureDynamicPayPalPlanAsync(
-        CreateProviderSubscriptionRequest request,
+        Guid productId,
+        string? planName,
+        string? currencyCode,
+        decimal price,
+        Merchello.Core.Subscriptions.Models.BillingInterval billingInterval,
+        int billingIntervalCount,
         CancellationToken ct)
     {
-        var currency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+        var currency = string.IsNullOrWhiteSpace(currencyCode)
             ? "USD"
-            : request.CurrencyCode.Trim().ToUpperInvariant();
-        if (request.UnitAmount <= 0m)
+            : currencyCode.Trim().ToUpperInvariant();
+        if (price <= 0m)
         {
             return (null, "PayPal billing plan creation requires a positive recurring unit amount.");
         }
 
-        var deterministicProductId = $"merchello_prod_{request.ProductId:N}";
-        var planName = string.IsNullOrWhiteSpace(request.PlanName) ? "Subscription Plan" : request.PlanName.Trim();
-        var truncatedName = planName.Length <= 127 ? planName : planName[..127];
+        var deterministicProductId = $"merchello_prod_{productId:N}";
+        var name = string.IsNullOrWhiteSpace(planName) ? "Subscription Plan" : planName.Trim();
+        var truncatedName = name.Length <= 127 ? name : name[..127];
 
         // Step 1: Ensure Catalog Product exists (idempotent via deterministic ID; 422 DUPLICATE_RESOURCE_IDENTIFIER means it already exists)
         var productPayload = JsonSerializer.Serialize(new
@@ -4508,15 +4833,15 @@ public class PayPalPaymentProvider(
         }
 
         // Step 2: Create Billing Plan for this product, price, currency, and cadence
-        var intervalUnit = request.BillingInterval switch
+        var intervalUnit = billingInterval switch
         {
             Merchello.Core.Subscriptions.Models.BillingInterval.Daily => "DAY",
             Merchello.Core.Subscriptions.Models.BillingInterval.Weekly => "WEEK",
             Merchello.Core.Subscriptions.Models.BillingInterval.Yearly => "YEAR",
             _ => "MONTH"
         };
-        var intervalCount = Math.Max(1, request.BillingIntervalCount);
-        var formattedAmount = FormatPayPalAmount(request.UnitAmount, currency);
+        var intervalCount = Math.Max(1, billingIntervalCount);
+        var formattedAmount = FormatPayPalAmount(price, currency);
 
         var planPayload = JsonSerializer.Serialize(new
         {
@@ -4554,7 +4879,7 @@ public class PayPalPaymentProvider(
         });
 
         var planRequestId = TruncateRequestId(
-            $"plan-{request.ProductId:N}-{currency}-{formattedAmount.Replace('.', '_')}-{intervalUnit}-{intervalCount}");
+            $"plan-{productId:N}-{currency}-{formattedAmount.Replace('.', '_')}-{intervalUnit}-{intervalCount}");
         var (planOk, planStatus, planBody, planAuthErr) = await SendPayPalRestRequestAsync(
             HttpMethod.Post,
             "/v1/billing/plans",
@@ -4732,10 +5057,54 @@ public class PayPalPaymentProvider(
         }
     }
 
-    public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
         string providerSubscriptionId,
         int quantity,
+        CancellationToken ct = default) =>
+        ReviseSubscriptionAsync(
+            providerSubscriptionId,
+            new Dictionary<string, string> { ["quantity"] = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) },
+            planId: null,
+            ct);
+
+    /// <summary>
+    /// A new plan at the new amount. PayPal keeps billing the old one until the buyer approves the change.
+    /// See https://developer.paypal.com/api/subscriptions/v1/subscriptions-revise
+    /// </summary>
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionRenewalAmountAsync(
+        UpdateProviderSubscriptionAmountRequest request,
         CancellationToken ct = default)
+    {
+        try
+        {
+            var (planId, planError) = await EnsureDynamicPayPalPlanAsync(
+                request.ProductId,
+                request.PlanName,
+                request.CurrencyCode,
+                request.RenewalTotal,
+                request.BillingInterval,
+                request.BillingIntervalCount,
+                ct);
+            return string.IsNullOrWhiteSpace(planId)
+                ? ProviderSubscriptionResult.Failed(planError ?? "Unable to provision a PayPal Billing Plan for the new amount.")
+                : await ReviseSubscriptionAsync(
+                    request.ProviderSubscriptionId,
+                    new Dictionary<string, string> { ["plan_id"] = planId, ["quantity"] = "1" },
+                    planId,
+                    ct);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "PayPal renewal amount update failed for {SubscriptionId}.", request.ProviderSubscriptionId);
+            return ProviderSubscriptionResult.Failed("Unable to update the PayPal renewal amount.");
+        }
+    }
+
+    private async Task<ProviderSubscriptionResult> ReviseSubscriptionAsync(
+        string providerSubscriptionId,
+        Dictionary<string, string> changes,
+        string? planId,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(providerSubscriptionId))
         {
@@ -4747,7 +5116,7 @@ public class PayPalPaymentProvider(
             var (ok, statusCode, body, authErr) = await SendPayPalRestRequestAsync(
                 HttpMethod.Post,
                 $"/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/revise",
-                jsonBody: JsonSerializer.Serialize(new { quantity = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) }),
+                jsonBody: JsonSerializer.Serialize(changes),
                 extraHeaders: new Dictionary<string, string>
                 {
                     ["PayPal-Request-Id"] = TruncateRequestId($"sub-revise-{providerSubscriptionId}-{Guid.NewGuid():N}")
@@ -4779,12 +5148,13 @@ public class PayPalPaymentProvider(
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId,
                 Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
+                providerPlanId: planId,
                 approvalRedirectUrl: approveUrl);
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "PayPal subscription revise failed for {SubscriptionId}.", providerSubscriptionId);
-            return ProviderSubscriptionResult.Failed("Unable to update PayPal subscription quantity.");
+            return ProviderSubscriptionResult.Failed("Unable to update the PayPal subscription.");
         }
     }
 

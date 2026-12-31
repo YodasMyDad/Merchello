@@ -62,8 +62,8 @@ public class EnsureMerchelloPermissionsHandlerTests
 
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
 
-        // store-staff gets all 20 verbs backfilled; support keeps its single verb; writers untouched
-        merchelloGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(20);
+        // store-staff gets all 22 verbs backfilled; support keeps its single verb; writers untouched
+        merchelloGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(MerchelloPermissions.All.Count);
         alreadyConfiguredGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(1);
         unrelatedGroup.Object.Permissions.Any(MerchelloPermissions.IsMerchelloPermission).ShouldBeFalse();
         userGroupService.Verify(s => s.UpdateAsync(merchelloGroup.Object, It.IsAny<Guid>()), Times.Once);
@@ -116,5 +116,72 @@ public class EnsureMerchelloPermissionsHandlerTests
         managerGroup.Object.Permissions.ShouldContain(MerchelloPermissions.Reviews.Write);
         ordersOnlyGroup.Object.Permissions.ShouldNotContain(MerchelloPermissions.Reviews.Read);
         storedValues[EnsureMerchelloPermissionsHandler.KeyValueKeyV2].ShouldBe("true");
+    }
+
+    /// <summary>
+    /// Until this version Discounts.Write also allowed issuing and changing gift cards, and reading their codes.
+    /// </summary>
+    [Fact]
+    public async Task HandleAsync_GroupsThatManagedGiftCards_KeepThatOnce()
+    {
+        var marketing = CreateMockGroup("marketing", [Merchello.Core.Constants.Sections.Merchello], [MerchelloPermissions.Discounts.Read, MerchelloPermissions.Discounts.Write]);
+        var withoutSection = CreateMockGroup("marketing-extra", [], [MerchelloPermissions.Discounts.Write]);
+        var readers = CreateMockGroup("readers", [Merchello.Core.Constants.Sections.Merchello], [MerchelloPermissions.Discounts.Read]);
+        marketing.SetupGet(g => g.Key).Returns(Guid.NewGuid());
+        var userGroupService = new Mock<IUserGroupService>();
+        userGroupService
+            .Setup(s => s.GetAllAsync(0, 200))
+            .ReturnsAsync(new PagedModel<IUserGroup>(3, [marketing.Object, withoutSection.Object, readers.Object]));
+        userGroupService.Setup(s => s.GetAsync(marketing.Object.Key)).ReturnsAsync(marketing.Object);
+        var hasFailed = false;
+        userGroupService
+            .Setup(s => s.UpdateAsync(It.IsAny<IUserGroup>(), It.IsAny<Guid>()))
+            .ReturnsAsync((IUserGroup g, Guid _) =>
+            {
+                if (g != marketing.Object || hasFailed)
+                {
+                    return Attempt<IUserGroup, UserGroupOperationStatus>.Succeed(UserGroupOperationStatus.Success, g);
+                }
+
+                // The first save fails, so nothing reaches the database.
+                hasFailed = true;
+                g.Permissions.Remove(MerchelloPermissions.GiftCards.Manage);
+                g.Permissions.Remove(MerchelloPermissions.GiftCards.ViewCodes);
+                return Attempt<IUserGroup, UserGroupOperationStatus>.Fail(UserGroupOperationStatus.DuplicateAlias, g);
+            });
+        var storedValues = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [EnsureMerchelloPermissionsHandler.KeyValueKey] = "true",
+            [EnsureMerchelloPermissionsHandler.KeyValueKeyV2] = "true"
+        };
+        var keyValueService = new Mock<IKeyValueService>();
+        keyValueService.Setup(k => k.GetValue(It.IsAny<string>())).Returns((string key) => storedValues.GetValueOrDefault(key));
+        keyValueService
+            .Setup(k => k.SetValue(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((k, v) => storedValues[k] = v);
+        var runtimeState = new Mock<IRuntimeState>();
+        runtimeState.SetupGet(r => r.Level).Returns(RuntimeLevel.Run);
+
+        Task StartAsync() => new EnsureMerchelloPermissionsHandler(
+            userGroupService.Object,
+            keyValueService.Object,
+            runtimeState.Object,
+            Mock.Of<ILogger<EnsureMerchelloPermissionsHandler>>())
+            .HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        await StartAsync();
+        storedValues[EnsureMerchelloPermissionsHandler.KeyValueKeyV3].ShouldBe("true");
+        storedValues[EnsureMerchelloPermissionsHandler.PendingKeyValueKeyV3].ShouldBe(marketing.Object.Key.ToString());
+        withoutSection.Object.Permissions.ShouldContain(MerchelloPermissions.GiftCards.Manage);
+
+        await StartAsync();
+        marketing.Object.Permissions.ShouldContain(MerchelloPermissions.GiftCards.Manage);
+        marketing.Object.Permissions.ShouldContain(MerchelloPermissions.GiftCards.ViewCodes);
+        readers.Object.Permissions.ShouldNotContain(MerchelloPermissions.GiftCards.ViewCodes);
+
+        // What an administrator takes away afterwards stays away.
+        marketing.Object.Permissions.Remove(MerchelloPermissions.GiftCards.ViewCodes);
+        await StartAsync();
+        marketing.Object.Permissions.ShouldNotContain(MerchelloPermissions.GiftCards.ViewCodes);
     }
 }

@@ -27,10 +27,17 @@ public sealed class UpdateOrderStatusActionSettings
 
     [Field(
         Label = "Reason",
-        Description = "Optional reason recorded on the status transition (supports ${...} bindings).",
+        Description = "Optional. Customers, suppliers and webhooks can receive this text, so do not write internal remarks here. Only a reason for On Hold stays with your staff. Supports ${...} bindings.",
         SupportsBindings = true,
         SortOrder = 3)]
     public string? Reason { get; set; }
+
+    [Field(
+        Label = "Release Holds Despite Warnings",
+        Description = "An order on hold can have an open dispute, a payment that is missing or was refunded, or too little stock. Leave this off to keep such an order on hold and fail the step. When checked, the automation ends the hold anyway.",
+        Group = "Advanced",
+        SortOrder = 9)]
+    public bool AcceptHoldWarnings { get; set; }
 
     [Field(
         Label = "Suppress Re-Triggering",

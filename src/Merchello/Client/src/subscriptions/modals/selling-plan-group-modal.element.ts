@@ -34,6 +34,7 @@ interface EditableSellingPlanRow {
   trialDays: number;
   trialDaysInput: string;
   isZeroUpfrontTrial: boolean;
+  freeRenewalShipping: boolean;
   stripePriceId: string;
   payPalPlanId: string;
   braintreePlanId: string;
@@ -119,6 +120,7 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                 trialDays,
                 trialDaysInput: String(trialDays),
                 isZeroUpfrontTrial: Boolean(p.isZeroUpfrontTrial),
+                freeRenewalShipping: Boolean(p.freeRenewalShipping),
                 stripePriceId: p.stripePriceId ?? "",
                 payPalPlanId: p.payPalPlanId ?? "",
                 braintreePlanId: p.braintreePlanId ?? "",
@@ -149,6 +151,7 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       trialDays: 0,
       trialDaysInput: "0",
       isZeroUpfrontTrial: false,
+      freeRenewalShipping: false,
       stripePriceId: "",
       payPalPlanId: "",
       braintreePlanId: "",
@@ -381,6 +384,7 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       pricingAdjustmentValue: adjustmentValue,
       trialDays: trialDays > 0 ? Math.min(365, Math.floor(trialDays)) : null,
       isZeroUpfrontTrial: trialDays > 0 && p.isZeroUpfrontTrial,
+      freeRenewalShipping: p.freeRenewalShipping,
       stripePriceId: p.stripePriceId.trim() || null,
       payPalPlanId: p.payPalPlanId.trim() || null,
       braintreePlanId: p.braintreePlanId.trim() || null,
@@ -803,6 +807,22 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                               </div>
                             `
                           : nothing}
+
+                        <div class="trial-toggle-row">
+                          <uui-toggle
+                            label=${localizeTerm(this, "merchelloSubscriptions_freeRenewalShippingToggle", "Free shipping on renewals")}
+                            .checked=${plan.freeRenewalShipping}
+                            @change=${(e: Event) =>
+                              this._updatePlan(idx, { freeRenewalShipping: (e.target as HTMLInputElement).checked })}
+                          ></uui-toggle>
+                          <p class="trial-hint">
+                            ${localizeTerm(
+                              this,
+                              "merchelloSubscriptions_freeRenewalShippingHint",
+                              "When off, each renewal of a physical product also charges shipping, and the customer sees the full amount before they subscribe. A Stripe price or PayPal plan of your own is always charged as it is. Existing subscriptions do not change.",
+                            )}
+                          </p>
+                        </div>
 
                         <details class="advanced-disclosure">
                           <summary class="advanced-summary">

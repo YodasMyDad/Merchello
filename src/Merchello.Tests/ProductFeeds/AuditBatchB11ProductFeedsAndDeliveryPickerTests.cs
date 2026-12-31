@@ -164,13 +164,13 @@ public class AuditBatchB11ProductFeedsAndDeliveryPickerTests : IClassFixture<Ser
         gbItem.Element(GoogleNs + "auto_pricing_min_price")!.Value.ShouldBe("81.60 GBP");
         gbItem.Element(GoogleNs + "shipping")!.Element(GoogleNs + "price")!.Value.ShouldBe("12.00 GBP");
 
-        // 2. US Tax-Exclusive Feed (same currency to verify VAT strip cleanly):
-        //    £120 gross -> £100.00 net; £12 gross shipping -> £10.00 net
+        // 2. US Tax-Exclusive Feed with EnableCrossBorderDynamicVat = false (default fixed gross pricing):
+        //    Home VAT is NOT stripped because checkout charges fixed gross £120 / £12 with 0% US destination tax.
         var usFeed = new ProductFeed
         {
             Id = Guid.NewGuid(),
-            Name = "US Ex-VAT Feed",
-            Slug = "us-exvat-feed",
+            Name = "US Fixed-Gross Feed",
+            Slug = "us-fixed-gross-feed",
             CountryCode = "US",
             CurrencyCode = "GBP",
             LanguageCode = "en",
@@ -182,12 +182,23 @@ public class AuditBatchB11ProductFeedsAndDeliveryPickerTests : IClassFixture<Ser
             }, CamelJson)
         };
 
-        var usResult = await generator.GenerateAsync(usFeed);
-        var usDoc = XDocument.Parse(usResult.Xml);
-        var usItem = usDoc.Descendants("item").Single();
+        var usFixedResult = await generator.GenerateAsync(usFeed);
+        var usFixedDoc = XDocument.Parse(usFixedResult.Xml);
+        var usFixedItem = usFixedDoc.Descendants("item").Single();
 
-        usItem.Element(GoogleNs + "price")!.Value.ShouldBe("100.00 GBP");
-        usItem.Element(GoogleNs + "shipping")!.Element(GoogleNs + "price")!.Value.ShouldBe("10.00 GBP");
+        usFixedItem.Element(GoogleNs + "price")!.Value.ShouldBe("120.00 GBP");
+        usFixedItem.Element(GoogleNs + "shipping")!.Element(GoogleNs + "price")!.Value.ShouldBe("12.00 GBP");
+
+        // 3. US Tax-Exclusive Feed with EnableCrossBorderDynamicVat = true:
+        //    Home 20% UK VAT IS stripped: £120 gross -> £100.00 net; £12 gross shipping -> £10.00 net.
+        grossSettings.EnableCrossBorderDynamicVat = true;
+
+        var usDynamicResult = await generator.GenerateAsync(usFeed);
+        var usDynamicDoc = XDocument.Parse(usDynamicResult.Xml);
+        var usDynamicItem = usDynamicDoc.Descendants("item").Single();
+
+        usDynamicItem.Element(GoogleNs + "price")!.Value.ShouldBe("100.00 GBP");
+        usDynamicItem.Element(GoogleNs + "shipping")!.Element(GoogleNs + "price")!.Value.ShouldBe("10.00 GBP");
     }
 
     [Fact]

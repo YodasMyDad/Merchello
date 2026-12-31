@@ -12,6 +12,7 @@ import { localizeTerm } from "@localization/utils/localize.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { applyIdChanges, getIdChanges } from "@stores/utils/store-changes.js";
 import {
   normalizeSellingPlanDiscountType,
   type ProductSellingPlansDto,
@@ -32,6 +33,8 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
   @property({ type: String }) productRootId = "";
   /** Controlled selection from parent product-detail so tab switches never drop edits. */
   @property({ type: Array }) selectedGroupIds?: string[];
+  /** The groups that were assigned when the user started to edit `selectedGroupIds`. */
+  @property({ type: Array }) originalGroupIds?: string[];
 
   @state() private _loading = false;
   @state() private _saving = false;
@@ -66,6 +69,13 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
   override disconnectedCallback(): void {
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
     super.disconnectedCallback();
+  }
+
+  override willUpdate(changedProps: Map<string, unknown>): void {
+    // The page saved the groups itself, so compare with what it saved
+    if (changedProps.has("originalGroupIds") && this.originalGroupIds && this._data) {
+      this._data = { ...this._data, assignedGroupIds: [...this.originalGroupIds] };
+    }
   }
 
   override updated(changedProps: Map<string, unknown>): void {
@@ -145,8 +155,9 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
         return;
       }
       this._data = res.data;
-      this._selectedIds = this.selectedGroupIds !== undefined
-        ? [...this.selectedGroupIds]
+      // Keep the user's own edits, on top of what a colleague saved since
+      this._selectedIds = this.selectedGroupIds !== undefined && this.originalGroupIds !== undefined
+        ? applyIdChanges(res.data.assignedGroupIds, getIdChanges(this.originalGroupIds, this.selectedGroupIds))
         : [...res.data.assignedGroupIds];
       this._emitLoaded(res.data.assignedGroupIds, "selling-plans-loaded");
       this._emitDirtyChange(this._selectedIds);
@@ -187,8 +198,11 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
 
     this._saving = true;
     try {
-      const idsToSave = this._effectiveSelectedIds;
-      const { data, error } = await MerchelloApi.saveProductSellingPlans(this.productRootId, idsToSave);
+      const { added, removed } = getIdChanges(this._data?.assignedGroupIds, this._effectiveSelectedIds);
+      const { data, error } = await MerchelloApi.changeProductSellingPlans(this.productRootId, {
+        addSellingPlanGroupIds: added,
+        removeSellingPlanGroupIds: removed,
+      });
       if (!this.isConnected) return { saved: false };
       if (error || !data) {
         const message =

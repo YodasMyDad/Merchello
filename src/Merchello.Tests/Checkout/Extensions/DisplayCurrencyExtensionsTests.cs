@@ -81,10 +81,11 @@ public class DisplayCurrencyExtensionsTests
         var allLineItems = new List<LineItem> { parent, addon };
         var displayContext = CreateDisplayContext(exchangeRate: 0.79m, displayPricesIncTax: true);
 
-        var expectedParentUnit = _currencyService.Round(48.35m * 1.20m * 0.79m, "GBP");
-        var expectedAddonUnit = _currencyService.Round(9.99m * 1.20m * 0.79m, "GBP");
-        var expectedParentLine = _currencyService.Round(48.35m * 2m * 1.20m * 0.79m, "GBP");
-        var expectedAddonLine = _currencyService.Round(9.99m * 2m * 1.20m * 0.79m, "GBP");
+        // As on the order: each unit is 38.20 and 7.89 before tax
+        var expectedParentUnit = _currencyService.Round(38.20m * 1.20m, "GBP");
+        var expectedAddonUnit = _currencyService.Round(7.89m * 1.20m, "GBP");
+        var expectedParentLine = _currencyService.Round(38.20m * 2m * 1.20m, "GBP");
+        var expectedAddonLine = _currencyService.Round(7.89m * 2m * 1.20m, "GBP");
 
         var unitPriceWithAddons = parent.GetDisplayLineItemUnitPriceWithAddons(allLineItems, displayContext, _currencyService);
         var lineTotalWithAddons = parent.GetDisplayLineItemTotalWithAddons(allLineItems, displayContext, _currencyService);

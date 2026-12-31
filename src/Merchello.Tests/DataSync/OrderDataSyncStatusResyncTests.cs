@@ -659,6 +659,36 @@ public class OrderDataSyncStatusResyncTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reimport_OrderOnHold_ShippedOrCancelledInTheSourceStore_ClearsTheHoldRecord(bool isCancelled)
+    {
+        await SeedWarehouseAsync();
+        var dataSyncService = _fixture.GetService<IDataSyncService>();
+        await ImportOrdersAsync(dataSyncService, "held-1.csv", OrdersHeader + BuildOrderRow(
+            orderNumber: "RS-HELD", paidAt: "2026-01-10T10:00:05Z"));
+        var orderId = await _fixture.DbContext.Orders.Select(o => o.Id).SingleAsync();
+        (await _fixture.GetService<IInvoiceService>().UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+        {
+            OrderId = orderId,
+            NewStatus = OrderStatus.OnHold
+        })).ResultObject.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await _fixture.DbContext.Orders.AsNoTracking().SingleAsync()).ProtectedExtendedDataJson.ShouldNotBeNull();
+
+        await ImportOrdersAsync(dataSyncService, "held-2.csv", OrdersHeader + BuildOrderRow(
+            orderNumber: "RS-HELD",
+            paidAt: "2026-01-10T10:00:05Z",
+            fulfillmentStatus: isCancelled ? "unfulfilled" : "fulfilled",
+            fulfilledAt: isCancelled ? "" : "2026-01-12T15:30:00Z",
+            cancelledAt: isCancelled ? "2026-01-12T15:30:00Z" : ""));
+
+        var order = await _fixture.DbContext.Orders.AsNoTracking().SingleAsync();
+        order.Status.ShouldBe(isCancelled ? OrderStatus.Cancelled : OrderStatus.Completed);
+        order.ProtectedExtendedDataJson.ShouldBeNull();
+    }
+
     private async Task SeedWarehouseAsync()
     {
         var dataBuilder = _fixture.CreateDataBuilder();

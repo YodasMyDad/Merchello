@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ShippingProviderFieldDto } from "@shipping/types/shipping.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -8,11 +9,16 @@ import {
   hasProviderConnectionTargetChanged,
   isCreatingProviderStoreOverride,
   isMaskedProviderSecret,
+  isUsingGlobalProviderSettings,
+  toProviderSettingsPayload,
 } from "@shared/utils/provider-secret.js";
 import type {
   ShippingProviderConfigModalData,
   ShippingProviderConfigModalValue,
 } from "@shipping/modals/shipping-provider-config-modal.token.js";
+import type { ProviderSettingsSourceChangeDetail } from "@shared/components/provider-settings-source.element.js";
+import "@shared/components/provider-settings-source.element.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-shipping-provider-config-modal")
@@ -27,6 +33,8 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
+  @state() private _useGlobalSettings = false;
   @state() private _visibleSecrets: Set<string> = new Set();
   @state() private _savedSecretKeys: Set<string> = new Set();
 
@@ -47,12 +55,14 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
   private async _loadFields(): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._hasLoadFailed = false;
 
     const provider = this.data?.provider;
     const configuration = this.data?.configuration;
 
     if (!provider) {
       this._errorMessage = localizeTerm(this, "merchelloShipping_noProviderSpecified", "No provider specified");
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -69,6 +79,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
 
     if (error) {
       this._errorMessage = error.message;
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -94,6 +105,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     }
     this.#initialValues = { ...this._values };
     this._savedSecretKeys = savedSecrets;
+    this._useGlobalSettings = isUsingGlobalProviderSettings(configuration, this._fields);
 
     this._isLoading = false;
   }
@@ -128,13 +140,13 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     const provider = this.data?.provider;
     const configuration = this.data?.configuration;
 
-    if (!provider) return;
+    if (!provider || this._isLoading || this._hasLoadFailed) return;
 
     this._isSaving = true;
     this._errorMessage = null;
 
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
-    for (const field of this._fields) {
+    for (const field of this._useGlobalSettings ? [] : this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(this, "merchelloShipping_fieldRequired", "%0% is required", field.label);
         this._isSaving = false;
@@ -148,7 +160,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
         const { error } = await MerchelloApi.updateShippingProvider(configuration.id, {
           displayName: this._displayName,
           isEnabled: this._isEnabled,
-          configuration: this._values,
+          ...toProviderSettingsPayload(configuration, this._fields, this._useGlobalSettings, this._values),
         });
 
         // Prevent state updates if component was disconnected during async operation
@@ -211,6 +223,24 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     ];
   }
 
+  private _getSecretPlaceholder(field: ShippingProviderFieldDto, hasSavedSecret: boolean): string {
+    return hasSavedSecret
+      ? localizeTerm(this, "merchelloShipping_leaveBlankToKeepSecret", "Leave blank to keep existing secret")
+      : (field.placeholder ?? "");
+  }
+
+  private _getSecretDescription(field: ShippingProviderFieldDto, value: string, hasSavedSecret: boolean): string {
+    const secretHint =
+      hasSavedSecret && !value
+        ? localizeTerm(
+            this,
+            "merchelloShipping_secretSavedHint",
+            "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+          )
+        : "";
+    return [field.description, secretHint].filter(Boolean).join(" ");
+  }
+
   private _renderField(field: ShippingProviderFieldDto): unknown {
     const value = this._values[field.key] ?? "";
 
@@ -238,28 +268,17 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
         const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
-        const secretHint =
-          hasSavedSecret && !value
-            ? localizeTerm(
-                this,
-                "merchelloShipping_secretSavedHint",
-                "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-              )
-            : "";
-        const descriptionText = [field.description, secretHint].filter(Boolean).join(" ");
         return html`
           <umb-property-layout
             label="${field.label}"
-            description="${descriptionText}"
+            description="${this._getSecretDescription(field, value, hasSavedSecret)}"
             ?mandatory=${field.isRequired && !hasSavedSecret}>
             <div slot="editor" class="password-field-wrapper">
               <uui-input
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder=${hasSavedSecret
-                  ? localizeTerm(this, "merchelloShipping_leaveBlankToKeepSecret", "Leave blank to keep existing secret")
-                  : (field.placeholder ?? "")}
+                placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -280,23 +299,25 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
         `;
       }
 
-      case "Textarea":
+      case "Textarea": {
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         return html`
           <umb-property-layout
             label="${field.label}"
-            description="${field.description ?? ""}"
-            ?mandatory=${field.isRequired}>
+            description="${this._getSecretDescription(field, value, hasSavedSecret)}"
+            ?mandatory=${field.isRequired && !hasSavedSecret}>
             <uui-textarea
               slot="editor"
               label="${field.label}"
               .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
+              placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
+              ?required=${field.isRequired && !hasSavedSecret}
               @input=${(e: Event) =>
                 this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
             ></uui-textarea>
           </umb-property-layout>
         `;
+      }
 
       case "Checkbox":
         return html`
@@ -358,36 +379,19 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                   <span>${localizeTerm(this, "merchelloShipping_loadingConfiguration", "Loading configuration...")}</span>
                 </div>
               `
-            : html`
+            : this._hasLoadFailed
+              ? html`
+                  <merchello-load-error
+                    .message=${this._errorMessage ?? ""}
+                    @retry=${this._loadFields}
+                  ></merchello-load-error>
+                `
+              : html`
                 ${this._errorMessage
                   ? html`
                       <div class="error-message">
                         <uui-icon name="icon-alert"></uui-icon>
                         ${this._errorMessage}
-                      </div>
-                    `
-                  : nothing}
-
-                ${isCreatingProviderStoreOverride(this.data?.configuration)
-                  ? html`
-                      <div class="info-banner" role="note">
-                        <uui-icon name="icon-info"></uui-icon>
-                        <div>
-                          <strong>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsHeadline",
-                              "Creating a store override",
-                            )}
-                          </strong>
-                          <p>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsMessage",
-                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
-                            )}
-                          </p>
-                        </div>
                       </div>
                     `
                   : nothing}
@@ -398,6 +402,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                     description=${localizeTerm(this, "merchelloShipping_displayNameDescription", "The name shown to customers when selecting shipping")}
                     ?mandatory=${true}>
                     <uui-input
+                      ${umbFocus()}
                       slot="editor"
                       label=${localizeTerm(this, "merchelloShipping_displayName", "Display Name")}
                       .value=${this._displayName}
@@ -425,7 +430,14 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                 ${this._fields.length > 0
                   ? html`
                       <uui-box headline=${localizeTerm(this, "merchelloShipping_providerConfiguration", "Provider Configuration")}>
-                        ${this._fields.map((field) => this._renderField(field))}
+                        <merchello-provider-settings-source
+                          .scope=${this.data?.configuration}
+                          .fields=${this._fields}
+                          ?use-global-settings=${this._useGlobalSettings}
+                          @settings-source-change=${(e: CustomEvent<ProviderSettingsSourceChangeDetail>) =>
+                            (this._useGlobalSettings = e.detail.useGlobalSettings)}
+                        ></merchello-provider-settings-source>
+                        ${this._useGlobalSettings ? nothing : this._fields.map((field) => this._renderField(field))}
                       </uui-box>
                     `
                   : nothing}
@@ -446,7 +458,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
             look="primary"
             color="positive"
             @click=${this._handleSave}
-            ?disabled=${this._isLoading || this._isSaving}
+            ?disabled=${this._isLoading || this._hasLoadFailed || this._isSaving}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
             ${saveButtonLabel}
@@ -486,26 +498,6 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
-    }
-
-    .info-banner {
-      display: flex;
-      gap: var(--uui-size-space-3);
-      padding: var(--uui-size-space-3);
-      background: var(--uui-color-surface-alt);
-      border-radius: var(--uui-border-radius);
-      color: var(--uui-color-text);
-    }
-
-    .info-banner uui-icon {
-      font-size: 1.2rem;
-      color: var(--uui-color-interactive);
-    }
-
-    .info-banner p {
-      margin: 4px 0 0 0;
-      color: var(--uui-color-text-alt);
-      font-size: 0.875rem;
     }
 
     uui-box {

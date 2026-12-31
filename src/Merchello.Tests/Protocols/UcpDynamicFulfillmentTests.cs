@@ -92,7 +92,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SingleDynamicOption_IsAutoSelectedDuringComplete()
+    public async Task SingleDynamicOption_IsSelectedBeforeTheAgentPays()
     {
         ConfigureDynamicQuotes("DYN-SINGLE", "Single Dynamic", 9.00m);
         ConfigureManualProviderForCheckout(PaymentResultStatus.Pending);
@@ -107,7 +107,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         var sessionId = ExtractSessionId(createResponse.Data);
         var sessionBeforeComplete = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         var (groupId, dynamicOptionId) = ExtractFirstDynamicOption(sessionBeforeComplete.Data);
-        ExtractSelectedOptionId(sessionBeforeComplete.Data, groupId).ShouldBeNull();
+        ExtractSelectedOptionId(sessionBeforeComplete.Data, groupId).ShouldBe(dynamicOptionId);
 
         var completeResponse = await _adapter.CompleteSessionAsync(sessionId, BuildCompleteRequest("DYN-AUTOSELECT"), agentIdentity);
 
@@ -163,8 +163,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         [
             new PaymentMethodDefinition
             {
-                Alias = "manual",
-                DisplayName = "Manual Payment",
+                Alias = "purchaseorder",
+                DisplayName = "Purchase Order",
                 IntegrationType = PaymentIntegrationType.DirectForm,
                 MethodType = PaymentMethodTypes.Manual
             }
@@ -204,8 +204,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
                 new PaymentMethodDto
                 {
                     ProviderAlias = "manual",
-                    MethodAlias = "manual",
-                    DisplayName = "Manual Payment",
+                    MethodAlias = "purchaseorder",
+                    DisplayName = "Purchase Order",
                     IntegrationType = PaymentIntegrationType.DirectForm,
                     MethodType = PaymentMethodTypes.Manual,
                     ShowInCheckout = true
@@ -275,7 +275,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         {
             FirstName = "Dynamic",
             LastName = "Buyer",
-            Email = email
+            Email = email,
+            PhoneNumber = "+12125550100"
         },
         Fulfillment = new UcpFulfillmentRequestDto
         {
@@ -313,14 +314,14 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
                 new UcpPaymentInstrumentDto
                 {
                     Id = "instr_1",
-                    HandlerId = "manual:manual",
+                    HandlerId = "manual:purchaseorder",
                     Type = "form",
                     Credential = new UcpPaymentCredentialDto
                     {
                         Type = "form",
                         AdditionalProperties = new Dictionary<string, JsonElement>
                         {
-                            ["reference"] = JsonSerializer.SerializeToElement(reference)
+                            ["purchaseOrderNumber"] = JsonSerializer.SerializeToElement(reference)
                         }
                     }
                 }

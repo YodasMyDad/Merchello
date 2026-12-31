@@ -18,6 +18,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
@@ -30,9 +31,12 @@ using Merchello.Core.Payments.Providers.Stripe;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -44,6 +48,7 @@ using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
@@ -54,7 +59,7 @@ namespace Merchello.Services;
 /// Orchestrates express checkout wallets, non-mutating live wallet quotes,
 /// widget order create/capture flows, and Apple Pay merchant validation.
 /// </summary>
-public class CheckoutExpressPaymentService(
+public partial class CheckoutExpressPaymentService(
     IPaymentProviderManager providerManager,
     IPaymentService paymentService,
     ISavedPaymentMethodService savedPaymentMethodService,
@@ -83,7 +88,8 @@ public class CheckoutExpressPaymentService(
     IWarehouseService? warehouseService = null,
     ICheckoutDiscountService? checkoutDiscountService = null,
     ISubscriptionService? subscriptionService = null,
-    IStoreContext? storeContext = null) : ICheckoutExpressPaymentService
+    IStoreContext? storeContext = null,
+    IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ICheckoutExpressPaymentService
 {
     private const int CompensationLockStripes = 64;
     private static readonly SemaphoreSlim[] ExpressCompensationLocks = CreateCompensationLockStripes();
@@ -198,13 +204,7 @@ public class CheckoutExpressPaymentService(
         }
 
         // Work on a detached clone so wallet address/option probes NEVER mutate tracked basket or session.
-        var quoteBasket = basketFactory.CloneForQuote(sourceBasket, lineItemFactory);
-        quoteBasket.PricesIncludeTax = sourceBasket.PricesIncludeTax;
-        quoteBasket.MarketId = sourceBasket.MarketId;
-        quoteBasket.Culture = sourceBasket.Culture;
-        quoteBasket.StoreId = sourceBasket.StoreId;
-        quoteBasket.ProtectedExtendedDataJson = sourceBasket.ProtectedExtendedDataJson;
-        quoteBasket.PaymentFee = null;
+        var quoteBasket = CloneForWallet(sourceBasket);
         var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
         var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode)
             ? null
@@ -215,6 +215,9 @@ public class CheckoutExpressPaymentService(
         var normalizedCity = string.IsNullOrWhiteSpace(request.TownCity)
             ? string.Empty
             : request.TownCity.Trim();
+
+        // The shopper of a quoted draft order still picks how it is delivered, but pays the delivery charge of the quote
+        var quotedShippingStore = QuotedBasket.GetShippingAmount(sourceBasket);
 
         var quoteShippingAddress = addressFactory.CreateAddress(
             name: sourceBasket.ShippingAddress.Name ?? string.Empty,
@@ -228,7 +231,8 @@ public class CheckoutExpressPaymentService(
             phone: sourceBasket.ShippingAddress.Phone,
             email: sourceBasket.BillingAddress.Email);
 
-        quoteBasket.ShippingAddress = quoteShippingAddress;
+        // Still priced for its own country, so that the refresh below sees that the wallet has another one
+        quoteBasket.ShippingAddress = addressFactory.CreateCountryOnly(sourceBasket.ShippingAddress?.CountryCode ?? string.Empty);
         quoteBasket.BillingAddress = sourceBasket.BillingAddress;
 
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
@@ -244,6 +248,8 @@ public class CheckoutExpressPaymentService(
                 presentmentCurrency,
                 cancellationToken);
         }
+
+        quoteBasket.ShippingAddress = quoteShippingAddress;
 
         decimal? pricingRate = null;
         if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
@@ -277,6 +283,7 @@ public class CheckoutExpressPaymentService(
         List<ExpressQuoteShippingOptionDto> quoteOptions = [];
         var combinedShippingStore = 0m;
         var taxableShippingStore = 0m;
+        List<OrderShippingAmount> orderShipping = [];
 
         if (requiresShipping)
         {
@@ -346,6 +353,14 @@ public class CheckoutExpressPaymentService(
                     : null;
 
                 if (selectedOption == null &&
+                    existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var sessionKey) &&
+                    !Core.Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(sessionKey, out _))
+                {
+                    selectedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, sessionKey, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (selectedOption == null &&
                     autoSelected.TryGetValue(group.GroupId, out var autoKey))
                 {
                     selectedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
@@ -360,13 +375,22 @@ public class CheckoutExpressPaymentService(
 
                 var optionCostStore = Math.Max(0m, selectedOption.Cost);
                 combinedShippingStore += optionCostStore;
-                if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
-                        selectedOption.ProviderKey, providerRatesIncludeTaxCache, cancellationToken))
+                var isTaxable = !await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                    selectedOption.ProviderKey, providerRatesIncludeTaxCache, cancellationToken);
+                if (isTaxable)
                 {
                     taxableShippingStore += optionCostStore;
                 }
 
-                foreach (var option in group.AvailableShippingOptions)
+                orderShipping.Add(new OrderShippingAmount(optionCostStore, isTaxable));
+
+                // Emit the selected option first so wallet sheets that default to index 0 (Stripe Express, Apple Pay)
+                // always display the exact rate reflected in quote.Shipping and quote.Total.
+                var orderedOptions = group.AvailableShippingOptions
+                    .OrderByDescending(o => string.Equals(o.SelectionKey, selectedOption.SelectionKey, StringComparison.OrdinalIgnoreCase))
+                    .ThenBy(o => o.Cost);
+
+                foreach (var option in orderedOptions)
                 {
                     var presentmentCost = ConvertToPresentment(Math.Max(0m, option.Cost));
                     quoteOptions.Add(new ExpressQuoteShippingOptionDto
@@ -386,6 +410,12 @@ public class CheckoutExpressPaymentService(
             }
         }
 
+        if (quotedShippingStore is { } quotedShipping)
+        {
+            combinedShippingStore = quotedShipping;
+            taxableShippingStore = quotedShipping;
+        }
+
         await checkoutService.CalculateBasketAsync(
             new CalculateBasketParameters
             {
@@ -394,6 +424,7 @@ public class CheckoutExpressPaymentService(
                 RegionCode = normalizedRegion,
                 ShippingAmountOverride = combinedShippingStore,
                 TaxableShippingAmountOverride = taxableShippingStore,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -407,7 +438,10 @@ public class CheckoutExpressPaymentService(
             presentmentCurrency,
             storeCurrency,
             pricingRate,
-            cancellationToken);
+            cancellationToken,
+            orderShipping);
+
+        await QuoteTotalGuard.SaveInWalletAsync(quoteBasket, sourceBasket.Id, checkoutSessionService, cancellationToken);
 
         var quoteSession = await checkoutSessionService.GetSessionAsync(sourceBasket.Id, cancellationToken);
         var netQuoteTotal = await DeductVerifiedGiftCardsAsync(
@@ -483,7 +517,15 @@ public class CheckoutExpressPaymentService(
             });
         }
 
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        Basket? basket;
+        try
+        {
+            basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        }
+        catch (Exception ex) when (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+        {
+            return await GiveBackTakenPaymentAsync(request, basketId: null, ex);
+        }
 
         if (basket == null || basket.LineItems.Count == 0)
         {
@@ -494,19 +536,117 @@ public class CheckoutExpressPaymentService(
             });
         }
 
+        // When the wallet already took the money, the payment was started with its session
+        if (agentCheckoutPaymentStarter != null && !IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+        {
+            if (await agentCheckoutPaymentStarter.RefuseAsync(cancellationToken) is { } refusal)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = refusal.ErrorMessage
+                });
+            }
+
+            basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) ?? basket;
+        }
+
         // Serialize concurrent express, standard, saved-card, and direct checkout attempts per basket
         // so parallel requests cannot mint duplicate invoices or double-charge the customer.
         return await BasketCheckoutLocks.ExecuteLockedAsync(
             basket.Id,
-            () => ProcessExpressCheckoutLockedAsync(request, basket, cancellationToken),
+            async () =>
+            {
+                try
+                {
+                    return await FindBrowserPaymentAsync(request, basket.Id, cancellationToken) ??
+                           WarnWhenMoneyIsKept(await ProcessExpressCheckoutLockedAsync(request, basket, cancellationToken));
+                }
+                catch (Exception ex) when (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                {
+                    return await GiveBackTakenPaymentAsync(request, basket.Id, ex);
+                }
+            },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// The wallet took the money in the browser, but a check before the order failed, for example because the store
+    /// settings could not be read. Nothing was recorded, so the shopper gets the money back.
+    /// </summary>
+    /// <param name="basketId">Null when the basket could not be loaded either.</param>
+    private async Task<CheckoutApiResult> GiveBackTakenPaymentAsync(
+        ExpressCheckoutRequestDto request,
+        Guid? basketId,
+        Exception exception)
+    {
+        logger.LogError(
+            exception,
+            "Express checkout failed after {ProviderAlias} payment {TransactionId}. Giving the money back.",
+            request.ProviderAlias,
+            request.PaymentToken);
+        try
+        {
+            var id = basketId ?? await FindBasketIdWithoutSettingsAsync() ??
+                     throw new InvalidOperationException("The basket of the payment was not found.");
+            // The lock keeps a second request with the same payment from recording it at the same time
+            await BasketCheckoutLocks.ExecuteLockedAsync(id, async () =>
+            {
+                var basket = await checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = id }, CancellationToken.None) ??
+                             throw new InvalidOperationException($"Basket {id} was not found.");
+                var session = await checkoutSessionService.GetSessionAsync(id, CancellationToken.None);
+                _keepsMoney |= !IsVerifiedSessionExpressToken(session, request.ProviderAlias, request.PaymentToken);
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    session,
+                    request.ProviderAlias,
+                    request.PaymentToken,
+                    "Express checkout failed before the order was created");
+            }, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _keepsMoney = true;
+            logger.LogError(
+                ex,
+                "CRITICAL: Could not give back {ProviderAlias} payment {TransactionId}. Manual reconciliation required.",
+                request.ProviderAlias,
+                request.PaymentToken);
+        }
+
+        return WarnWhenMoneyIsKept(CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+        {
+            Success = false,
+            ErrorMessage = "An error occurred processing your payment. Please try again."
+        }));
+    }
+
+    /// <summary>
+    /// A guest's basket is in the cookie. A basket that a member started while signed in has no cookie. Loading a basket
+    /// for a given customer does not read the store settings first.
+    /// </summary>
+    private async Task<Guid?> FindBasketIdWithoutSettingsAsync()
+    {
+        var cookie = httpContextAccessor.HttpContext?.Request.Cookies[
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)];
+        if (Guid.TryParse(cookie, out var basketId))
+        {
+            return basketId;
+        }
+
+        var customerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, CancellationToken.None);
+        return customerId.HasValue
+            ? (await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customerId }, CancellationToken.None))?.Id
+            : null;
     }
 
     private async Task<CheckoutApiResult> ProcessExpressCheckoutLockedAsync(
         ExpressCheckoutRequestDto request,
         Basket basket,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PrepareBrowserPayment? prepareBrowserPayment = null)
     {
+        request.CustomerData.Email = await ResolveEmailAsync(request.CustomerData.Email, basket, cancellationToken);
 
         // Load session and verify constant-time ownership binding before any pre-confirmed express token
         // (e.g., Stripe pi_*) can ever be eligible for automatic compensation void/refund.
@@ -525,7 +665,6 @@ public class CheckoutExpressPaymentService(
                     basket,
                     preCheckSession,
                     request.ProviderAlias,
-                    request.MethodAlias,
                     request.PaymentToken,
                     "Express checkout rejected while basket is in local pickup mode");
             }
@@ -546,7 +685,6 @@ public class CheckoutExpressPaymentService(
                     basket,
                     preCheckSession,
                     request.ProviderAlias,
-                    request.MethodAlias,
                     request.PaymentToken,
                     "Express checkout rejected because basket contains subscription products");
             }
@@ -570,7 +708,6 @@ public class CheckoutExpressPaymentService(
                         basket,
                         preCheckSession,
                         request.ProviderAlias,
-                        request.MethodAlias,
                         request.PaymentToken,
                         "Express checkout rejected because digital products require sign-in");
                 }
@@ -598,7 +735,6 @@ public class CheckoutExpressPaymentService(
                     basket,
                     preCheckSession,
                     request.ProviderAlias,
-                    request.MethodAlias,
                     request.PaymentToken,
                     "Express checkout rejected due to missing consent or terms acceptance");
             }
@@ -617,6 +753,16 @@ public class CheckoutExpressPaymentService(
 
         if (provider == null)
         {
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected because the payment provider was switched off");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -651,6 +797,7 @@ public class CheckoutExpressPaymentService(
         var expressRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
         Invoice? trackedInvoice = null;
         var primaryPaymentCommitted = false;
+        PaymentResult? taken = null;
 
         try
         {
@@ -787,7 +934,8 @@ public class CheckoutExpressPaymentService(
                     },
                     cancellationToken);
 
-                if (!groupingResult.Success || groupingResult.Groups.Count == 0)
+                var hasUnshippableGroup = groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0);
+                if (!groupingResult.Success || groupingResult.Groups.Count == 0 || hasUnshippableGroup)
                 {
                     string errorMessage;
                     string? errorCode = null;
@@ -807,14 +955,17 @@ public class CheckoutExpressPaymentService(
 
                         errorMessage = nonStockErrors.Count > 0
                             ? string.Join(" ", nonStockErrors)
-                            : "Unable to calculate shipping for your address. Please try a different address or use standard checkout.";
+                            : hasUnshippableGroup
+                                ? "We cannot ship to your selected address. Please choose a different shipping address."
+                                : "Unable to calculate shipping for your address. Please try a different address or use standard checkout.";
                     }
 
                     logger.LogWarning(
-                        "Express checkout: Order grouping failed for basket {BasketId}. Stock errors: {StockErrorCount}, Other errors: {OtherErrorCount}. Address not persisted.",
+                        "Express checkout: Order grouping failed for basket {BasketId}. Stock errors: {StockErrorCount}, Other errors: {OtherErrorCount}, Empty option groups: {HasUnshippableGroup}. Address not persisted.",
                         basket.Id,
                         groupingResult.StockErrors.Count,
-                        groupingResult.Errors.Count - groupingResult.StockErrors.Count);
+                        groupingResult.Errors.Count - groupingResult.StockErrors.Count,
+                        hasUnshippableGroup);
 
                     if (isSessionBoundPreConfirmedToken)
                     {
@@ -868,18 +1019,22 @@ public class CheckoutExpressPaymentService(
                          existingSession.SelectedShippingOptions.Values.All(v =>
                              !Core.Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(v, out _)))
                 {
-                    shippingSelections = existingSession.SelectedShippingOptions;
+                    var allExistingValid = groupingResult.Groups.All(group =>
+                        existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                        group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)));
 
-                    logger.LogInformation(
-                        "Express checkout: Using {Count} existing shipping selections from session for basket {BasketId}",
-                        shippingSelections.Count,
-                        basket.Id);
-
-                    var currentGroupIds = groupingResult.Groups.Select(g => g.GroupId).ToHashSet();
-                    if (!shippingSelections.Keys.All(k => currentGroupIds.Contains(k)))
+                    if (allExistingValid && existingSession.SelectedShippingOptions.Count == groupingResult.Groups.Count)
+                    {
+                        shippingSelections = new Dictionary<Guid, string>(existingSession.SelectedShippingOptions);
+                        logger.LogInformation(
+                            "Express checkout: Using {Count} existing shipping selections from session for basket {BasketId}",
+                            shippingSelections.Count,
+                            basket.Id);
+                    }
+                    else
                     {
                         logger.LogInformation(
-                            "Express checkout: Existing shipping selections don't match current groups for basket {BasketId}. Auto-selecting.",
+                            "Express checkout: Existing shipping selections are invalid or incomplete for wallet destination on basket {BasketId}. Auto-selecting.",
                             basket.Id);
                         shippingSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
                     }
@@ -894,7 +1049,7 @@ public class CheckoutExpressPaymentService(
                         basket.Id);
                 }
 
-                if (shippingSelections.Count == 0)
+                if (shippingSelections.Count != groupingResult.Groups.Count)
                 {
                     logger.LogWarning(
                         "Express checkout: No shipping options available for basket {BasketId}. Address not persisted.",
@@ -982,6 +1137,12 @@ public class CheckoutExpressPaymentService(
                 }
             }
 
+            if (QuotedBasket.GetShippingAmount(basket) is { } quotedShippingTotal)
+            {
+                expectedShippingTotal = quotedShippingTotal;
+                expectedTaxableShippingTotal = quotedShippingTotal;
+            }
+
             // Sync basket display currency with active storefront currency context before invoice lookup/creation
             var expressCurrencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
             if (expressCurrencyCtx != null && !string.IsNullOrWhiteSpace(expressCurrencyCtx.CurrencyCode))
@@ -1046,7 +1207,7 @@ public class CheckoutExpressPaymentService(
                     ClearPaymentMethodSelection = true
                 }, cancellationToken);
                 basket.DateUpdated = DateTime.UtcNow;
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+                await SaveUnlessPaidAsync(basket, cancellationToken);
             }
 
             // Guard against concurrent double-submissions where an earlier request already settled this basket
@@ -1063,7 +1224,7 @@ public class CheckoutExpressPaymentService(
                 await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, settledCt);
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledExpress.Id, settledCt);
                 guardService.SetConfirmationToken(existingSettledExpress.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(existingSettledExpress.BasketId);
 
                 var settledPayment = existingSettledExpress.Payments?
                     .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
@@ -1078,6 +1239,34 @@ public class CheckoutExpressPaymentService(
                     TransactionId = settledPayment?.TransactionId,
                     RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{existingSettledExpress.Id}"),
                     Status = "completed"
+                });
+            }
+
+            if (await QuoteTotalGuard.GetChangeAsync(
+                    basket, session, checkoutSessionService, currencyService, cancellationToken, isWallet: true) is { } totalChange)
+            {
+                if (isSessionBoundPreConfirmedToken &&
+                    !await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout rejected because the wallet did not show the total of the quote"))
+                {
+                    return UnconfirmedPaymentResults.CreateExpress(
+                        null,
+                        $"Your order total is now {QuoteTotalGuard.FormatTotal(basket, currencyService)}. {UnconfirmedPaymentResults.Message}");
+                }
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = totalChange,
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    FormattedTotal = QuoteTotalGuard.FormatTotal(basket, currencyService),
+                    Total = QuotedBasket.GetTerms(basket)?.Payable?.Total,
+                    Currency = QuotedBasket.GetTerms(basket)?.CurrencyCode
                 });
             }
 
@@ -1097,7 +1286,7 @@ public class CheckoutExpressPaymentService(
                 if (!createResult.Success || createResult.ResultObject == null)
                 {
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
-                    logger.LogError("Express checkout invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
+                    logger.Log(QuoteAvailability.IsProblem(errorMsg) ? LogLevel.Information : LogLevel.Error, "Express checkout invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
 
                     if (isSessionBoundPreConfirmedToken)
                     {
@@ -1128,9 +1317,15 @@ public class CheckoutExpressPaymentService(
             // the express provider/method on the invoice: invoice-id payment paths then cannot pay it with another method.
             await StampExpressPaymentMethodAsync(invoice, request.ProviderAlias, authorizedExpressMethod.Alias, cancellationToken);
 
+            if (prepareBrowserPayment != null)
+            {
+                return await prepareBrowserPayment(basket, session, invoice, provider, authorizedExpressMethod);
+            }
+
             // Serialize gift-card redemption, payable guard, gateway charge, and payment recording per invoice
             // so Express Checkout cannot race with standard /process-payment, saved-card checkout, or webhooks.
-            return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
+            ExpressCheckoutResponseDto? completed = null;
+            var expressResult = await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
             {
             var freshExpressInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, cancellationToken) ?? invoice;
             var expressPayableError = guardService.ValidateInvoicePayable(freshExpressInvoice);
@@ -1178,7 +1373,7 @@ public class CheckoutExpressPaymentService(
                     session,
                     expressRedeemedGiftCards,
                     authCustomerId,
-                    cancellationToken);
+                    cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
                 if (!gcOutcome.Success)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -1189,16 +1384,17 @@ public class CheckoutExpressPaymentService(
                         expressRedeemedGiftCards,
                         CancellationToken.None);
 
-                    if (isSessionBoundPreConfirmedToken)
-                    {
-                        await TryCompensateSessionBoundPreConfirmedAsync(
+                    if (isSessionBoundPreConfirmedToken &&
+                        !await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
                             basket,
                             preCheckSession,
                             request.ProviderAlias,
                             request.PaymentToken,
                             "Express checkout gift card redemption failed",
-                            invoiceId: invoice.Id);
+                            invoiceId: invoice.Id))
+                    {
+                        return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
                     }
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1228,7 +1424,7 @@ public class CheckoutExpressPaymentService(
                     await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, CancellationToken.None);
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
                     {
@@ -1239,6 +1435,74 @@ public class CheckoutExpressPaymentService(
                 }
             }
 
+            var expressIdempotencyKey = ExpressPaymentKeys.GetKey(basket.Id, request.ProviderAlias, request.MethodAlias, request.PaymentToken);
+
+            // Stripe took the money already, for an amount that it compares itself
+            if (!IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken) &&
+                WalletTotalGuard.GetNewTotal(
+                    expressChargeAmount,
+                    invoice.CurrencyCode,
+                    invoice.CurrencySymbol,
+                    request.ApprovedTotal,
+                    request.ApprovedCurrency,
+                    currencyService) is { } newTotal)
+            {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = QuoteTotalGuard.CreateMessage(newTotal),
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    FormattedTotal = newTotal,
+                    Total = expressChargeAmount,
+                    Currency = invoice.CurrencyCode
+                });
+            }
+
+            // Save that this payment is being made before the gateway hears about it
+            var attempts = (paymentService as PaymentService)?.Attempts;
+            var claim = attempts == null
+                ? null
+                : await attempts.StartAsync(
+                    new PaymentAttemptRequest { InvoiceId = invoice.Id, ProviderAlias = request.ProviderAlias, Key = expressIdempotencyKey },
+                    cancellationToken);
+            if (claim?.Refusal is { } refusal)
+            {
+                // Another payment for this order is not finished. Its gift cards stay with it.
+                if (isSessionBoundPreConfirmedToken)
+                {
+                    await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout blocked because another payment for the order is not finished",
+                        invoiceId: invoice.Id);
+                }
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = refusal.ErrorMessage
+                });
+            }
+
+            // The gateway repeats its first answer for this key, instead of charging again
+            var providerData = guardService.MergeInvoiceIdIntoProviderData(request.ProviderData, claim?.GatewayInvoiceId ?? invoice.Id);
+            providerData[ExpressPaymentKeys.ProviderDataKey] = ExpressPaymentKeys.GetGatewayKey(expressIdempotencyKey, claim);
             var expressRequest = new ExpressCheckoutRequest
             {
                 BasketId = basket.Id,
@@ -1256,28 +1520,62 @@ public class CheckoutExpressPaymentService(
                         ? MapDtoToExpressAddress(request.CustomerData.BillingAddress)
                         : null
                 },
-                ProviderData = guardService.MergeInvoiceIdIntoProviderData(request.ProviderData, invoice.Id)
+                ProviderData = providerData
             };
 
-            ExpressCheckoutResult result;
-            try
+            var result = await GatewayCallBudget.RunAsync(
+                token => provider.Provider.ProcessExpressCheckoutAsync(expressRequest, token),
+                message => ExpressCheckoutResult.TransientFailure(message),
+                logger,
+                $"Express checkout payment for invoice {invoice.Id} via {request.ProviderAlias}");
+            if (claim != null)
             {
-                result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
-            }
-            catch
-            {
-                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                var interpreted = await attempts!.FinishAsync(claim, new PaymentResult
                 {
-                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                        giftCardService,
-                        paymentService,
-                        logger,
-                        invoice.Id,
-                        expressRedeemedGiftCards,
-                        CancellationToken.None);
+                    Success = result.Success,
+                    Status = result.Status,
+                    TransactionId = result.TransactionId,
+                    GatewayReference = ExpressPaymentKeys.GetGatewayReference(result, request.ProviderAlias, request.PaymentToken),
+                    ErrorMessage = result.ErrorMessage,
+                    ErrorCode = result.ErrorCode,
+                    IsTransientFailure = result.IsTransientFailure,
+                    IsDefinitive = result.IsDefinitive
+                }, expressRequest.WasSentWithoutKey);
+                result.Success = interpreted.Success;
+                result.Status = interpreted.Status;
+                result.IsTransientFailure = interpreted.IsTransientFailure;
+                result.ErrorMessage = interpreted.ErrorMessage;
+                result.ErrorCode = interpreted.ErrorCode;
+            }
+
+            if (result is { Success: false, IsTransientFailure: true })
+            {
+                // Wallet payments confirmed in the browser aren't linked to the invoice yet, so no webhook could settle
+                // them later: cancel those and release the gift cards. Anything else may still settle, so keep the holds.
+                if (isSessionBoundPreConfirmedToken)
+                {
+                    await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout payment could not be confirmed",
+                        invoiceId: invoice.Id);
+
+                    if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoice.Id,
+                            expressRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
                 }
 
-                throw;
+                return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
             }
 
             if (!result.Success)
@@ -1344,20 +1642,9 @@ public class CheckoutExpressPaymentService(
             if (result.Status != PaymentResultStatus.Completed &&
                 result.Status != PaymentResultStatus.Authorized)
             {
-                if (result.Status == PaymentResultStatus.Pending)
-                {
-                    var markPendingTask = paymentService.MarkInvoicePendingPaymentAsync(
-                        invoice.Id,
-                        request.ProviderAlias,
-                        result.TransactionId,
-                        CancellationToken.None);
-                    if (markPendingTask != null)
-                    {
-                        await markPendingTask;
-                    }
-                }
-                else if (giftCardService != null &&
-                         expressRedeemedGiftCards.Count > 0)
+                if (result.Status != PaymentResultStatus.Pending &&
+                    giftCardService != null &&
+                    expressRedeemedGiftCards.Count > 0)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
                         giftCardService,
@@ -1382,15 +1669,13 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var expressIdempotencySeed = invoice.Id + ":" + request.ProviderAlias + ":" +
-                (request.MethodAlias ?? "") + ":" + request.PaymentToken;
             var transactionId = result.TransactionId;
             if (string.IsNullOrEmpty(transactionId))
             {
-                var hashBytes = System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed));
-                transactionId = "express_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
+                transactionId = ExpressPaymentKeys.GetFallbackTransactionId(invoice.Id, request.ProviderAlias, request.MethodAlias, request.PaymentToken);
             }
+
+            taken = PaymentResult.Completed(transactionId, result.Amount);
 
             // Money has been charged/authorized at the provider: never let caller disconnect abort recording or notifications.
             var postExpressCt = CancellationToken.None;
@@ -1407,7 +1692,8 @@ public class CheckoutExpressPaymentService(
                     Amount = result.Amount,
                     CurrencyCode = invoice.CurrencyCode,
                     TransactionId = transactionId,
-                    IdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}",
+                    GatewayReference = result.GatewayReference,
+                    IdempotencyKey = expressIdempotencyKey,
                     SettlementCurrencyCode = result.SettlementCurrency,
                     SettlementExchangeRate = result.SettlementExchangeRate,
                     SettlementAmount = result.SettlementAmount,
@@ -1431,6 +1717,16 @@ public class CheckoutExpressPaymentService(
                         invoice.Id,
                         expressRedeemedGiftCards,
                         CancellationToken.None);
+                }
+
+                taken = null; // Handled here
+                if (attempts != null)
+                {
+                    await attempts.MarkUnsavedAsync(
+                        invoice.Id,
+                        request.ProviderAlias,
+                        expressIdempotencyKey,
+                        PaymentResult.Completed(transactionId, result.Amount));
                 }
 
                 // Best-effort compensation if the gateway charged an unrecorded transaction (replays and unowned intents are skipped inside helper)
@@ -1551,31 +1847,14 @@ public class CheckoutExpressPaymentService(
             await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, postExpressCt);
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postExpressCt);
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
-            string redirectUrl;
-            try
-            {
-                redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
-                    invoice.Id,
-                    request.ProviderAlias,
-                    null,
-                    postExpressCt);
-            }
-            catch (Exception ppEx)
-            {
-                logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after express checkout for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
-                redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
-            }
-
-            return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+            completed = new ExpressCheckoutResponseDto
             {
                 Success = true,
                 InvoiceId = invoice.Id,
                 PaymentId = payment.Id,
                 TransactionId = transactionId,
-                RedirectUrl = redirectUrl,
-                HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
                 Status = result.Status switch
                 {
                     PaymentResultStatus.Completed => "completed",
@@ -1583,11 +1862,51 @@ public class CheckoutExpressPaymentService(
                     PaymentResultStatus.Pending => "pending",
                     _ => "unknown"
                 }
-            });
+            };
+            return CheckoutApiResult.Ok(completed);
             }, cancellationToken);
+
+            if (completed != null)
+            {
+                // Not while the invoice is locked: the offers have their own lock, and ending them needs the invoice
+                string redirectUrl;
+                try
+                {
+                    redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                        invoice.Id,
+                        request.ProviderAlias,
+                        null,
+                        CancellationToken.None);
+                }
+                catch (Exception ppEx)
+                {
+                    logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after express checkout for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
+                    redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
+                }
+
+                completed.RedirectUrl = redirectUrl;
+                completed.HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl);
+            }
+
+            return expressResult;
         }
         catch (Exception ex)
         {
+            if (primaryPaymentCommitted && trackedInvoice != null)
+            {
+                // The order is paid, only the work after it failed
+                logger.LogError(ex, "Express checkout for invoice {InvoiceId} is paid, but could not be finished.", trackedInvoice.Id);
+                guardService.SetConfirmationToken(trackedInvoice.Id);
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = true,
+                    InvoiceId = trackedInvoice.Id,
+                    TransactionId = taken?.TransactionId,
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{trackedInvoice.Id}"),
+                    Status = "completed"
+                });
+            }
+
             if (!primaryPaymentCommitted)
             {
                 if (giftCardService != null && trackedInvoice != null && expressRedeemedGiftCards.Count > 0)
@@ -1612,6 +1931,28 @@ public class CheckoutExpressPaymentService(
                         "Express checkout failed with unexpected exception",
                         invoiceId: trackedInvoice?.Id);
                 }
+                else if (taken != null)
+                {
+                    if (trackedInvoice != null && (paymentService as PaymentService)?.Attempts is { } attempts)
+                    {
+                        await attempts.MarkUnsavedAsync(
+                            trackedInvoice.Id,
+                            request.ProviderAlias,
+                            ExpressPaymentKeys.GetKey(basket.Id, request.ProviderAlias, request.MethodAlias, request.PaymentToken),
+                            taken);
+                    }
+
+                    await TryCompensateFailedExpressPaymentAsync(
+                        provider,
+                        taken.TransactionId,
+                        "Express checkout failed after the wallet was charged",
+                        basketId: basket.Id,
+                        invoiceId: trackedInvoice?.Id);
+                }
+                else if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                {
+                    _keepsMoney = true; // This session cannot prove that the payment is its own, so it cannot give it back
+                }
             }
 
             logger.LogError(ex, "Express checkout failed for basket {BasketId}", basket.Id);
@@ -1631,12 +1972,14 @@ public class CheckoutExpressPaymentService(
         var methods = await providerManager.GetExpressCheckoutMethodsAsync(cancellationToken);
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
 
+        var expressLayout = await GetEffectiveExpressCheckoutLayoutAsync(cancellationToken);
+
         if (basket == null ||
             !basket.LineItems.Any(li => li.ProductId.HasValue || li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard) ||
             guardService.BasketHasSubscriptionProducts(basket))
         {
             var emptyCurrency = basket?.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
-            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Layout = expressLayout, Methods = [] };
         }
 
         var displayContext = await storefrontContextService.GetDisplayContextAsync(cancellationToken);
@@ -1649,6 +1992,7 @@ public class CheckoutExpressPaymentService(
 
         var estimatedShipping = 0m;
         var taxableShipping = 0m;
+        List<OrderShippingAmount> orderShipping = [];
         var tempSession = new CheckoutSession
         {
             BasketId = basket.Id,
@@ -1672,10 +2016,8 @@ public class CheckoutExpressPaymentService(
             estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
                 groupingResult.Groups,
                 shippingSelections);
-            taxableShipping = await CalculateTaxableShippingStoreTotalAsync(
-                groupingResult.Groups,
-                shippingSelections,
-                cancellationToken);
+            orderShipping = await GetOrderShippingAsync(groupingResult.Groups, shippingSelections, cancellationToken);
+            taxableShipping = orderShipping.Where(x => x.IsTaxable).Sum(x => x.Cost);
         }
 
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
@@ -1700,6 +2042,7 @@ public class CheckoutExpressPaymentService(
                 RegionCode = resolvedRegionCode,
                 ShippingAmountOverride = estimatedShipping,
                 TaxableShippingAmountOverride = taxableShipping,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -1708,7 +2051,8 @@ public class CheckoutExpressPaymentService(
             basket,
             cancellationToken,
             fallbackShippingCountryCode: resolvedCountryCode,
-            fallbackShippingRegionCode: resolvedRegionCode);
+            fallbackShippingRegionCode: resolvedRegionCode,
+            orderShipping);
 
         var netExpressAmount = await DeductVerifiedGiftCardsAsync(
             basket,
@@ -1718,6 +2062,9 @@ public class CheckoutExpressPaymentService(
             cancellationToken);
 
         var requiresShipping = guardService.BasketRequiresShipping(basket);
+        var allowedShippingCountries = requiresShipping
+            ? await GetAllowedShippingCountryCodesAsync(cancellationToken)
+            : null;
         var config = new ExpressCheckoutConfigDto
         {
             Currency = amounts.Currency,
@@ -1729,6 +2076,8 @@ public class CheckoutExpressPaymentService(
             CountryCode = resolvedCountryCode,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
+            Layout = expressLayout,
+            AllowedShippingCountries = allowedShippingCountries,
             Methods = []
         };
 
@@ -1746,17 +2095,21 @@ public class CheckoutExpressPaymentService(
         CancellationToken ct = default)
     {
         var methods = await providerManager.GetExpressCheckoutMethodsAsync(ct);
+        var expressLayout = await GetEffectiveExpressCheckoutLayoutAsync(ct);
 
         if (methods.Count == 0 ||
             !basket.LineItems.Any(li => li.ProductId.HasValue || li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard) ||
             guardService.BasketHasSubscriptionProducts(basket))
         {
             var emptyCurrency = basket.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(ct);
-            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Layout = expressLayout, Methods = [] };
         }
 
-        var amounts = await GetPresentmentAmountsAsync(basket, ct);
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var amounts = await GetPresentmentAmountsAsync(
+            await WithoutPaymentFeeAsync(basket, ct),
+            ct,
+            orderShipping: await GetForeignOrderShippingAsync(basket, session, ct));
         var netExpressAmount = session != null
             ? await DeductVerifiedGiftCardsAsync(
                 basket,
@@ -1774,6 +2127,9 @@ public class CheckoutExpressPaymentService(
                   ?? settings.Value.DefaultShippingCountry
                   ?? Constants.FallbackCountryCode);
         var requiresShipping = guardService.BasketRequiresShipping(basket);
+        var allowedShippingCountries = requiresShipping
+            ? await GetAllowedShippingCountryCodesAsync(ct)
+            : null;
 
         var config = new ExpressCheckoutConfigDto
         {
@@ -1786,6 +2142,8 @@ public class CheckoutExpressPaymentService(
             CountryCode = resolvedCountryCode,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
+            Layout = expressLayout,
+            AllowedShippingCountries = allowedShippingCountries,
             Methods = []
         };
 
@@ -1795,6 +2153,27 @@ public class CheckoutExpressPaymentService(
         }
 
         return config;
+    }
+
+    private async Task<List<string>?> GetAllowedShippingCountryCodesAsync(CancellationToken ct)
+    {
+        var countries = await checkoutService.GetAvailableCountriesAsync(
+            new GetAvailableShippingCountriesParameters(),
+            ct);
+        if (countries is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var codes = countries
+            .Select(c => c.Code?.Trim().ToUpperInvariant())
+            .Where(c => !string.IsNullOrWhiteSpace(c) && c!.Length == 2 && c.All(char.IsAsciiLetter))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+            .Cast<string>()
+            .ToList();
+
+        return codes.Count > 0 ? codes : null;
     }
 
     /// <inheritdoc />
@@ -1856,6 +2235,11 @@ public class CheckoutExpressPaymentService(
                 Success = false,
                 ErrorMessage = "A payment is already in progress for this order."
             });
+        }
+
+        if (request.CustomerData is { } customer)
+        {
+            return await CreateIntentForOrderAsync(request, customer, basket, cancellationToken);
         }
 
         if (await checkoutService.BasketHasDigitalProductsAsync(
@@ -1952,6 +2336,7 @@ public class CheckoutExpressPaymentService(
 
         var estimatedShipping = 0m;
         var taxableShipping = 0m;
+        List<OrderShippingAmount> orderShipping = [];
         var tempSession = new CheckoutSession
         {
             BasketId = basket.Id,
@@ -1966,12 +2351,35 @@ public class CheckoutExpressPaymentService(
                 Session = tempSession
             },
             cancellationToken);
+        var hasPhysicalItems = guardService.BasketRequiresShipping(basket);
+        if (hasPhysicalItems &&
+            (!groupingResult.Success ||
+             groupingResult.Groups.Count == 0 ||
+             groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0)))
+        {
+            var errorMessage = groupingResult.Errors.Count > 0
+                ? string.Join(" ", groupingResult.Errors)
+                : "We cannot ship to your selected address. Please choose a different shipping address.";
+            logger.LogWarning(
+                "CreateExpressPaymentIntent rejected for basket {BasketId} to {Country}/{Region}: {Error}",
+                basket.Id,
+                shippingAddress.CountryCode,
+                shippingAddress.CountyState?.RegionCode,
+                errorMessage);
+
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = errorMessage
+            });
+        }
+
         if (groupingResult.Success && groupingResult.Groups.Count > 0)
         {
             Dictionary<Guid, string> shippingSelections;
+            var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
             if (!string.IsNullOrWhiteSpace(request.SelectedShippingKey))
             {
-                var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
                 shippingSelections = new Dictionary<Guid, string>();
                 foreach (var group in groupingResult.Groups)
                 {
@@ -1994,18 +2402,21 @@ public class CheckoutExpressPaymentService(
             }
             else
             {
-                shippingSelections = existingSession.SelectedShippingOptions.Count > 0
-                    ? existingSession.SelectedShippingOptions
-                    : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+                var allExistingValid = existingSession.SelectedShippingOptions.Count == groupingResult.Groups.Count &&
+                    groupingResult.Groups.All(group =>
+                        existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                        group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)));
+
+                shippingSelections = allExistingValid
+                    ? new Dictionary<Guid, string>(existingSession.SelectedShippingOptions)
+                    : autoSelections;
             }
 
             estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
                 groupingResult.Groups,
                 shippingSelections);
-            taxableShipping = await CalculateTaxableShippingStoreTotalAsync(
-                groupingResult.Groups,
-                shippingSelections,
-                cancellationToken);
+            orderShipping = await GetOrderShippingAsync(groupingResult.Groups, shippingSelections, cancellationToken);
+            taxableShipping = orderShipping.Where(x => x.IsTaxable).Sum(x => x.Cost);
         }
 
         var currencyCtx2 = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
@@ -2038,6 +2449,7 @@ public class CheckoutExpressPaymentService(
                 RegionCode = shippingAddress.CountyState?.RegionCode,
                 ShippingAmountOverride = estimatedShipping,
                 TaxableShippingAmountOverride = taxableShipping,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -2074,7 +2486,8 @@ public class CheckoutExpressPaymentService(
             presentmentCurrency,
             storeCurrency,
             pricingRate,
-            cancellationToken);
+            cancellationToken,
+            orderShipping);
         var total = intentTotals.Total;
 
         // Deduct any verified session gift card coverage in presentment currency before creating the express intent
@@ -2093,31 +2506,13 @@ public class CheckoutExpressPaymentService(
             });
         }
 
-        var defaultBaseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
-        var expressMetadata = new Dictionary<string, string>
+        if (RefuseHigherTotal(request, intentChargeAmount, presentmentCurrency, currencyCtx2?.CurrencySymbol ?? basket.CurrencySymbol) is { } higherTotal)
         {
-            ["expressCheckout"] = "true",
-            ["basketId"] = basket.Id.ToString()
-        };
-        if (storeContext?.CurrentStoreId is Guid currentStoreId && currentStoreId != Guid.Empty)
-        {
-            expressMetadata["storeId"] = currentStoreId.ToString();
+            return higherTotal;
         }
 
-        var defaultExpressReturnPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, "confirmation");
-        var defaultExpressCancelPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, string.Empty);
-        var paymentRequest = new PaymentRequest
-        {
-            InvoiceId = Guid.Empty,
-            Amount = intentChargeAmount,
-            Currency = presentmentCurrency,
-            MethodAlias = request.MethodAlias,
-            ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{defaultBaseUrl}{defaultExpressReturnPath}", cancellationToken),
-            CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{defaultBaseUrl}{defaultExpressCancelPath}", cancellationToken),
-            Metadata = expressMetadata
-        };
-
-        var sessionResult = await provider.Provider.CreatePaymentSessionAsync(paymentRequest, cancellationToken);
+        var sessionResult = await CreateIntentAsync(
+            request, provider, request.MethodAlias, basket.Id, Guid.Empty, intentChargeAmount, presentmentCurrency, cancellationToken);
 
         if (!sessionResult.Success)
         {
@@ -2134,13 +2529,7 @@ public class CheckoutExpressPaymentService(
             provider.Metadata.Alias,
             cancellationToken);
 
-        return CheckoutApiResult.Ok(new ExpressPaymentIntentResponseDto
-        {
-            Success = true,
-            ClientSecret = sessionResult.ClientToken ?? sessionResult.ClientSecret,
-            PaymentIntentId = sessionResult.SessionId,
-            OrderId = sessionResult.SessionId
-        });
+        return CreateIntentResponse(sessionResult, intentChargeAmount, presentmentCurrency, invoiceId: null);
     }
 
     /// <inheritdoc />
@@ -2186,10 +2575,12 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            return await BasketCheckoutLocks.ExecuteLockedAsync(
+            var result = await BasketCheckoutLocks.ExecuteLockedAsync(
                 basket.Id,
                 () => CreateWidgetOrderLockedAsync(providerAlias, request, provider, authorizedWidgetMethod, basket, cancellationToken),
                 cancellationToken);
+            await OrderTotalGuard.RefreshBasketAsync(result, checkoutService, checkoutSessionService, cancellationToken);
+            return result;
         }
         catch (Exception ex)
         {
@@ -2200,6 +2591,24 @@ public class CheckoutExpressPaymentService(
                 Success = false,
                 ErrorMessage = $"An error occurred creating the {providerAlias} order."
             });
+        }
+    }
+
+    /// <summary>
+    /// Saves the basket before a payment. One that was paid meanwhile is gone: the caller then answers with its paid order.
+    /// </summary>
+    private async Task SaveUnlessPaidAsync(Basket basket, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken) == null)
+            {
+                throw;
+            }
         }
     }
 
@@ -2215,7 +2624,7 @@ public class CheckoutExpressPaymentService(
             var isWidgetSubscription = guardService.BasketHasSubscriptionProducts(basket);
             if (isWidgetSubscription)
             {
-                if (!guardService.ProviderSupportsSubscriptions(provider))
+                if (!guardService.ProviderSupportsSubscriptions(provider) || !authorizedWidgetMethod.SupportsSubscriptions)
                 {
                     return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
                     {
@@ -2241,13 +2650,9 @@ public class CheckoutExpressPaymentService(
                 && provider.Metadata.SupportsVaultedPayments
                 && provider.Setting?.IsVaultingEnabled == true;
 
-            if (shouldSavePaymentMethod)
+            if (shouldSavePaymentMethod && await memberManager.GetCurrentMemberAsync() == null)
             {
-                var member = await memberManager.GetCurrentMemberAsync();
-                if (member == null)
-                {
-                    shouldSavePaymentMethod = false;
-                }
+                shouldSavePaymentMethod = false;
             }
 
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
@@ -2367,7 +2772,7 @@ public class CheckoutExpressPaymentService(
                 }
 
                 basket.DateUpdated = DateTime.UtcNow;
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+                await SaveUnlessPaidAsync(basket, cancellationToken);
             }
 
             var existingSettledWidget = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
@@ -2381,7 +2786,19 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            if (await QuoteTotalGuard.GetChangeAsync(basket, session, checkoutSessionService, currencyService, cancellationToken) is { } totalChange)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = totalChange,
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    FormattedTotal = QuoteTotalGuard.FormatTotal(basket, currencyService)
+                });
+            }
+
+            var existingInvoice = CheckoutInvoicePricingParityHelper.ForThisBuyer(
+                await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken), basket, session);
             if (existingInvoice != null &&
                 guardService.ValidateInvoicePaymentMethodParity(existingInvoice, providerAlias, widgetMethodAlias) != null)
             {
@@ -2403,7 +2820,7 @@ public class CheckoutExpressPaymentService(
                 if (!createResult.Success || createResult.ResultObject == null)
                 {
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
-                    logger.LogError("Widget create-order ({Provider}) invoice creation failed for basket {BasketId}: {Error}", providerAlias, basket.Id, errorMsg);
+                    logger.Log(QuoteAvailability.IsProblem(errorMsg) ? LogLevel.Information : LogLevel.Error, "Widget create-order ({Provider}) invoice creation failed for basket {BasketId}: {Error}", providerAlias, basket.Id, errorMsg);
                     return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto { Success = false, ErrorMessage = errorMsg });
                 }
 
@@ -2417,16 +2834,42 @@ public class CheckoutExpressPaymentService(
 
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
 
+            if (OrderTotalGuard.GetNewTotal(
+                    invoice, basket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) is { } newTotal)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = QuoteTotalGuard.CreateMessage(newTotal),
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    OrderTotal = invoice.Total,
+                    OrderCurrency = invoice.CurrencyCode,
+                    FormattedTotal = newTotal
+                });
+            }
+
+            // Only now is it known whose order it is
+            var ownCustomerId = isGuestOnlyWidget
+                ? null
+                : await SignedInBuyer.FindOwnCustomerIdAsync(memberManager, customerService, invoice, cancellationToken);
+            if (ownCustomerId == null && !isWidgetSubscription)
+            {
+                shouldSavePaymentMethod = false;
+            }
+
             decimal? widgetAmountOverride = null;
+            IReadOnlyList<CheckoutGiftCardHelper.GiftCardCoverage> giftCardCoverage = [];
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
             {
                 var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
-                var verifiedCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
+                giftCardCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
                     giftCardService,
                     invoice,
                     session,
                     authCustomerId,
                     cancellationToken);
+                var verifiedCoverage = giftCardCoverage.Sum(c => c.Amount);
                 if (verifiedCoverage > 0m)
                 {
                     var remainingAfterGc = Math.Max(0m, invoice.Total - verifiedCoverage);
@@ -2451,6 +2894,8 @@ public class CheckoutExpressPaymentService(
                     }
                 }
             }
+
+            await CheckoutGiftCardHelper.SaveCoverageAsync(invoiceService, invoice, giftCardCoverage, cancellationToken);
 
             var effectiveWidgetAmount = widgetAmountOverride ?? invoice.Total;
             if (effectiveWidgetAmount <= 0m && isWidgetSubscription && shouldSavePaymentMethod)
@@ -2486,6 +2931,7 @@ public class CheckoutExpressPaymentService(
                     ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{baseUrl}{defaultReturnPath}", cancellationToken),
                     CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{baseUrl}{defaultCancelPath}", cancellationToken),
                     SavePaymentMethod = shouldSavePaymentMethod,
+                    SignedInCustomerId = ownCustomerId,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,
                     AmountOverride = widgetAmountOverride
@@ -2747,7 +3193,7 @@ public class CheckoutExpressPaymentService(
                                         guardService.InvoiceHasSubscriptionProducts(invoice);
             if (isCaptureSubscription)
             {
-                if (!guardService.ProviderSupportsSubscriptions(provider))
+                if (!guardService.ProviderSupportsSubscriptions(provider) || !authorizedCaptureMethod.SupportsSubscriptions)
                 {
                     return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                     {
@@ -2770,6 +3216,7 @@ public class CheckoutExpressPaymentService(
             }
 
             // Auto-enable vaulting when capturing a widget order containing subscription products
+            var isKeptForOrder = false;
             if (!shouldSavePaymentMethod &&
                 vaultingEnabled &&
                 isCaptureSubscription)
@@ -2778,11 +3225,9 @@ public class CheckoutExpressPaymentService(
                 if (subMember != null)
                 {
                     var subCustomer = await customerService.GetByMemberKeyAsync(subMember.Key, cancellationToken);
-                    if (subCustomer != null)
-                    {
-                        customerId = subCustomer.Id;
-                        shouldSavePaymentMethod = true;
-                    }
+                    customerId = subCustomer?.Id;
+                    isKeptForOrder = subCustomer == null;
+                    shouldSavePaymentMethod = true;
                 }
             }
 
@@ -2803,7 +3248,7 @@ public class CheckoutExpressPaymentService(
                     currentSession,
                     widgetRedeemedGiftCards,
                     authCustomerId,
-                    cancellationToken);
+                    cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
                 if (!gcOutcome.Success)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -2843,7 +3288,7 @@ public class CheckoutExpressPaymentService(
 
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                     return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                     {
@@ -2864,7 +3309,7 @@ public class CheckoutExpressPaymentService(
                 MethodAlias = methodAlias,
                 SessionId = request.OrderId,
                 Amount = widgetChargeAmount,
-                CustomerId = customerId,
+                CustomerId = OrderPaymentMethod.GetGatewayCustomerId(customerId, invoice.Id, isKeptForOrder),
                 CurrencyCode = invoice.CurrencyCode,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 CustomerName = invoice.BillingAddress?.Name,
@@ -2914,6 +3359,29 @@ public class CheckoutExpressPaymentService(
                         ActionUrl = actionUrl,
                         Status = "requires_action",
                         ErrorMessage = result.ResultObject.PaymentResult.ErrorMessage ?? "Additional authentication is required."
+                    });
+                }
+
+                // Another payment for this order is not finished. Its gift cards stay with it.
+                if (UnconfirmedPaymentResults.WasNotSent(result.ResultObject))
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        Status = UnconfirmedPaymentResults.NotChargedStatus,
+                        ErrorMessage = result.ResultObject!.PaymentResult!.ErrorMessage
+                    });
+                }
+
+                if (UnconfirmedPaymentResults.IsUnconfirmed(result.ResultObject))
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        Status = UnconfirmedPaymentResults.Status,
+                        ErrorMessage = UnconfirmedPaymentResults.Message
                     });
                 }
 
@@ -3098,7 +3566,7 @@ public class CheckoutExpressPaymentService(
                         customerId.Value);
                 }
             }
-            else if (shouldSavePaymentMethod)
+            else if (shouldSavePaymentMethod && !isKeptForOrder)
             {
                 logger.LogDebug(
                     "SavePaymentMethod requested for provider {Provider}, but no vault details were returned.",
@@ -3106,7 +3574,7 @@ public class CheckoutExpressPaymentService(
             }
 
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
             string redirectUrl;
             if (preparedPendingVault && !savedPaymentMethodId.HasValue)
@@ -3425,12 +3893,27 @@ public class CheckoutExpressPaymentService(
         return settings.Value.StoreCurrencyCode;
     }
 
+    private async Task<string> GetEffectiveExpressCheckoutLayoutAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (runtime?.Checkout != null && Enum.IsDefined(runtime.Checkout.ExpressCheckoutLayout))
+            {
+                return runtime.Checkout.ExpressCheckoutLayout.ToString();
+            }
+        }
+
+        return nameof(ExpressCheckoutLayout.Auto);
+    }
+
     private async Task<(decimal Total, decimal SubTotal, decimal Shipping, decimal Tax, string Currency, int DecimalPlaces)>
         GetPresentmentAmountsAsync(
             Basket basket,
             CancellationToken cancellationToken,
             string? fallbackShippingCountryCode = null,
-            string? fallbackShippingRegionCode = null)
+            string? fallbackShippingRegionCode = null,
+            IReadOnlyList<OrderShippingAmount>? orderShipping = null)
     {
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
         var presentmentCurrency = currencyCtx.CurrencyCode;
@@ -3451,15 +3934,7 @@ public class CheckoutExpressPaymentService(
             pricingRate = pricingQuote.Rate;
         }
 
-        var protectedData = basket.GetProtectedExtendedData();
-        var rawShippingStore = protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var rawShipStr) &&
-                               decimal.TryParse(rawShipStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedRawShip)
-            ? Math.Max(0m, parsedRawShip)
-            : basket.Shipping;
-        var taxableShippingStore = protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount, out var rawTaxShipStr) &&
-                                   decimal.TryParse(rawTaxShipStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedRawTaxShip)
-            ? Math.Clamp(parsedRawTaxShip, 0m, rawShippingStore)
-            : Math.Clamp(basket.TaxableShipping ?? rawShippingStore, 0m, rawShippingStore);
+        var (rawShippingStore, taxableShippingStore) = GetStoreShipping(basket);
         var shippingCountryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
             ? basket.ShippingAddress.CountryCode
             : fallbackShippingCountryCode;
@@ -3476,18 +3951,103 @@ public class CheckoutExpressPaymentService(
             presentmentCurrency,
             storeCurrency,
             pricingRate,
-            cancellationToken);
+            cancellationToken,
+            orderShipping);
 
         return (parityTotals.Total, parityTotals.SubTotal, parityTotals.Shipping, parityTotals.Tax, presentmentCurrency, currencyCtx.DecimalPlaces);
+    }
+
+    private static (decimal Shipping, decimal TaxableShipping) GetStoreShipping(Basket basket)
+    {
+        var protectedData = basket.GetProtectedExtendedData();
+        var shipping = protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var rawShipStr) &&
+                       decimal.TryParse(rawShipStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedRawShip)
+            ? Math.Max(0m, parsedRawShip)
+            : basket.Shipping;
+        var taxableShipping = protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount, out var rawTaxShipStr) &&
+                              decimal.TryParse(rawTaxShipStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedRawTaxShip)
+            ? Math.Clamp(parsedRawTaxShip, 0m, shipping)
+            : Math.Clamp(basket.TaxableShipping ?? shipping, 0m, shipping);
+        return (shipping, taxableShipping);
+    }
+
+    private Basket CloneForWallet(Basket source)
+    {
+        var basket = basketFactory.CloneForQuote(source, lineItemFactory);
+        basket.PricesIncludeTax = source.PricesIncludeTax;
+        basket.MarketId = source.MarketId;
+        basket.Culture = source.Culture;
+        basket.StoreId = source.StoreId;
+        basket.ProtectedExtendedDataJson = source.ProtectedExtendedDataJson;
+        basket.PaymentFee = null;
+        return basket;
+    }
+
+    /// <summary>
+    /// The fee of the payment method that is chosen on the page is not charged when the shopper pays with a wallet.
+    /// </summary>
+    private async Task<Basket> WithoutPaymentFeeAsync(Basket source, CancellationToken cancellationToken)
+    {
+        if (source.PaymentFee is not > 0m)
+        {
+            return source;
+        }
+
+        var basket = CloneForWallet(source);
+        basket.BillingAddress = source.BillingAddress;
+        basket.ShippingAddress = source.ShippingAddress;
+        var (shipping, taxableShipping) = GetStoreShipping(source);
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = source.ShippingAddress?.CountryCode,
+                RegionCode = source.ShippingAddress?.CountyState?.RegionCode,
+                ShippingAmountOverride = shipping,
+                TaxableShippingAmountOverride = taxableShipping,
+                ClearPaymentMethodSelection = true
+            },
+            cancellationToken);
+        return basket;
     }
 
     private async Task<decimal> CalculateTaxableShippingStoreTotalAsync(
         IReadOnlyCollection<Core.Checkout.Strategies.Models.OrderGroup> groups,
         IReadOnlyDictionary<Guid, string> shippingSelections,
+        CancellationToken cancellationToken) =>
+        (await GetOrderShippingAsync(groups, shippingSelections, cancellationToken)).Where(x => x.IsTaxable).Sum(x => x.Cost);
+
+    /// <summary>
+    /// The deliveries as the basket is calculated with them.
+    /// </summary>
+    private static List<ShippingCharge> ToShippingCharges(IEnumerable<OrderShippingAmount> shipping) =>
+        shipping.Select(x => new ShippingCharge(x.Cost, RatesIncludeTax: !x.IsTaxable)).ToList();
+
+    /// <summary>
+    /// The deliveries of a basket, when they are converted one by one for its orders. Null when that makes no difference.
+    /// </summary>
+    private async Task<List<OrderShippingAmount>?> GetForeignOrderShippingAsync(Basket basket, CheckoutSession? session, CancellationToken cancellationToken)
+    {
+        if (session is not { SelectedShippingOptions.Count: > 1 } ||
+            string.Equals(
+                (await storefrontContextService.GetCurrencyContextAsync(cancellationToken)).CurrencyCode,
+                await GetEffectiveStoreCurrencyCodeAsync(cancellationToken),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var grouping = await checkoutService.GetOrderGroupsAsync(new GetOrderGroupsParameters { Basket = basket, Session = session }, cancellationToken);
+        return grouping.Success ? await GetOrderShippingAsync(grouping.Groups, session.SelectedShippingOptions, cancellationToken) : null;
+    }
+
+    private async Task<List<OrderShippingAmount>> GetOrderShippingAsync(
+        IReadOnlyCollection<Core.Checkout.Strategies.Models.OrderGroup> groups,
+        IReadOnlyDictionary<Guid, string> shippingSelections,
         CancellationToken cancellationToken)
     {
         var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        var taxableTotal = 0m;
+        List<OrderShippingAmount> shipping = [];
 
         foreach (var group in groups)
         {
@@ -3503,16 +4063,15 @@ public class CheckoutExpressPaymentService(
                 continue;
             }
 
-            if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+            shipping.Add(new OrderShippingAmount(
+                selected.Cost,
+                IsTaxable: !await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
                     selected.ProviderKey,
                     providerRatesIncludeTaxCache,
-                    cancellationToken))
-            {
-                taxableTotal += selected.Cost;
-            }
+                    cancellationToken)));
         }
 
-        return taxableTotal;
+        return shipping;
     }
 
     /// <summary>
@@ -3530,444 +4089,60 @@ public class CheckoutExpressPaymentService(
             string presentmentCurrency,
             string storeCurrency,
             decimal? pricingRate,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            IReadOnlyList<OrderShippingAmount>? orderShipping = null)
     {
-        if (string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase) ||
-            pricingRate is null or <= 0m)
-        {
-            var rawShippingDiscount = basket.LineItems
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var sameCurrencyShippingDiscount = basket.Shipping > 0m && rawShippingDiscount > 0m
-                ? currencyService.Round(Math.Min(rawShippingDiscount, basket.Shipping), presentmentCurrency)
-                : 0m;
-            var sameCurrencyNetShipping = sameCurrencyShippingDiscount > 0m
-                ? Math.Max(0m, currencyService.Round(basket.Shipping - sameCurrencyShippingDiscount, presentmentCurrency))
-                : basket.Shipping;
-            var sameCurrencyNetShippingExTax = sameCurrencyNetShipping;
-
-            var sameCurrencySettings = (storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))?.Merchello
-                : null) ?? settings.Value;
-            var sameCurrencyShippingPricesIncludeTax =
-                InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, sameCurrencySettings);
-            if (sameCurrencyShippingPricesIncludeTax &&
-                !basket.IsTaxExempt &&
-                sameCurrencyNetShipping > 0m)
-            {
-                decimal? shipRate = basket.EffectiveShippingTaxRate;
-                if ((!shipRate.HasValue || shipRate.Value <= 0m) &&
-                    taxProviderManager != null &&
-                    !string.IsNullOrWhiteSpace(shippingCountryCode))
-                {
-                    var shipTaxCfg = await taxProviderManager.GetShippingTaxConfigurationAsync(
-                        shippingCountryCode,
-                        shippingRegionCode,
-                        cancellationToken);
-                    if (shipTaxCfg is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
-                    {
-                        shipRate = shipTaxCfg.Rate;
-                    }
-                }
-
-                if (shipRate is > 0m)
-                {
-                    sameCurrencyNetShippingExTax = currencyService.Round(
-                        sameCurrencyNetShipping / (1m + (shipRate.Value / 100m)),
-                        presentmentCurrency);
-                }
-            }
-
-            return new ExpressPresentmentTotals(
-                basket.SubTotal,
-                basket.Discount,
-                basket.Shipping,
-                sameCurrencyNetShippingExTax,
-                sameCurrencyShippingDiscount,
-                basket.Tax,
-                basket.Total);
-        }
-
-        if (lineItemService == null)
-        {
-            var fallbackSubTotal = currencyService.ConvertToPresentmentCurrency(basket.SubTotal, pricingRate.Value, presentmentCurrency);
-            var fallbackDiscount = currencyService.ConvertToPresentmentCurrency(basket.Discount, pricingRate.Value, presentmentCurrency);
-            var fallbackShipping = currencyService.ConvertToPresentmentCurrency(basket.Shipping, pricingRate.Value, presentmentCurrency);
-            var fallbackTax = currencyService.ConvertToPresentmentCurrency(basket.Tax, pricingRate.Value, presentmentCurrency);
-            var fallbackTotal = currencyService.Round(
-                Math.Max(0m, fallbackSubTotal - fallbackDiscount) + fallbackShipping + fallbackTax,
-                presentmentCurrency);
-            return new ExpressPresentmentTotals(
-                fallbackSubTotal,
-                fallbackDiscount,
-                fallbackShipping,
-                fallbackShipping,
-                0m,
-                fallbackTax,
-                fallbackTotal);
-        }
-
-        var runtimeSettings = storeSettingsService != null
-            ? await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
-            : null;
-        var effectiveSettings = runtimeSettings?.Merchello ?? settings.Value;
-        var roundingMode = effectiveSettings.OrderRoundingMode;
-        var pricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
-        var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
-        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
         var (isTaxExempt, taxExemptionNumber) = await ResolveExpressTaxExemptionAsync(basket, cancellationToken);
-
-        var convertedItems = new List<LineItem>(basket.LineItems.Count);
-        foreach (var li in basket.LineItems)
-        {
-            if (li.LineItemType == LineItemType.Discount)
+        var calculator = new PresentmentTotalsService(
+            currencyService,
+            addressFactory,
+            settings,
+            storeSettingsService,
+            lineItemService,
+            taxProviderManager,
+            taxService,
+            taxOrchestrationService,
+            warehouseService,
+            customerService);
+        var totals = await calculator.CalculateAsync(
+            new PresentmentTotalsParameters
             {
-                var discountTypeStr = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj)
-                    ? typeObj.UnwrapJsonElement()?.ToString()
-                    : null;
-                var isPercentageOrFree = string.Equals(discountTypeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase) ||
-                                         string.Equals(discountTypeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase);
-
-                var discountCopy = lineItemFactory.CreateDiscountForOrder(
-                    li,
-                    allocatedQuantity: 1,
-                    originalQuantity: 1,
-                    isPercentageOrFree
-                        ? li.Amount
-                        : currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency),
-                    presentmentCurrency);
-                discountCopy.Id = li.Id;
-                if (!isPercentageOrFree &&
-                    string.Equals(discountTypeStr, nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase))
-                {
-                    discountCopy.ExtendedData[Constants.ExtendedDataKeys.DiscountValue] =
-                        Math.Abs(discountCopy.Amount).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                }
-                convertedItems.Add(discountCopy);
-            }
-            else
-            {
-                var convertedUnitAmount = li.HasMatchingPresentmentOverride(presentmentCurrency)
-                    ? currencyService.Round(li.PresentmentUnitPriceOverride!.Value, presentmentCurrency)
-                    : currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency);
-                var itemCopy = lineItemFactory.CreateForOrder(li, li.Quantity, convertedUnitAmount, li.Cost);
-                itemCopy.Id = li.Id;
-                itemCopy.PriceListId = li.PriceListId;
-                itemCopy.PresentmentUnitPriceOverride = li.PresentmentUnitPriceOverride;
-                convertedItems.Add(itemCopy);
-            }
-        }
-
-        var presentmentShipping = currencyService.ConvertToPresentmentCurrency(shippingStore, pricingRate.Value, presentmentCurrency);
-        var presentmentTaxableShipping = currencyService.ConvertToPresentmentCurrency(taxableShippingStore, pricingRate.Value, presentmentCurrency);
-        var hasPaymentFeeLines = convertedItems.Any(li => li.LineItemType == LineItemType.PaymentFee);
-        decimal? explicitPaymentFee = !hasPaymentFeeLines && basket.PaymentFee is > 0m
-            ? currencyService.ConvertToPresentmentCurrency(basket.PaymentFee.Value, pricingRate.Value, presentmentCurrency)
-            : null;
-
-        Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
-        decimal? homeTaxRate = null;
-        if (pricesIncludeTax || shippingPricesIncludeTax)
-        {
-            var homeCountry = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
-                ? effectiveSettings.HomeTaxCountryCode
-                : (effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode);
-
-            if (taxService != null)
-            {
-                homeTaxRatesByGroup = new Dictionary<Guid, decimal>();
-                foreach (var groupId in convertedItems
-                             .Where(li => li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
-                             .Select(li => li.TaxGroupId!.Value)
-                             .Distinct())
-                {
-                    homeTaxRatesByGroup[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, cancellationToken);
-                }
-            }
-
-            if (shippingPricesIncludeTax && taxProviderManager != null)
-            {
-                var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
-                var configuredHomeShippingRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(homeShipConfig);
-                if (configuredHomeShippingRate.HasValue)
-                {
-                    homeTaxRate = configuredHomeShippingRate;
-                }
-                else if (homeShipConfig is { Mode: ShippingTaxMode.Proportional } && homeTaxRatesByGroup != null)
-                {
-                    var weightedDenominator = 0m;
-                    var weightedNumerator = 0m;
-                    foreach (var item in convertedItems.Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard))
-                    {
-                        var lineGross = item.Amount * item.Quantity;
-                        weightedDenominator += lineGross;
-                        if (item.LineItemType != LineItemType.GiftCard &&
-                            item.TaxGroupId.HasValue &&
-                            homeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var itemHomeRate) &&
-                            itemHomeRate > 0m)
-                        {
-                            weightedNumerator += lineGross * itemHomeRate;
-                        }
-                    }
-
-                    homeTaxRate = weightedDenominator > 0m ? weightedNumerator / weightedDenominator : 0m;
-                }
-            }
-
-            homeTaxRate ??= homeTaxRatesByGroup?.Values.FirstOrDefault(r => r > 0m) is > 0m and var firstRate
-                ? firstRate
-                : null;
-        }
-
-        var originTaxAddress = await ResolveOriginTaxAddressAsync(runtimeSettings?.DefaultWarehouseId, effectiveSettings, cancellationToken);
-        var effectiveTaxCountryCode = shippingCountryCode;
-        var effectiveTaxRegionCode = shippingRegionCode;
-        if (effectiveSettings.TaxCalculationSource == TaxCalculationSource.Origin &&
-            !string.IsNullOrWhiteSpace(originTaxAddress?.CountryCode))
-        {
-            effectiveTaxCountryCode = originTaxAddress.CountryCode;
-            effectiveTaxRegionCode = originTaxAddress.CountyState?.RegionCode;
-        }
-
-        if (taxOrchestrationService != null)
-        {
-            var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
-                convertedItems,
-                currencyService,
-                presentmentCurrency,
-                pricesIncludeTax);
-            var netTaxableShippingForProvider = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
-                convertedItems,
-                presentmentShipping,
-                presentmentTaxableShipping,
-                currencyService,
-                presentmentCurrency);
-            var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
-
-            var stripHomeVatForExternalProvider = (enableCrossBorderDynamicVat || isTaxExempt) &&
-                                                  (pricesIncludeTax || shippingPricesIncludeTax);
-            var providerLineItems = stripHomeVatForExternalProvider && pricesIncludeTax
-                ? StripEmbeddedHomeVatFromTaxableLineItems(taxableLineItems, homeTaxRatesByGroup, homeTaxRate, presentmentCurrency)
-                : taxableLineItems;
-            var effectiveHomeShippingRate = ResolveEffectiveHomeShippingRate(
-                convertedItems, homeTaxRatesByGroup, homeTaxRate, pricesIncludeTax);
-            var providerShippingBase = isTaxExempt && shippingPricesIncludeTax
-                ? netTaxableShippingForProvider
-                : effectiveNetTaxableShipping;
-            var providerShippingAmount = stripHomeVatForExternalProvider &&
-                                         shippingPricesIncludeTax &&
-                                         effectiveHomeShippingRate > 0m &&
-                                         providerShippingBase > 0m
-                ? currencyService.Round(providerShippingBase / (1m + (effectiveHomeShippingRate / 100m)), presentmentCurrency)
-                : providerShippingBase;
-
-            var orchestrationShippingAddress = !string.IsNullOrWhiteSpace(shippingCountryCode)
-                ? addressFactory.CreateAddress(
-                    name: basket.ShippingAddress?.Name ?? string.Empty,
-                    addressOne: basket.ShippingAddress?.AddressOne ?? string.Empty,
-                    addressTwo: basket.ShippingAddress?.AddressTwo,
-                    townCity: basket.ShippingAddress?.TownCity ?? string.Empty,
-                    postalCode: basket.ShippingAddress?.PostalCode ?? string.Empty,
-                    countryCode: shippingCountryCode,
-                    countyState: shippingRegionCode,
-                    regionCode: shippingRegionCode,
-                    phone: basket.ShippingAddress?.Phone,
-                    email: basket.BillingAddress?.Email)
-                : basket.ShippingAddress ?? addressFactory.CreateCountryOnly(effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode);
-
-            var orchestrationResult = await taxOrchestrationService.CalculateAsync(
-                new TaxOrchestrationRequest
-                {
-                    ShippingAddress = orchestrationShippingAddress,
-                    BillingAddress = basket.BillingAddress,
-                    OriginAddress = originTaxAddress,
-                    TaxCalculationSource = effectiveSettings.TaxCalculationSource,
-                    CurrencyCode = presentmentCurrency,
-                    LineItems = providerLineItems,
-                    ShippingAmount = providerShippingAmount,
-                    CustomerId = basket.CustomerId,
-                    CustomerEmail = basket.BillingAddress?.Email,
-                    IsTaxExempt = isTaxExempt,
-                    TaxExemptionNumber = taxExemptionNumber,
-                    TransactionDate = DateTime.UtcNow,
-                    AllowEstimate = true,
-                    PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,
-                    ShippingPricesIncludeTax = shippingPricesIncludeTax && !stripHomeVatForExternalProvider,
-                    HomeTaxRate = homeTaxRate,
-                    HomeTaxRatesByGroup = homeTaxRatesByGroup
-                },
-                cancellationToken);
-
-            if (orchestrationResult.Success &&
-                !orchestrationResult.UseCentralizedCalculation &&
-                orchestrationResult.ProviderResult != null)
-            {
-                ApplyProviderLineResultsToLineItems(convertedItems, orchestrationResult.ProviderResult.LineResults);
-
-                var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-                {
-                    LineItems = convertedItems,
-                    ShippingAmount = presentmentShipping,
-                    TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : presentmentTaxableShipping,
-                    CurrencyCode = presentmentCurrency,
-                    IsShippingTaxable = false,
-                    ShippingTaxRate = 0m,
-                    IsTaxExempt = isTaxExempt,
-                    RoundingMode = roundingMode,
-                    PaymentFeeAmount = explicitPaymentFee,
-                    PricesIncludeTax = pricesIncludeTax,
-                    ShippingPricesIncludeTax = shippingPricesIncludeTax,
-                    EnableCrossBorderDynamicVat = false,
-                    HomeTaxRate = homeTaxRate,
-                    HomeTaxRatesByGroup = homeTaxRatesByGroup
-                });
-
-                var providerTotalTax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, presentmentCurrency);
-                var providerShippingTax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.ShippingTax, presentmentCurrency);
-                var providerLineTax = Math.Max(0m, currencyService.Round(providerTotalTax - providerShippingTax, presentmentCurrency));
-
-                var effectiveAdjustedSubTotal = baseResult.AdjustedSubTotal;
-                var effectiveNetShipping = baseResult.NetShipping;
-                decimal providerExclusiveTaxToAdd;
-
-                if (!isTaxExempt && stripHomeVatForExternalProvider)
-                {
-                    var strippedBaseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-                    {
-                        LineItems = convertedItems,
-                        ShippingAmount = presentmentShipping,
-                        TaxableShippingAmount = presentmentTaxableShipping,
-                        CurrencyCode = presentmentCurrency,
-                        IsShippingTaxable = false,
-                        ShippingTaxRate = 0m,
-                        IsTaxExempt = true,
-                        RoundingMode = roundingMode,
-                        PaymentFeeAmount = explicitPaymentFee,
-                        PricesIncludeTax = pricesIncludeTax,
-                        ShippingPricesIncludeTax = shippingPricesIncludeTax,
-                        EnableCrossBorderDynamicVat = false,
-                        HomeTaxRate = homeTaxRate,
-                        HomeTaxRatesByGroup = homeTaxRatesByGroup
-                    });
-
-                    if (pricesIncludeTax)
-                    {
-                        effectiveAdjustedSubTotal = currencyService.Round(strippedBaseResult.AdjustedSubTotal + providerLineTax, presentmentCurrency);
-                    }
-
-                    if (shippingPricesIncludeTax)
-                    {
-                        effectiveNetShipping = currencyService.Round(Math.Max(0m, strippedBaseResult.NetShipping + providerShippingTax), presentmentCurrency);
-                    }
-
-                    providerExclusiveTaxToAdd =
-                        (pricesIncludeTax ? 0m : providerLineTax) +
-                        (shippingPricesIncludeTax ? 0m : providerShippingTax);
-                }
-                else
-                {
-                    providerExclusiveTaxToAdd = pricesIncludeTax
-                        ? (shippingPricesIncludeTax ? 0m : providerShippingTax)
-                        : (shippingPricesIncludeTax ? providerLineTax : providerTotalTax);
-                }
-
-                decimal paymentFeeTax = 0m;
-                if (!isTaxExempt && baseResult.PaymentFee > 0m)
-                {
-                    var feeLines = convertedItems.Where(li => li.LineItemType == LineItemType.PaymentFee && li.IsTaxable && li.TaxRate > 0m).ToList();
-                    if (feeLines.Count > 0)
-                    {
-                        var grossFeeTotal = convertedItems
-                            .Where(li => li.LineItemType == LineItemType.PaymentFee)
-                            .Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity)));
-                        if (grossFeeTotal > 0m)
-                        {
-                            var weightedFeeRate = feeLines.Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity)) * li.TaxRate) / grossFeeTotal;
-                            paymentFeeTax = currencyService.Round(baseResult.PaymentFee * (weightedFeeRate / 100m), presentmentCurrency);
-                        }
-                    }
-                }
-
-                var combinedTax = isTaxExempt ? 0m : currencyService.Round(providerTotalTax + paymentFeeTax, presentmentCurrency);
-                var combinedTotal = currencyService.Round(
-                    effectiveAdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee,
-                    presentmentCurrency);
-                var providerNetShippingExTax = shippingPricesIncludeTax && !isTaxExempt
-                    ? Math.Max(0m, currencyService.Round(effectiveNetShipping - providerShippingTax, presentmentCurrency))
-                    : effectiveNetShipping;
-
-                return new ExpressPresentmentTotals(
-                    baseResult.SubTotal,
-                    baseResult.Discount,
-                    baseResult.Shipping,
-                    providerNetShippingExTax,
-                    baseResult.ShippingDiscount,
-                    combinedTax,
-                    combinedTotal);
-            }
-        }
-
-        var isShippingTaxable = false;
-        decimal? shippingTaxRate = basket.EffectiveShippingTaxRate;
-        if (!isTaxExempt && !string.IsNullOrWhiteSpace(effectiveTaxCountryCode) && presentmentTaxableShipping > 0m)
-        {
-            if (taxProviderManager != null)
-            {
-                var shipTaxConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(
-                    effectiveTaxCountryCode,
-                    effectiveTaxRegionCode,
-                    cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
-                isShippingTaxable = shipTaxConfig.Mode != ShippingTaxMode.NotTaxed;
-                shippingTaxRate = shipTaxConfig.Mode == ShippingTaxMode.FixedRate
-                    ? shipTaxConfig.Rate
-                    : null;
-            }
-            else if (basket.EffectiveShippingTaxRate is > 0m)
-            {
-                isShippingTaxable = true;
-            }
-        }
-
-        var calc = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-        {
-            LineItems = convertedItems,
-            ShippingAmount = presentmentShipping,
-            TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : presentmentTaxableShipping,
-            CurrencyCode = presentmentCurrency,
-            IsShippingTaxable = !isTaxExempt && isShippingTaxable,
-            ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate,
-            IsTaxExempt = isTaxExempt,
-            RoundingMode = roundingMode,
-            PaymentFeeAmount = explicitPaymentFee,
-            PricesIncludeTax = pricesIncludeTax,
-            ShippingPricesIncludeTax = shippingPricesIncludeTax,
-            EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
-            HomeTaxRate = homeTaxRate,
-            HomeTaxRatesByGroup = homeTaxRatesByGroup
-        });
-
-        var calcNetShippingExTax = calc.NetShipping;
-        if (shippingPricesIncludeTax && !isTaxExempt && isShippingTaxable && calc.NetShipping > 0m)
-        {
-            var effectiveShipRate = shippingTaxRate ?? calc.EffectiveShippingTaxRate ?? 0m;
-            if (effectiveShipRate > 0m)
-            {
-                calcNetShippingExTax = currencyService.Round(
-                    calc.NetShipping / (1m + (effectiveShipRate / 100m)),
-                    presentmentCurrency);
-            }
-        }
-
+                Basket = basket,
+                ShippingAmount = shippingStore,
+                TaxableShippingAmount = taxableShippingStore,
+                ShippingCountryCode = shippingCountryCode,
+                ShippingRegionCode = shippingRegionCode,
+                PresentmentCurrency = presentmentCurrency,
+                StoreCurrency = storeCurrency,
+                PricingRate = pricingRate,
+                OrderShipping = orderShipping,
+                IsTaxExempt = isTaxExempt,
+                TaxExemptionNumber = taxExemptionNumber
+            },
+            cancellationToken);
         return new ExpressPresentmentTotals(
-            calc.SubTotal,
-            calc.Discount,
-            calc.Shipping,
-            calcNetShippingExTax,
-            calc.ShippingDiscount,
-            isTaxExempt ? 0m : calc.Tax,
-            calc.Total);
+            totals.SubTotal,
+            totals.Discount,
+            totals.Shipping,
+            totals.NetShippingExTax,
+            totals.ShippingDiscount,
+            totals.Tax,
+            totals.Total);
+    }
+
+    /// <summary>
+    /// A wallet often has another address than the account of a signed-in shopper. The order goes to the account, as with
+    /// the checkout form, so it never ends up with the customer who has the address of the wallet.
+    /// </summary>
+    private async Task<string> ResolveEmailAsync(string walletEmail, Basket basket, CancellationToken cancellationToken)
+    {
+        if (await guardService.IsGuestOnlyCheckoutAsync(basket: basket, cancellationToken: cancellationToken))
+        {
+            return walletEmail;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        return string.IsNullOrWhiteSpace(member?.Email) ? walletEmail : member.Email;
     }
 
     private async Task<(bool IsTaxExempt, string? TaxExemptionNumber)> ResolveExpressTaxExemptionAsync(
@@ -4079,7 +4254,6 @@ public class CheckoutExpressPaymentService(
         Basket basket,
         CheckoutSession session,
         string providerAlias,
-        string? methodAlias,
         string? paymentToken,
         string reason)
     {
@@ -4088,21 +4262,12 @@ public class CheckoutExpressPaymentService(
             return;
         }
 
-        var resolvedProvider = await providerManager.GetProviderAsync(
-            providerAlias,
-            requireEnabled: true,
-            CancellationToken.None);
+        // The money was taken, so it is given back also when the method was switched off since
+        var resolvedProvider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: true, CancellationToken.None) ??
+                               await providerManager.GetProviderAsync(providerAlias, requireEnabled: false, CancellationToken.None);
         if (resolvedProvider == null)
         {
-            return;
-        }
-
-        var (authorizedMethod, _) = guardService.ResolveAuthorizedStorefrontMethod(
-            resolvedProvider,
-            methodAlias,
-            requireExpress: true);
-        if (authorizedMethod == null)
-        {
+            await KeepForStaffAsync(providerAlias, paymentToken!.Trim(), basket.Id, invoiceId: null);
             return;
         }
 
@@ -4115,7 +4280,13 @@ public class CheckoutExpressPaymentService(
             reason);
     }
 
-    private async Task TryCompensateSessionBoundPreConfirmedAsync(
+    /// <summary>
+    /// Gives back what the wallet charged in the browser, before an order was made of it.
+    /// </summary>
+    /// <returns>
+    /// Whether that is certain. When it is not, never tell the shopper that they were not charged.
+    /// </returns>
+    private async Task<bool> TryCompensateSessionBoundPreConfirmedAsync(
         RegisteredPaymentProvider provider,
         Basket basket,
         CheckoutSession session,
@@ -4131,10 +4302,10 @@ public class CheckoutExpressPaymentService(
                 "Skipping express payment compensation for {ProviderAlias} token because it is not bound to basket {BasketId} session.",
                 provider.Metadata.Alias,
                 basket.Id);
-            return;
+            return false;
         }
 
-        await TryCompensateFailedExpressPaymentAsync(
+        return await TryCompensateFailedExpressPaymentAsync(
             provider,
             paymentToken,
             reason,
@@ -4144,7 +4315,7 @@ public class CheckoutExpressPaymentService(
             requireStripeExpressMetadataOwnership: true);
     }
 
-    private async Task TryCompensateFailedExpressPaymentAsync(
+    private async Task<bool> TryCompensateFailedExpressPaymentAsync(
         RegisteredPaymentProvider provider,
         string? transactionId,
         string reason,
@@ -4155,15 +4326,14 @@ public class CheckoutExpressPaymentService(
     {
         if (string.IsNullOrWhiteSpace(transactionId))
         {
-            return;
+            return false;
         }
 
+        RequestLock.StartFollowUp();
         var normalizedTxId = transactionId.Trim();
-        var tokenLock = GetCompensationLock(normalizedTxId);
-        await tokenLock.WaitAsync(CancellationToken.None);
         try
         {
-            async Task ExecuteCompensationCoreAsync()
+            async Task<bool> CompensateAsync()
             {
                 // Never void or refund a transaction already recorded against an existing invoice (e.g., replay or concurrent settle).
                 var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
@@ -4176,7 +4346,8 @@ public class CheckoutExpressPaymentService(
                         provider.Metadata.Alias,
                         normalizedTxId,
                         existingPayment.InvoiceId);
-                    return;
+                    _keepsMoney = true;
+                    return false;
                 }
 
                 // For Stripe pre-confirmed PaymentIntents, fail closed unless Stripe metadata proves the PaymentIntent
@@ -4189,7 +4360,8 @@ public class CheckoutExpressPaymentService(
                         logger.LogWarning(
                             "Skipping Stripe express payment compensation for {TransactionId}: missing basket ownership context.",
                             normalizedTxId);
-                        return;
+                        await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
+                        return false;
                     }
 
                     var isOwned = await stripeProvider.VerifyExpressIntentOwnershipForCompensationAsync(
@@ -4203,7 +4375,8 @@ public class CheckoutExpressPaymentService(
                             "Skipping Stripe express payment compensation for {TransactionId}: Stripe PaymentIntent metadata did not verify express ownership for basket {BasketId}.",
                             normalizedTxId,
                             basketId.Value);
-                        return;
+                        await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
+                        return false;
                     }
                 }
 
@@ -4215,8 +4388,9 @@ public class CheckoutExpressPaymentService(
                         provider.Metadata.Alias,
                         normalizedTxId,
                         reason);
+                    await EndGivenBackAsync(provider.Metadata.Alias, normalizedTxId, invoiceId);
                     await ClearSessionExpressOrderBestEffortAsync(basketId);
-                    return;
+                    return true;
                 }
 
                 if (isAuthorizedOnly && !provider.Metadata.SupportsRefunds)
@@ -4227,7 +4401,8 @@ public class CheckoutExpressPaymentService(
                         normalizedTxId,
                         reason,
                         voidResult?.ErrorMessage);
-                    return;
+                    await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
+                    return false;
                 }
 
                 var refundResult = await provider.Provider.RefundPaymentAsync(
@@ -4249,8 +4424,9 @@ public class CheckoutExpressPaymentService(
                         normalizedTxId,
                         refundResult.RefundTransactionId,
                         reason);
+                    await EndGivenBackAsync(provider.Metadata.Alias, normalizedTxId, invoiceId);
                     await ClearSessionExpressOrderBestEffortAsync(basketId);
-                    return;
+                    return true;
                 }
 
                 logger.LogError(
@@ -4260,19 +4436,34 @@ public class CheckoutExpressPaymentService(
                     reason,
                     voidResult?.ErrorMessage,
                     refundResult?.ErrorMessage);
+                await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
+                return false;
+            }
+
+            async Task<bool> ExecuteCompensationCoreAsync()
+            {
+                // Always after the invoice lock, which the caller may have already. Nothing below takes another lock.
+                var tokenLock = GetCompensationLock(normalizedTxId);
+                await tokenLock.WaitAsync(CancellationToken.None);
+                try
+                {
+                    return await CompensateAsync();
+                }
+                finally
+                {
+                    tokenLock.Release();
+                }
             }
 
             if (invoiceId.HasValue && invoiceId.Value != Guid.Empty)
             {
-                await InvoicePaymentLocks.ExecuteLockedAsync(
+                return await InvoicePaymentLocks.ExecuteLockedAsync(
                     invoiceId.Value,
                     ExecuteCompensationCoreAsync,
                     CancellationToken.None);
             }
-            else
-            {
-                await ExecuteCompensationCoreAsync();
-            }
+
+            return await ExecuteCompensationCoreAsync();
         }
         catch (Exception ex)
         {
@@ -4282,10 +4473,8 @@ public class CheckoutExpressPaymentService(
                 provider.Metadata.Alias,
                 normalizedTxId,
                 reason);
-        }
-        finally
-        {
-            tokenLock.Release();
+            await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
+            return false;
         }
     }
 
@@ -4310,50 +4499,6 @@ public class CheckoutExpressPaymentService(
                 ex,
                 "Unable to clear ActiveExpressOrderId after express compensation for basket {BasketId}.",
                 basketId.Value);
-        }
-    }
-
-    private static void ApplyProviderLineResultsToLineItems(
-        IReadOnlyCollection<LineItem> lineItems,
-        IReadOnlyCollection<LineTaxResult> lineResults)
-    {
-        if (lineResults.Count == 0)
-        {
-            return;
-        }
-
-        var taxableLineItems = lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.PaymentFee)
-            .ToList();
-
-        var byId = taxableLineItems.ToDictionary(li => li.Id);
-        var bySku = taxableLineItems
-            .Where(li => !string.IsNullOrWhiteSpace(li.Sku))
-            .GroupBy(li => li.Sku!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => new Queue<LineItem>(g), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var lineResult in lineResults)
-        {
-            LineItem? lineItem = null;
-
-            if (lineResult.LineItemId.HasValue && byId.TryGetValue(lineResult.LineItemId.Value, out var idMatch))
-            {
-                lineItem = idMatch;
-            }
-            else if (!string.IsNullOrWhiteSpace(lineResult.Sku)
-                     && bySku.TryGetValue(lineResult.Sku, out var skuMatches)
-                     && skuMatches.Count > 0)
-            {
-                lineItem = skuMatches.Dequeue();
-            }
-
-            if (lineItem == null)
-            {
-                continue;
-            }
-
-            lineItem.TaxRate = lineResult.TaxRate;
-            lineItem.IsTaxable = lineResult.IsTaxable;
         }
     }
 
@@ -4496,7 +4641,8 @@ public class CheckoutExpressPaymentService(
         CancellationToken cancellationToken)
     {
         var postStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-        if (postStatus == InvoicePaymentStatus.Paid)
+        if (postStatus == InvoicePaymentStatus.Paid ||
+            UnconfirmedPaymentResults.IsPaidWithLaterRefund(postStatus, latestPayment))
         {
             return (true, postStatus);
         }
@@ -4543,38 +4689,6 @@ public class CheckoutExpressPaymentService(
         }
 
         return (false, postStatus);
-    }
-
-    private async Task<Address?> ResolveOriginTaxAddressAsync(
-        Guid? defaultWarehouseId,
-        MerchelloSettings effectiveSettings,
-        CancellationToken cancellationToken)
-    {
-        if (warehouseService != null)
-        {
-            if (defaultWarehouseId.HasValue && defaultWarehouseId.Value != Guid.Empty)
-            {
-                var defaultWarehouse = await warehouseService.GetWarehouseByIdAsync(defaultWarehouseId.Value, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(defaultWarehouse?.Address?.CountryCode))
-                {
-                    return defaultWarehouse.Address;
-                }
-            }
-
-            var warehouses = await warehouseService.GetWarehouses(cancellationToken);
-            var firstWithCountry = warehouses.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Address?.CountryCode));
-            if (firstWithCountry != null)
-            {
-                return firstWithCountry.Address;
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
-        {
-            return addressFactory.CreateCountryOnly(effectiveSettings.DefaultShippingCountry);
-        }
-
-        return null;
     }
 
     private async Task<string> ResolveAbsoluteHttpUrlAsync(
@@ -4645,89 +4759,6 @@ public class CheckoutExpressPaymentService(
         }
 
         return fallback;
-    }
-
-    private List<TaxableLineItem> StripEmbeddedHomeVatFromTaxableLineItems(
-        List<TaxableLineItem> items,
-        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
-        decimal? homeTaxRate,
-        string currencyCode)
-    {
-        var stripped = new List<TaxableLineItem>(items.Count);
-        foreach (var item in items)
-        {
-            var unitAmount = item.Amount;
-            if (item.IsTaxable && unitAmount > 0m)
-            {
-                decimal? rate = null;
-                if (item.TaxGroupId.HasValue &&
-                    homeTaxRatesByGroup != null &&
-                    homeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate))
-                {
-                    rate = groupRate;
-                }
-                else if (homeTaxRate is > 0m)
-                {
-                    rate = homeTaxRate.Value;
-                }
-
-                if (rate is > 0m)
-                {
-                    unitAmount = currencyService.Round(unitAmount / (1m + (rate.Value / 100m)), currencyCode);
-                }
-            }
-
-            stripped.Add(new TaxableLineItem
-            {
-                LineItemId = item.LineItemId,
-                Sku = item.Sku,
-                Name = item.Name,
-                Amount = unitAmount,
-                Quantity = item.Quantity,
-                TaxGroupId = item.TaxGroupId,
-                TaxCode = item.TaxCode,
-                IsTaxable = item.IsTaxable
-            });
-        }
-
-        return stripped;
-    }
-
-    private static decimal ResolveEffectiveHomeShippingRate(
-        List<LineItem> lineItems,
-        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
-        decimal? homeTaxRate,
-        bool pricesIncludeTax)
-    {
-        if (homeTaxRate.HasValue)
-        {
-            return Math.Max(0m, homeTaxRate.Value);
-        }
-
-        if (homeTaxRatesByGroup == null || homeTaxRatesByGroup.Count == 0)
-        {
-            return 0m;
-        }
-
-        var sellable = lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-            .ToList();
-        var totalWeight = 0m;
-        var weightedRateSum = 0m;
-        foreach (var li in sellable)
-        {
-            var lineTotal = Math.Max(0m, li.Amount * li.Quantity);
-            var rate = li.IsTaxable && li.TaxGroupId.HasValue && homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var groupRate)
-                ? Math.Max(0m, groupRate)
-                : 0m;
-            var weight = pricesIncludeTax && rate > 0m
-                ? lineTotal / (1m + (rate / 100m))
-                : lineTotal;
-            totalWeight += weight;
-            weightedRateSum += weight * rate;
-        }
-
-        return totalWeight > 0m ? weightedRateSum / totalWeight : 0m;
     }
 
     private static bool IsPostPurchaseRedirect(string? redirectUrl) =>

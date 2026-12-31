@@ -6,6 +6,8 @@ export * from "@shipping/modals/shipping-weight-tier-modal.element.js";
 export * from "@shipping/modals/shipping-weight-tier-modal.token.js";
 export * from "@shipping/modals/shipping-destination-exclusion-modal.element.js";
 export * from "@shipping/modals/shipping-destination-exclusion-modal.token.js";
+export * from "@shipping/modals/shipping-postcode-rule-modal.element.js";
+export * from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 export * from "@shipping/modals/shipping-provider-config-modal.element.js";
 export * from "@shipping/modals/shipping-provider-config-modal.token.js";
 export * from "@shipping/modals/test-provider-modal.element.js";

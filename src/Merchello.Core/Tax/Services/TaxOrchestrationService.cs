@@ -1,4 +1,5 @@
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -9,7 +10,8 @@ namespace Merchello.Core.Tax.Services;
 
 public class TaxOrchestrationService(
     ITaxProviderManager taxProviderManager,
-    ILogger<TaxOrchestrationService> logger) : ITaxOrchestrationService
+    ILogger<TaxOrchestrationService> logger,
+    ICurrencyService? currencyService = null) : ITaxOrchestrationService
 {
     public async Task<TaxOrchestrationResult> CalculateAsync(
         TaxOrchestrationRequest request,
@@ -98,7 +100,15 @@ public class TaxOrchestrationService(
         TaxCalculationResult providerResult;
         try
         {
-            providerResult = await activeProvider.Provider.CalculateOrderTaxAsync(providerRequest, cancellationToken);
+            var isMixed = providerRequest.LineItems.Any(li => IncludesTax(li, providerRequest) != providerRequest.PricesIncludeTax);
+            providerResult = isMixed || request.RebuildLineItems != null
+                ? await CalculateMixedAsync(
+                    activeProvider.Provider,
+                    providerRequest,
+                    removeTaxFromPrices: isMixed && !activeProvider.Metadata.SupportsMixedTaxInclusion,
+                    request.RebuildLineItems,
+                    cancellationToken)
+                : await activeProvider.Provider.CalculateOrderTaxAsync(providerRequest, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -151,4 +161,116 @@ public class TaxOrchestrationService(
                 providerResult.ErrorMessage ?? "Provider tax calculation failed. Falling back to estimate."
             ]);
     }
+
+    /// <summary>
+    /// Sends an order that holds both kinds of price. A provider that takes only one kind gets every line without tax.
+    /// The buyer pays the price that includes tax, and discounts are shared out by prices with tax, so both depend on
+    /// the rates. When the provider's rates are not the ones we used, the request is sent once more with the provider's.
+    /// </summary>
+    private async Task<TaxCalculationResult> CalculateMixedAsync(
+        ITaxProvider provider,
+        TaxCalculationRequest request,
+        bool removeTaxFromPrices,
+        Func<IReadOnlyCollection<LineTaxResult>, List<TaxableLineItem>>? rebuildLineItems,
+        CancellationToken cancellationToken)
+    {
+        var expectedRates = request.LineItems.Select(li => ResolveHomeRate(li, request)).ToList();
+        var result = await provider.CalculateOrderTaxAsync(
+            removeTaxFromPrices ? BuildRequestWithoutTax(request, request.LineItems, expectedRates) : request,
+            cancellationToken);
+        if (!result.Success)
+        {
+            return result;
+        }
+
+        var actualRates = request.LineItems
+            .Select((li, index) => FindLineResult(li, index, request, result)?.TaxRate ?? expectedRates[index])
+            .ToList();
+        var hasOtherRate = removeTaxFromPrices && request.LineItems
+            .Where((li, index) => li.IsTaxable && IncludesTax(li, request) && actualRates[index] != expectedRates[index])
+            .Any();
+        var lineItems = rebuildLineItems?.Invoke(result.LineResults) ?? request.LineItems;
+        var hasOtherAmount = !lineItems.Select(li => li.Amount).SequenceEqual(request.LineItems.Select(li => li.Amount));
+        if (!hasOtherRate && !hasOtherAmount)
+        {
+            return result;
+        }
+
+        return await provider.CalculateOrderTaxAsync(
+            removeTaxFromPrices
+                ? BuildRequestWithoutTax(request, lineItems, actualRates)
+                : BuildRequest(request, lineItems, request.PricesIncludeTax),
+            cancellationToken);
+    }
+
+    private static bool IncludesTax(TaxableLineItem lineItem, TaxCalculationRequest request) =>
+        lineItem.PricesIncludeTax ?? request.PricesIncludeTax;
+
+    private static decimal ResolveHomeRate(TaxableLineItem lineItem, TaxCalculationRequest request) =>
+        lineItem.TaxGroupId.HasValue && request.HomeTaxRatesByGroup?.TryGetValue(lineItem.TaxGroupId.Value, out var groupRate) == true
+            ? groupRate
+            : request.HomeTaxRate ?? 0m;
+
+    private static LineTaxResult? FindLineResult(
+        TaxableLineItem lineItem,
+        int index,
+        TaxCalculationRequest request,
+        TaxCalculationResult result)
+    {
+        if (lineItem.LineItemId.HasValue &&
+            result.LineResults.FirstOrDefault(r => r.LineItemId == lineItem.LineItemId) is { } matchById)
+        {
+            return matchById;
+        }
+
+        return result.LineResults.Count == request.LineItems.Count &&
+               string.Equals(result.LineResults[index].Sku, lineItem.Sku, StringComparison.OrdinalIgnoreCase)
+            ? result.LineResults[index]
+            : result.LineResults.FirstOrDefault(r => string.Equals(r.Sku, lineItem.Sku, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private TaxCalculationRequest BuildRequestWithoutTax(TaxCalculationRequest request, List<TaxableLineItem> lineItems, List<decimal> rates) =>
+        BuildRequest(
+            request,
+            lineItems.Select((li, index) => new TaxableLineItem
+            {
+                LineItemId = li.LineItemId,
+                Sku = li.Sku,
+                Name = li.Name,
+                Amount = li.IsTaxable && li.Quantity > 0 && rates[index] > 0m && IncludesTax(li, request)
+                    ? Round(li.Amount * li.Quantity / (1m + (rates[index] / 100m)), request.CurrencyCode) / li.Quantity
+                    : li.Amount,
+                Quantity = li.Quantity,
+                TaxGroupId = li.TaxGroupId,
+                TaxCode = li.TaxCode,
+                IsTaxable = li.IsTaxable,
+                ExtendedData = li.ExtendedData,
+                PricesIncludeTax = false
+            }).ToList(),
+            pricesIncludeTax: false);
+
+    private static TaxCalculationRequest BuildRequest(TaxCalculationRequest request, List<TaxableLineItem> lineItems, bool pricesIncludeTax) => new()
+    {
+        ShippingAddress = request.ShippingAddress,
+        BillingAddress = request.BillingAddress,
+        OriginAddress = request.OriginAddress,
+        CurrencyCode = request.CurrencyCode,
+        LineItems = lineItems,
+        ShippingAmount = request.ShippingAmount,
+        CustomerId = request.CustomerId,
+        CustomerEmail = request.CustomerEmail,
+        IsTaxExempt = request.IsTaxExempt,
+        TaxExemptionNumber = request.TaxExemptionNumber,
+        TransactionDate = request.TransactionDate,
+        ReferenceNumber = request.ReferenceNumber,
+        IsEstimate = request.IsEstimate,
+        PricesIncludeTax = pricesIncludeTax,
+        ShippingPricesIncludeTax = request.ShippingPricesIncludeTax,
+        HomeTaxRate = request.HomeTaxRate,
+        HomeTaxRatesByGroup = request.HomeTaxRatesByGroup,
+        ExtendedData = request.ExtendedData
+    };
+
+    private decimal Round(decimal amount, string currencyCode) =>
+        currencyService?.Round(amount, currencyCode) ?? amount;
 }

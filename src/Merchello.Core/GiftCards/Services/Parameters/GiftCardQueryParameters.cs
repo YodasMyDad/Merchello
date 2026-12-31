@@ -6,6 +6,10 @@ public class GiftCardQueryParameters
 {
     public GiftCardStatus? Status { get; set; }
     public GiftCardType? CardType { get; set; }
+
+    /// <summary>
+    /// Finds a card by its whole code or the last four characters of it, or by part of a recipient or batch number.
+    /// </summary>
     public string? Search { get; set; }
     public string? BatchNumber { get; set; }
     public Guid? CustomerId { get; set; }

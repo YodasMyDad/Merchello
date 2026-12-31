@@ -5,6 +5,7 @@ using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -199,7 +200,7 @@ public partial class LuceneSearchProvider(
         };
 
         var hits = ordered
-            .Skip((page - 1) * pageSize)
+            .Skip(PagingHelper.GetSkip(page, pageSize))
             .Take(pageSize)
             .Select(x =>
             {

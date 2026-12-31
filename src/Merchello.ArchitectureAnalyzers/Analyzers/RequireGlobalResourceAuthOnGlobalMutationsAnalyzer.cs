@@ -11,15 +11,20 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Merchello.ArchitectureAnalyzers.Analyzers;
 
+/// <summary>
+/// A mutating Backoffice action that changes something every store shares must ask
+/// <c>GlobalResourceAuthorizationHelper</c> first. There is no list of controllers. An action changes a shared resource when
+/// <list type="bullet">
+/// <item>it calls a Core service method that is not a read (see <c>ReadVerbs</c>) and is about an entity no store owns (see <see cref="EntityModel"/>);</item>
+/// <item>it is on a provider controller (<c>*ProvidersApiController</c>); or</item>
+/// <item>it is on a controller for the system as a whole, such as the Upgrade Assistant: the controller asks the helper elsewhere, takes no <c>IStoreContext</c>, changes something that is not an entity, and uses no service named after an entity.</item>
+/// </list>
+/// Mark an action that needs no such check with <c>[WithoutGlobalAuthorization("reason")]</c>. An empty reason does not count.
+/// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RequireGlobalResourceAuthOnGlobalMutationsAnalyzer : DiagnosticAnalyzer
 {
-    private static readonly ImmutableHashSet<string> GlobalResourceControllerNames = ImmutableHashSet.Create(
-        StringComparer.Ordinal,
-        "FiltersApiController",
-        "TaxApiController",
-        "SearchProvidersApiController",
-        "UpgradeApiController");
+    private const int MaxHelperDepth = 4;
 
     private static readonly ImmutableHashSet<string> MutatingHttpAttributeNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -34,6 +39,12 @@ public sealed class RequireGlobalResourceAuthOnGlobalMutationsAnalyzer : Diagnos
         "IsAdministrator",
         "RequiresGlobalMutationAuthorization",
         "RequiresGlobalProviderAuthorization");
+
+    // Every other verb counts as a change, whatever the method returns, so a new verb is covered from the start.
+    private static readonly string[] ReadVerbs =
+    [
+        "Get", "Find", "Search", "List", "Query", "Count", "Has", "Is", "Can", "Exists", "Validate", "Preview", "Calculate"
+    ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.RequireGlobalResourceAuthOnGlobalMutations];
@@ -52,126 +63,147 @@ public sealed class RequireGlobalResourceAuthOnGlobalMutationsAnalyzer : Diagnos
             return;
         }
 
-        var directAuthCallers = new ConcurrentDictionary<IMethodSymbol, byte>(SymbolEqualityComparer.Default);
-        var sameTypeCallees = new ConcurrentDictionary<IMethodSymbol, ConcurrentBag<IMethodSymbol>>(SymbolEqualityComparer.Default);
-        var candidateActions = new ConcurrentBag<(IMethodSymbol Method, Location Location)>();
+        var entities = EntityModel.Create(context.Compilation);
+        var methods = new ConcurrentDictionary<IMethodSymbol, MethodFacts>(SymbolEqualityComparer.Default);
+        var actions = new ConcurrentBag<IMethodSymbol>();
 
         context.RegisterOperationBlockAction(blockContext =>
         {
-            if (blockContext.OwningSymbol is not IMethodSymbol method ||
-                method.ContainingType is not INamedTypeSymbol containingType ||
-                !IsTargetGlobalResourceController(containingType))
+            if (blockContext.OwningSymbol is not IMethodSymbol { ContainingType: { } containingType } method ||
+                !InheritsFromMerchelloApiControllerBase(containingType))
             {
                 return;
             }
 
-            var originalMethod = method.OriginalDefinition;
-            var callsHelperDirectly = false;
-            ConcurrentBag<IMethodSymbol>? callees = null;
-
-            foreach (var root in blockContext.OperationBlocks)
+            var facts = methods.GetOrAdd(method.OriginalDefinition, static _ => new MethodFacts());
+            foreach (var invocation in blockContext.OperationBlocks.SelectMany(root => root.DescendantsAndSelf()).OfType<IInvocationOperation>())
             {
-                foreach (var op in root.DescendantsAndSelf())
+                var target = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+                if (target.ContainingType?.Name == "GlobalResourceAuthorizationHelper" && GlobalAuthHelperMethods.Contains(target.Name))
                 {
-                    if (op is not IInvocationOperation invocation)
+                    facts.ChecksAuthorization = true;
+                }
+                else if (SymbolEqualityComparer.Default.Equals(target.ContainingType, containingType))
+                {
+                    facts.Callees.Add(target.OriginalDefinition);
+                }
+                else if (IsServiceMutation(target))
+                {
+                    var subject = FindSubject(target, entities);
+                    facts.Mutation ??= $"what {target.ContainingType!.Name}.{target.Name} manages";
+                    facts.HasUnknownSubject |= subject is null;
+                    facts.UsesEntityService |= entities.FindEntityNamedIn(target.ContainingType!.Name) is not null;
+                    if (subject is not null && entities.IsGlobalEntity(subject))
                     {
-                        continue;
-                    }
-
-                    var target = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-                    if (target.ContainingType?.Name == "GlobalResourceAuthorizationHelper" &&
-                        GlobalAuthHelperMethods.Contains(target.Name))
-                    {
-                        callsHelperDirectly = true;
-                    }
-                    else if (SymbolEqualityComparer.Default.Equals(target.ContainingType, containingType))
-                    {
-                        callees ??= sameTypeCallees.GetOrAdd(originalMethod, static _ => []);
-                        callees.Add(target.OriginalDefinition);
+                        facts.GlobalResource ??= subject.Name;
                     }
                 }
             }
 
-            if (callsHelperDirectly)
+            if (method.DeclaredAccessibility == Accessibility.Public && IsMutatingAction(method))
             {
-                directAuthCallers.TryAdd(originalMethod, 0);
-            }
-
-            if (method.DeclaredAccessibility == Accessibility.Public &&
-                HasMutatingHttpAttribute(method, out var routeTemplates) &&
-                !IsExemptAction(method, routeTemplates))
-            {
-                candidateActions.Add((originalMethod, method.Locations.FirstOrDefault() ?? Location.None));
+                actions.Add(method.OriginalDefinition);
             }
         });
 
         context.RegisterCompilationEndAction(endContext =>
         {
-            foreach (var (actionMethod, location) in candidateActions)
+            var systemControllers = new HashSet<ISymbol>(
+                methods.GroupBy<KeyValuePair<IMethodSymbol, MethodFacts>, INamedTypeSymbol>(x => x.Key.ContainingType, SymbolEqualityComparer.Default)
+                    .Where(x => !TakesStoreContext(x.Key) && x.Any(y => y.Value.ChecksAuthorization) && x.Any(y => y.Value.HasUnknownSubject) && !x.Any(y => y.Value.UsesEntityService))
+                    .Select(x => x.Key),
+                SymbolEqualityComparer.Default);
+            foreach (var action in actions)
             {
-                if (ReachesDirectAuthCall(actionMethod, directAuthCallers, sameTypeCallees))
+                var reached = GetReachedMethods(action, methods);
+                if (reached.Any(facts => facts.ChecksAuthorization))
+                {
+                    continue;
+                }
+
+                var controller = action.ContainingType;
+                var resource = reached.Select(facts => facts.GlobalResource).FirstOrDefault(name => name is not null);
+                if (resource is null && controller.Name.EndsWith("ProvidersApiController", StringComparison.Ordinal))
+                {
+                    resource = "provider settings";
+                }
+
+                if (resource is null && systemControllers.Contains(controller))
+                {
+                    resource = reached.Select(facts => facts.Mutation).FirstOrDefault(name => name is not null);
+                }
+
+                if (resource is null)
                 {
                     continue;
                 }
 
                 endContext.ReportDiagnostic(Diagnostic.Create(
                     DiagnosticDescriptors.RequireGlobalResourceAuthOnGlobalMutations,
-                    location,
-                    actionMethod.Name,
-                    actionMethod.ContainingType?.Name ?? "Unknown"));
+                    action.Locations.FirstOrDefault() ?? Location.None,
+                    action.Name,
+                    controller.Name,
+                    resource));
             }
         });
     }
 
-    private static bool ReachesDirectAuthCall(
-        IMethodSymbol start,
-        ConcurrentDictionary<IMethodSymbol, byte> directAuthCallers,
-        ConcurrentDictionary<IMethodSymbol, ConcurrentBag<IMethodSymbol>> sameTypeCallees)
+    private static bool IsServiceMutation(IMethodSymbol method) =>
+        method.ContainingType is { TypeKind: TypeKind.Interface } service &&
+        service.ContainingNamespace?.ToDisplayString().StartsWith("Merchello.Core.", StringComparison.Ordinal) == true &&
+        !ReadVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal) && (method.Name.Length == verb.Length || !char.IsLower(method.Name[verb.Length])));
+
+    /// <summary>The entity a service method changes: the one it returns, else the one it names, else the one its service manages.</summary>
+    private static INamedTypeSymbol? FindSubject(IMethodSymbol method, EntityModel entities)
     {
-        if (directAuthCallers.ContainsKey(start))
+        if (entities.FindEntityOf(GetResultType(method)) is { } returned)
         {
-            return true;
+            return returned;
         }
 
+        if (entities.FindEntityNamedIn(method.Name) is { } named)
+        {
+            return named;
+        }
+
+        // `DeleteAsync` returns a bool and names nothing. A store's own entity wins: the rule must not guess that a row is shared.
+        return method.ContainingType.GetMembers().OfType<IMethodSymbol>()
+                   .Select(x => entities.FindEntityOf(GetResultType(x))).OfType<INamedTypeSymbol>()
+                   .OrderBy(entities.IsGlobalEntity)
+                   .FirstOrDefault()
+               ?? entities.FindEntityNamedIn(method.ContainingType.Name);
+    }
+
+    /// <summary>The <c>T</c> of <c>T</c>, <c>Task&lt;T&gt;</c>, <c>CrudResult&lt;T&gt;</c> and <c>Task&lt;CrudResult&lt;T&gt;&gt;</c>.</summary>
+    private static ITypeSymbol GetResultType(IMethodSymbol method)
+    {
+        var type = method.ReturnType;
+        while (type is INamedTypeSymbol { Name: "Task" or "ValueTask" or "CrudResult", TypeArguments.Length: 1 } wrapper)
+        {
+            type = wrapper.TypeArguments[0];
+        }
+
+        return type;
+    }
+
+    /// <summary>The facts of a method and of the methods of the same controller that it calls.</summary>
+    private static List<MethodFacts> GetReachedMethods(IMethodSymbol start, ConcurrentDictionary<IMethodSymbol, MethodFacts> methods)
+    {
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { start };
-        var queue = new Queue<(IMethodSymbol Method, int Depth)>();
-        queue.Enqueue((start, 0));
-
-        while (queue.Count > 0)
+        var reached = new List<MethodFacts>();
+        IEnumerable<IMethodSymbol> level = [start];
+        for (var depth = 0; depth <= MaxHelperDepth; depth++)
         {
-            var (current, depth) = queue.Dequeue();
-            if (depth >= 4 || !sameTypeCallees.TryGetValue(current, out var nextSet))
-            {
-                continue;
-            }
-
-            foreach (var next in nextSet)
-            {
-                if (directAuthCallers.ContainsKey(next))
-                {
-                    return true;
-                }
-
-                if (visited.Add(next))
-                {
-                    queue.Enqueue((next, depth + 1));
-                }
-            }
+            var facts = level.Where(methods.ContainsKey).Select(method => methods[method]).ToList();
+            reached.AddRange(facts);
+            level = facts.SelectMany(x => x.Callees).Where(visited.Add).ToList();
         }
 
-        return false;
+        return reached;
     }
 
-    private static bool IsTargetGlobalResourceController(INamedTypeSymbol type)
-    {
-        if (!InheritsFromMerchelloApiControllerBase(type))
-        {
-            return false;
-        }
-
-        return GlobalResourceControllerNames.Contains(type.Name) ||
-               type.Name.EndsWith("ProvidersApiController", StringComparison.Ordinal);
-    }
+    private static bool TakesStoreContext(INamedTypeSymbol controller) =>
+        controller.InstanceConstructors.SelectMany(x => x.Parameters).Any(x => x.Type.Name == "IStoreContext");
 
     private static bool InheritsFromMerchelloApiControllerBase(INamedTypeSymbol type)
     {
@@ -186,58 +218,29 @@ public sealed class RequireGlobalResourceAuthOnGlobalMutationsAnalyzer : Diagnos
         return false;
     }
 
-    private static bool HasMutatingHttpAttribute(IMethodSymbol method, out List<string> routeTemplates)
+    private static bool IsMutatingAction(IMethodSymbol method)
     {
-        routeTemplates = [];
-        var hasMutating = false;
-
-        foreach (var attr in method.GetAttributes())
-        {
-            var attrName = attr.AttributeClass?.Name;
-            if (attrName is null || !MutatingHttpAttributeNames.Contains(attrName))
-            {
-                continue;
-            }
-
-            hasMutating = true;
-            if (attr.ConstructorArguments.Length > 0 && attr.ConstructorArguments[0].Value is string template)
-            {
-                routeTemplates.Add(template);
-            }
-        }
-
-        return hasMutating;
+        var attributes = method.GetAttributes();
+        var routes = attributes.Where(x => x.AttributeClass is { } type && MutatingHttpAttributeNames.Contains(type.Name)).ToList();
+        return routes.Count > 0 &&
+               !AnalyzerUtilities.HasAttributeWithReason(method, "WithoutGlobalAuthorizationAttribute") &&
+               !method.Name.StartsWith("Preview", StringComparison.Ordinal) &&
+               !method.Name.StartsWith("Validate", StringComparison.Ordinal) &&
+               !routes.Any(IsTestRoute);
     }
 
-    private static bool IsExemptAction(IMethodSymbol method, List<string> routeTemplates)
+    private static bool IsTestRoute(AttributeData route) =>
+        route.ConstructorArguments.Length > 0 &&
+        route.ConstructorArguments[0].Value is string template &&
+        (template.EndsWith("/test", StringComparison.OrdinalIgnoreCase) || template.IndexOf("/test/", StringComparison.OrdinalIgnoreCase) >= 0);
+
+    private sealed class MethodFacts
     {
-        if (method.GetAttributes().Any(a => a.AttributeClass?.Name == "StoreScopedMutationAttribute"))
-        {
-            return true;
-        }
-
-        if (method.Name.StartsWith("Preview", StringComparison.Ordinal) ||
-            method.Name.StartsWith("Validate", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        foreach (var template in routeTemplates)
-        {
-            if (template.EndsWith("/test", StringComparison.OrdinalIgnoreCase) ||
-                template.IndexOf("/test/", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-
-            // Product-level filter assignment routes on FiltersApiController mutate an individual product (CatalogWrite), not global filter definitions.
-            if (method.ContainingType?.Name == "FiltersApiController" &&
-                template.StartsWith("products/", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        public bool ChecksAuthorization { get; set; }
+        public string? GlobalResource { get; set; }
+        public string? Mutation { get; set; }
+        public bool HasUnknownSubject { get; set; }
+        public bool UsesEntityService { get; set; }
+        public ConcurrentBag<IMethodSymbol> Callees { get; } = [];
     }
 }

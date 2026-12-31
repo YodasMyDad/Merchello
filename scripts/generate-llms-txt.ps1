@@ -9,11 +9,16 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+    [string]$RepoRoot
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# Not a default value of the parameter: Windows PowerShell 5.1 does not know $PSScriptRoot there when run with -File.
+if (-not $RepoRoot) {
+    $RepoRoot = Split-Path -Parent $PSScriptRoot
+}
 
 $mkdocsPath = Join-Path $RepoRoot "mkdocs.yml"
 $docsDir = Join-Path $RepoRoot (Join-Path "docs" "documentation")

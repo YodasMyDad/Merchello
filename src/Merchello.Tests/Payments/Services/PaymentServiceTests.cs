@@ -823,20 +823,20 @@ public class PaymentServiceTests : IClassFixture<ServiceTestFixture>
         var service = CreateServiceWithCustomProvider(pmMock.Object);
 
         // Act: two concurrent charges against the same invoice with null idempotency key
-        var task1 = service.ProcessPaymentAsync(new ProcessPaymentRequest
+        var task1 = Task.Run(() => service.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = invoice.Id,
             ProviderAlias = "concurrent-test",
             Amount = 75m,
             IdempotencyKey = null
-        });
-        var task2 = service.ProcessPaymentAsync(new ProcessPaymentRequest
+        }));
+        var task2 = Task.Run(() => service.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = invoice.Id,
             ProviderAlias = "concurrent-test",
             Amount = 75m,
             IdempotencyKey = null
-        });
+        }));
 
         var results = await Task.WhenAll(task1, task2);
 

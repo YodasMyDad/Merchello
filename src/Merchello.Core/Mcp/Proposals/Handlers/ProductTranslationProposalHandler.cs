@@ -1,14 +1,15 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Factories;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -19,12 +20,6 @@ public class ProductTranslationProposalHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.ProductTranslation;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -40,152 +35,90 @@ public class ProductTranslationProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        ProductTranslationPayload? payload;
-        try
+        if (!McpProposalArguments<ProductTranslationPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<ProductTranslationPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid translation arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || payload.ProductRootId == Guid.Empty)
+        var payload = args.Value;
+        if (payload.ProductRootId == Guid.Empty)
         {
-            result.AddErrorMessage("A valid productRootId UUID is required.");
-            return result;
+            return McpProposalResult.Rejected("A valid productRootId UUID is required.");
         }
 
-        var normalizedCulture = LocalizationTranslationFactory.NormalizeCulture(payload.Culture ?? string.Empty);
-        if (string.IsNullOrWhiteSpace(normalizedCulture))
+        payload.Culture = LocalizationTranslationFactory.NormalizeCulture(payload.Culture ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(payload.Culture))
         {
-            result.AddErrorMessage("culture is required (e.g. 'fr-FR', 'de-DE').");
-            return result;
+            return McpProposalResult.Rejected("culture is required (e.g. 'fr-FR', 'de-DE').");
         }
 
-        if (!await IsProductRootAllowedInStoreAsync(payload.ProductRootId, ct))
-        {
-            result.AddErrorMessage($"Product root '{payload.ProductRootId}' was not found.");
-            return result;
-        }
-
-        var productRoot = await productService.GetProductRootWithDetails(payload.ProductRootId, ct);
+        var productRoot = await IsProductRootAllowedInStoreAsync(payload.ProductRootId, ct)
+            ? await productService.GetProductRootWithDetails(payload.ProductRootId, ct)
+            : null;
         if (productRoot == null)
         {
-            result.AddErrorMessage($"Product root '{payload.ProductRootId}' was not found.");
-            return result;
+            return McpProposalResult.Rejected($"Product root '{payload.ProductRootId}' was not found.");
         }
 
-        var existing = await GetExactCultureTranslationAsync(payload.ProductRootId, normalizedCulture, ct);
-        var changes = new List<McpProposalChangeItem>();
-        var op = existing == null ? "create" : "update";
-
-        void AddFieldDiff(string field, string? oldVal, string? newVal)
+        if (FindUnknownOption(payload, productRoot) is { } unknownOption)
         {
-            if (newVal == null || string.Equals(oldVal, newVal, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = $"ProductTranslation ({normalizedCulture})",
-                Field = field,
-                Operation = op,
-                OldValue = oldVal,
-                NewValue = newVal
-            });
+            return McpProposalResult.Rejected($"Option '{unknownOption}' does not belong to product {McpProposalText.Quote(productRoot.RootName)}.");
         }
 
-        AddFieldDiff("RootName", existing?.RootName, payload.RootName);
-        AddFieldDiff("RootUrl", existing?.RootUrl, payload.RootUrl);
-        AddFieldDiff("PageTitle", existing?.PageTitle, payload.PageTitle);
-        AddFieldDiff("MetaDescription", existing?.MetaDescription, payload.MetaDescription);
-        AddFieldDiff("Description", existing?.Description, payload.Description);
-        AddFieldDiff("ElementPropertyDataJson", existing?.ElementPropertyDataJson, payload.ElementPropertyDataJson);
-
-        var existingOptions = existing?.OptionTranslations ?? [];
-        var mergedOptions = payload.OptionTranslations != null
-            ? payload.OptionTranslations.Where(o => o != null).ToList()
-            : existingOptions;
-
-        if (payload.OptionTranslations != null &&
-            (mergedOptions.Count > 0 || existingOptions.Count > 0) &&
-            !AreOptionTranslationsEqual(existingOptions, mergedOptions))
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = $"ProductTranslation ({normalizedCulture})",
-                Field = "OptionTranslations",
-                Operation = op,
-                OldValue = $"{existingOptions.Count} option(s)",
-                NewValue = $"{mergedOptions.Count} option(s)"
-            });
-        }
-
-        var existingOptionValues = existing?.OptionValueTranslations ?? [];
-        var mergedOptionValues = payload.OptionValueTranslations != null
-            ? payload.OptionValueTranslations.Where(v => v != null).ToList()
-            : existingOptionValues;
-
-        if (payload.OptionValueTranslations != null &&
-            (mergedOptionValues.Count > 0 || existingOptionValues.Count > 0) &&
-            !AreOptionValueTranslationsEqual(existingOptionValues, mergedOptionValues))
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = $"ProductTranslation ({normalizedCulture})",
-                Field = "OptionValueTranslations",
-                Operation = op,
-                OldValue = $"{existingOptionValues.Count} value(s)",
-                NewValue = $"{mergedOptionValues.Count} value(s)"
-            });
-        }
-
-        if (changes.Count == 0)
-        {
-            result.AddErrorMessage("No translation changes were provided compared to the current saved values.");
-            return result;
-        }
-
-        var mergedDto = new ProductRootTranslationDto
-        {
-            ProductRootId = payload.ProductRootId,
-            Culture = normalizedCulture,
-            RootName = payload.RootName ?? existing?.RootName,
-            RootUrl = payload.RootUrl ?? existing?.RootUrl,
-            PageTitle = payload.PageTitle ?? existing?.PageTitle,
-            MetaDescription = payload.MetaDescription ?? existing?.MetaDescription,
-            Description = payload.Description ?? existing?.Description,
-            ElementPropertyDataJson = payload.ElementPropertyDataJson ?? existing?.ElementPropertyDataJson,
-            OptionTranslations = mergedOptions,
-            OptionValueTranslations = mergedOptionValues
-        };
-
-        var targetIds = new List<string> { $"product-translation:{mergedDto.ProductRootId:D}:{mergedDto.Culture}" };
-        var payloadJson = JsonSerializer.Serialize(mergedDto, JsonOptions);
+        // As the service stores it
+        payload.RootUrl = payload.RootUrl?.Trim('/').ToLowerInvariant();
+        payload.OptionTranslations = payload.OptionTranslations?.OrderBy(o => o.ProductOptionId).ToList();
+        payload.OptionValueTranslations = payload.OptionValueTranslations?.OrderBy(v => v.ProductOptionValueId).ToList();
+        var existing = await GetExactCultureTranslationAsync(payload.ProductRootId, payload.Culture, ct);
+        IReadOnlyList<string> targetIds = [$"product-translation:{payload.ProductRootId:D}:{payload.Culture}"];
+        var payloadJson = McpProposalJson.Serialize(args.ToChangePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Translate Product ({mergedDto.Culture}): {productRoot.RootName}",
-            Summary = $"{(existing == null ? "Create" : "Update")} {mergedDto.Culture} translation for '{productRoot.RootName}' ({changes.Count} field change(s)).",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Translate Product ({payload.Culture}): {McpProposalText.Quote(productRoot.RootName)}",
+                Summary = $"{(existing == null ? "Create" : "Update")} {payload.Culture} translation for {McpProposalText.Quote(productRoot.RootName)}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<ProductTranslationPayload>(McpProposalJson.Options)!;
+        if (string.IsNullOrWhiteSpace(change.Culture) || !await IsProductRootAllowedInStoreAsync(change.ProductRootId, ct))
+        {
+            return null;
+        }
+
+        if (change.OptionTranslations is { Count: > 0 } || change.OptionValueTranslations is { Count: > 0 })
+        {
+            var productRoot = await productService.GetProductRootWithDetails(change.ProductRootId, ct);
+            if (productRoot == null || FindUnknownOption(change, productRoot) != null)
+            {
+                return null;
+            }
+        }
+
+        var label = $"ProductTranslation ({change.Culture}) of {change.ProductRootId:D}";
+        var existing = await GetExactCultureTranslationAsync(change.ProductRootId, change.Culture, ct);
+        if (existing == null)
+        {
+            return McpProposalState.ForNew(label);
+        }
+
+        existing.OptionTranslations = existing.OptionTranslations.OrderBy(o => o.ProductOptionId).ToList();
+        existing.OptionValueTranslations = existing.OptionValueTranslations.OrderBy(v => v.ProductOptionValueId).ToList();
+        return McpProposalState.ForExisting(label, McpProposalJson.ToObject(existing));
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -204,7 +137,7 @@ public class ProductTranslationProposalHandler(
             ? await GetExactCultureTranslationAsync(rootId, culture, ct)
             : null;
 
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(new { rootId, culture, existing }, JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(new { rootId, culture, existing }));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -212,38 +145,44 @@ public class ProductTranslationProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<ProductRootTranslationDto>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null || payload.ProductRootId == Guid.Empty)
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var payload = McpProposalJson.Read<ProductTranslationPayload>(change);
+        if (payload.ProductRootId == Guid.Empty || string.IsNullOrWhiteSpace(payload.Culture))
         {
-            result.AddErrorMessage("Invalid product translation payload.");
-            return result;
+            return McpProposalResult.NotApplied("Invalid product translation payload.");
         }
 
         if (!await IsProductRootAllowedInStoreAsync(payload.ProductRootId, ct))
         {
-            result.AddErrorMessage($"Product root '{payload.ProductRootId}' was not found.");
-            return result;
+            return McpProposalResult.NotApplied($"Product root '{payload.ProductRootId}' was not found.");
         }
 
-        payload.OptionTranslations = (payload.OptionTranslations ?? []).Where(o => o != null).ToList();
-        payload.OptionValueTranslations = (payload.OptionValueTranslations ?? []).Where(v => v != null).ToList();
+        // The service replaces the whole translation, so everything the payload does not name goes back unchanged.
+        var existing = await GetExactCultureTranslationAsync(payload.ProductRootId, payload.Culture, ct);
+        var translation = McpProposalJson.Overlay(existing ?? new ProductRootTranslationDto(), change);
+        translation.OptionTranslations ??= [];
+        translation.OptionValueTranslations ??= [];
 
-        var saved = await localizationService.SaveProductRootTranslationAsync(payload, ct);
-        if (!saved.Success || saved.ResultObject == null)
-        {
-            foreach (var msg in saved.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Failed to save product translation.");
-            return result;
-        }
+        var saved = await localizationService.SaveProductRootTranslationAsync(translation, ct);
+        return saved.Success && saved.ResultObject != null
+            ? McpProposalResult.Applied(new
+            {
+                productRootId = saved.ResultObject.ProductRootId,
+                culture = saved.ResultObject.Culture,
+                rootName = saved.ResultObject.RootName
+            })
+            : McpProposalResult.NotApplied(saved, "Failed to save product translation.");
+    }
 
-        result.ResultObject = new
-        {
-            productRootId = saved.ResultObject.ProductRootId,
-            culture = saved.ResultObject.Culture,
-            rootName = saved.ResultObject.RootName
-        };
-        return result;
+    /// <summary>
+    /// The service leaves out the translation of an option or value that the product does not have.
+    /// </summary>
+    private static Guid? FindUnknownOption(ProductTranslationPayload payload, ProductRootDetailDto productRoot)
+    {
+        var optionIds = productRoot.ProductOptions.Select(o => (Guid?)o.Id).ToHashSet();
+        var valueIds = productRoot.ProductOptions.SelectMany(o => o.Values).Select(v => (Guid?)v.Id).ToHashSet();
+        return (payload.OptionTranslations ?? []).Select(o => (Guid?)o.ProductOptionId).FirstOrDefault(id => !optionIds.Contains(id))
+            ?? (payload.OptionValueTranslations ?? []).Select(v => (Guid?)v.ProductOptionValueId).FirstOrDefault(id => !valueIds.Contains(id));
     }
 
     private async Task<bool> IsProductRootAllowedInStoreAsync(Guid productRootId, CancellationToken ct)
@@ -261,36 +200,6 @@ public class ProductTranslationProposalHandler(
         return lookedUp != null && string.Equals(lookedUp.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase)
             ? lookedUp
             : null;
-    }
-
-    private static bool AreOptionTranslationsEqual(
-        IReadOnlyList<OptionTranslationItemDto> left,
-        IReadOnlyList<OptionTranslationItemDto> right)
-    {
-        var leftOrdered = left
-            .OrderBy(o => o.ProductOptionId)
-            .Select(o => (o.ProductOptionId, Name: o.Name?.Trim() ?? string.Empty))
-            .ToList();
-        var rightOrdered = right
-            .OrderBy(o => o.ProductOptionId)
-            .Select(o => (o.ProductOptionId, Name: o.Name?.Trim() ?? string.Empty))
-            .ToList();
-        return leftOrdered.SequenceEqual(rightOrdered);
-    }
-
-    private static bool AreOptionValueTranslationsEqual(
-        IReadOnlyList<OptionValueTranslationItemDto> left,
-        IReadOnlyList<OptionValueTranslationItemDto> right)
-    {
-        var leftOrdered = left
-            .OrderBy(v => v.ProductOptionValueId)
-            .Select(v => (v.ProductOptionValueId, Name: v.Name?.Trim() ?? string.Empty, FullName: v.FullName?.Trim() ?? string.Empty))
-            .ToList();
-        var rightOrdered = right
-            .OrderBy(v => v.ProductOptionValueId)
-            .Select(v => (v.ProductOptionValueId, Name: v.Name?.Trim() ?? string.Empty, FullName: v.FullName?.Trim() ?? string.Empty))
-            .ToList();
-        return leftOrdered.SequenceEqual(rightOrdered);
     }
 
     private sealed class ProductTranslationPayload

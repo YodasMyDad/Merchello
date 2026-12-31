@@ -41,21 +41,38 @@ public static class CsvSanitizer
     /// <param name="value">The value to escape.</param>
     /// <returns>A properly escaped CSV field value.</returns>
     public static string EscapeCsvField(string? value)
+        => EscapeCsvField(value, quoteAllFields: false, sanitizeFormulas: true);
+
+    /// <summary>
+    /// Escapes a CSV field value with configurable quoting and formula sanitization behavior.
+    /// </summary>
+    /// <param name="value">The value to escape.</param>
+    /// <param name="quoteAllFields">When true, wraps every field (including empty/null values as "") in double quotes.</param>
+    /// <param name="sanitizeFormulas">When true, prefixes leading spreadsheet formula characters (=, +, -, @, tab, CR, LF) with a single quote.</param>
+    /// <returns>A properly escaped CSV field value.</returns>
+    public static string EscapeCsvField(string? value, bool quoteAllFields, bool sanitizeFormulas = true)
     {
-        if (string.IsNullOrEmpty(value))
+        var prepared = string.IsNullOrEmpty(value)
+            ? string.Empty
+            : (sanitizeFormulas ? Sanitize(value) : value.Trim());
+
+        if (quoteAllFields)
+        {
+            return "\"" + prepared.Replace("\"", "\"\"") + "\"";
+        }
+
+        if (prepared.Length == 0)
         {
             return string.Empty;
         }
 
-        var sanitized = Sanitize(value);
-
         // If contains comma, newline, or quote, wrap in quotes and escape internal quotes
-        if (sanitized.Contains(',') || sanitized.Contains('"') || sanitized.Contains('\n') || sanitized.Contains('\r'))
+        if (prepared.Contains(',') || prepared.Contains('"') || prepared.Contains('\n') || prepared.Contains('\r'))
         {
-            return "\"" + sanitized.Replace("\"", "\"\"") + "\"";
+            return "\"" + prepared.Replace("\"", "\"\"") + "\"";
         }
 
-        return sanitized;
+        return prepared;
     }
 
     /// <summary>

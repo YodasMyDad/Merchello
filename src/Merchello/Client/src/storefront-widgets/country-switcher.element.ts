@@ -14,6 +14,9 @@ import {
   shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
+/** Free space in pixels that stays between the open list and the edge of the screen. */
+const MENU_MARGIN = 8;
+
 export interface SwitcherCountry {
   code: string;
   name: string;
@@ -213,6 +216,20 @@ export class MerchelloCountrySwitcherElement extends LitElement {
     super.updated(changed);
     if (changed.has("culture")) {
       void this._loadLocalization();
+    }
+    this._keepMenuOnScreen();
+  }
+
+  /** The list is wider than its button, so next to the edge of a phone it would open partly off the screen. */
+  private _keepMenuOnScreen(): void {
+    const menu = this.shadowRoot?.querySelector<HTMLElement>(".menu");
+    if (!menu) return;
+    menu.style.transform = "";
+    const { left, right } = menu.getBoundingClientRect();
+    const lastPixel = document.documentElement.clientWidth - MENU_MARGIN;
+    const shift = left < MENU_MARGIN ? MENU_MARGIN - left : Math.min(0, Math.max(lastPixel - right, MENU_MARGIN - left));
+    if (shift !== 0) {
+      menu.style.transform = `translateX(${shift}px)`;
     }
   }
 
@@ -484,7 +501,9 @@ export class MerchelloCountrySwitcherElement extends LitElement {
       position: absolute;
       inset-block-start: calc(100% + 6px);
       inset-inline-end: 0;
+      box-sizing: border-box;
       min-width: 240px;
+      max-width: calc(100vw - 16px);
       max-height: 320px;
       overflow-y: auto;
       background: var(--merchello-bg, #ffffff);

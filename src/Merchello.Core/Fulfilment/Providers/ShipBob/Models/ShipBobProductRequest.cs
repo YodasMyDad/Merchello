@@ -27,4 +27,10 @@ public sealed record ShipBobProductRequest
 
     [JsonPropertyName("reference_id")]
     public string? ReferenceId { get; init; }
+
+    /// <summary>
+    /// SKU, barcode and GTIN live on the variants, not on the product.
+    /// </summary>
+    [JsonPropertyName("variants")]
+    public IReadOnlyList<ShipBobProductVariantRequest>? Variants { get; init; }
 }

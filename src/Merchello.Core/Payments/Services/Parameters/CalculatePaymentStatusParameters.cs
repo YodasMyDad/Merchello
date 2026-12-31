@@ -18,6 +18,12 @@ public class CalculatePaymentStatusParameters
     public required decimal InvoiceTotal { get; init; }
 
     /// <summary>
+    /// For an edit that is not saved yet: the total before it. Without this, money that was refunded and paid once more can
+    /// make a higher total look settled.
+    /// </summary>
+    public decimal? InvoiceTotalBefore { get; init; }
+
+    /// <summary>
     /// The invoice currency code for proper rounding
     /// </summary>
     public required string CurrencyCode { get; init; }

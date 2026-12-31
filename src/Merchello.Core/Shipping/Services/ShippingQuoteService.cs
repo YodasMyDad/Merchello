@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
@@ -41,12 +42,17 @@ public class ShippingQuoteService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ITaxService? taxService = null) : IShippingQuoteService
+    ITaxService? taxService = null,
+    TimeProvider? timeProvider = null) : IShippingQuoteService
 {
     internal const int MaxExpandedPackagesPerLineItem = 200;
     internal const int MaxPackagesPerShipment = 500;
 
+    /// <summary>How long a carrier that gave no rates is left alone before the same request asks it again.</summary>
+    internal static readonly TimeSpan CarrierRetryDelay = TimeSpan.FromSeconds(30);
+
     private static readonly TimeSpan _quoteCacheTtl = TimeSpan.FromMinutes(10);
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -102,8 +108,9 @@ public class ShippingQuoteService(
 
         List<BasketError>? unresolvedProductErrors = null;
 
-        var quotes = await cacheService.GetOrCreateAsync<List<ShippingRateQuote>>(
+        var (quotes, _) = await GetCachedQuotesAsync(
             cacheKey,
+            cacheTags,
             async ct =>
             {
                 var (request, requestErrors, enabledProviders) = await BuildRequestAsync(
@@ -121,13 +128,13 @@ public class ShippingQuoteService(
 
                 if (request.Items.Count == 0)
                 {
-                    return [];
+                    return new CachedShippingQuotes([], GetUtcNow() + _quoteCacheTtl);
                 }
 
-                return await FetchQuotesFromProvidersAsync(request, enabledProviders, ct);
+                // Rates for only a part of the basket must not be kept.
+                var carrierCacheKey = requestErrors.Count == 0 ? cacheKey : null;
+                return await FetchQuotesFromProvidersAsync(request, enabledProviders, carrierCacheKey, cacheTags, ct);
             },
-            _quoteCacheTtl,
-            cacheTags,
             cancellationToken);
 
         if (unresolvedProductErrors is { Count: > 0 })
@@ -138,11 +145,6 @@ public class ShippingQuoteService(
             }
 
             // Do not retain a quote result built while one or more products failed to resolve
-            await cacheService.RemoveAsync(cacheKey, cancellationToken);
-        }
-        else if (quotes.Any(q => q.Errors.Count > 0 && q.ServiceLevels.Count == 0))
-        {
-            // Do not cache transient carrier errors that returned no usable rates (M9)
             await cacheService.RemoveAsync(cacheKey, cancellationToken);
         }
 
@@ -175,8 +177,9 @@ public class ShippingQuoteService(
             ? new[] { Constants.CacheTags.ShippingQuotes, StoreCacheKeyHelper.BuildStoreTag(storeId) }
             : new[] { Constants.CacheTags.ShippingQuotes };
 
-        var quotes = await cacheService.GetOrCreateAsync<List<ShippingRateQuote>>(
+        var (quotes, _) = await GetCachedQuotesAsync(
             cacheKey,
+            cacheTags,
             async ct => await FetchQuotesForWarehouseAsync(
                 parameters.WarehouseId,
                 parameters.WarehouseAddress,
@@ -188,21 +191,160 @@ public class ShippingQuoteService(
                 parameters.DestinationAddress,
                 parameters.Currency,
                 parameters.ItemsSubtotal,
+                cacheKey,
+                cacheTags,
                 ct),
-            _quoteCacheTtl,
-            cacheTags,
             cancellationToken);
-
-        if (quotes.Any(q => q.Errors.Count > 0 && q.ServiceLevels.Count == 0))
-        {
-            // Do not cache transient carrier errors that returned no usable rates (M9)
-            await cacheService.RemoveAsync(cacheKey, cancellationToken);
-        }
 
         return quotes;
     }
 
-    private async Task<List<ShippingRateQuote>> FetchQuotesForWarehouseAsync(
+    private DateTimeOffset GetUtcNow() => _timeProvider.GetUtcNow();
+
+    private static DateTimeOffset Earliest(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
+
+    private async Task<CachedShippingQuotes> GetCachedQuotesAsync(
+        string cacheKey,
+        string[] cacheTags,
+        Func<CancellationToken, Task<CachedShippingQuotes>> load,
+        CancellationToken cancellationToken)
+    {
+        var isLoadedNow = false;
+        async Task<CachedShippingQuotes> LoadAsync(CancellationToken ct)
+        {
+            isLoadedNow = true;
+            return await load(ct);
+        }
+
+        var cached = await cacheService.GetOrCreateAsync(cacheKey, LoadAsync, _quoteCacheTtl, cacheTags, cancellationToken);
+        if (!isLoadedNow && GetUtcNow() >= cached.UseUntil)
+        {
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+            cached = await cacheService.GetOrCreateAsync(cacheKey, LoadAsync, _quoteCacheTtl, cacheTags, cancellationToken);
+        }
+
+        return cached;
+    }
+
+    /// <summary>
+    /// Asks one live-rate carrier for its rates. A good answer is kept for as long as any quote. After a failure the same
+    /// request leaves the carrier alone for <see cref="CarrierRetryDelay"/>, and a carrier that keeps shoppers waiting is
+    /// skipped for every request, see <see cref="CarrierOutage"/>.
+    /// </summary>
+    /// <param name="provider">The carrier.</param>
+    /// <param name="cacheKey">The key of the whole request, or null when the answer must not be kept.</param>
+    /// <param name="cacheTags">The tags of the whole request.</param>
+    /// <param name="ask">Calls the carrier.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private async Task<(ShippingRateQuote? Quote, DateTimeOffset UseUntil)> GetCarrierQuoteAsync(
+        RegisteredShippingProvider provider,
+        string? cacheKey,
+        string[] cacheTags,
+        Func<CancellationToken, Task<ShippingRateQuote?>> ask,
+        CancellationToken cancellationToken)
+    {
+        var outage = await cacheService.GetOrCreateAsync(
+            BuildStoreKey($"outage:{provider.Metadata.Key}"),
+            _ => Task.FromResult(new CarrierOutage(_timeProvider)),
+            _quoteCacheTtl,
+            cacheTags,
+            cancellationToken);
+
+        async Task<CachedShippingQuotes> LoadAsync(CancellationToken ct)
+        {
+            var (quote, hasFailed) = await AskCarrierAsync(provider, outage, ask, ct);
+            return new CachedShippingQuotes(
+                quote == null ? [] : [quote],
+                GetUtcNow() + (hasFailed ? CarrierRetryDelay : _quoteCacheTtl));
+        }
+
+        // The key must not start with the key of the whole request: removing that one removes all that start with it.
+        var answer = cacheKey == null
+            ? await LoadAsync(cancellationToken)
+            : await GetCachedQuotesAsync(
+                BuildStoreKey($"carrier:{provider.Metadata.Key}:{cacheKey}"), cacheTags, LoadAsync, cancellationToken);
+
+        return (answer.Quotes.FirstOrDefault(), answer.UseUntil);
+    }
+
+    private async Task<(ShippingRateQuote? Quote, bool HasFailed)> AskCarrierAsync(
+        RegisteredShippingProvider provider,
+        CarrierOutage outage,
+        Func<CancellationToken, Task<ShippingRateQuote?>> ask,
+        CancellationToken cancellationToken)
+    {
+        if (outage.ShouldSkip(out var lastFailure))
+        {
+            return (lastFailure, true);
+        }
+
+        using var deadline = CarrierDeadline.Start(_settings, cancellationToken);
+        var startedAt = _timeProvider.GetTimestamp();
+        ShippingRateQuote? quote = null;
+        CarrierOutageKind? outageKind = null;
+        bool hasFailed;
+        try
+        {
+            quote = await ask(deadline.Token);
+            hasFailed = quote is { Errors.Count: > 0, ServiceLevels.Count: 0 };
+            outageKind = quote?.Outage;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Shipping provider {ProviderKey} failed while retrieving quotes", provider.Metadata.Key);
+            hasFailed = true;
+            outageKind = CarrierFailure.ReadOutage(ex);
+        }
+
+        // Providers turn a cancelled call into an error of their own. A shopper who left says nothing about the carrier.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (deadline.IsCancellationRequested && quote is not { ServiceLevels.Count: > 0 })
+        {
+            hasFailed = true;
+            outageKind = CarrierOutageKind.TimedOut;
+            logger.LogWarning(
+                "Shipping provider {ProviderKey} did not answer within the time set in Merchello:CarrierQuoteTimeoutSeconds ({TimeoutSeconds} seconds)",
+                provider.Metadata.Key,
+                CarrierDeadline.GetSeconds(_settings));
+        }
+
+        quote = HideCarrierErrors(quote, provider);
+        if (hasFailed && outageKind is { } kind)
+        {
+            outage.RecordFailure(kind, _timeProvider.GetElapsedTime(startedAt), quote);
+        }
+        else
+        {
+            outage.RecordAnswer();
+        }
+
+        return (quote, hasFailed);
+    }
+
+    /// <summary>
+    /// The errors of a quote reach the shopper, and those of a carrier can hold its raw answer or somebody's address. They
+    /// go to the log, and the shopper gets one text that is the same for everybody.
+    /// </summary>
+    private ShippingRateQuote? HideCarrierErrors(ShippingRateQuote? quote, RegisteredShippingProvider provider)
+    {
+        if (quote is not { Errors.Count: > 0 })
+        {
+            return quote;
+        }
+
+        logger.LogWarning(
+            "Shipping provider {ProviderKey} returned errors: {Errors}", provider.Metadata.Key, string.Join("; ", quote.Errors));
+
+        return quote with
+        {
+            Errors = quote.ServiceLevels.Count > 0
+                ? []
+                : [$"{provider.Metadata.DisplayName} has no delivery price for this address at the moment."]
+        };
+    }
+
+    private async Task<CachedShippingQuotes> FetchQuotesForWarehouseAsync(
         Guid warehouseId,
         Address warehouseAddress,
         IReadOnlyCollection<ShipmentPackage> packages,
@@ -213,10 +355,13 @@ public class ShippingQuoteService(
         Address? destinationAddress,
         string currency,
         decimal itemsSubtotal,
+        string cacheKey,
+        string[] cacheTags,
         CancellationToken cancellationToken)
     {
         var providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
         List<ShippingRateQuote> quotes = [];
+        var useUntil = GetUtcNow() + _quoteCacheTtl;
 
         // Build a minimal request for the providers
         var request = new ShippingQuoteRequest
@@ -270,8 +415,13 @@ public class ShippingQuoteService(
                         continue;
                     }
 
-                    var quote = await provider.Provider.GetRatesForAllServicesAsync(
-                        request, warehouseConfig, cancellationToken);
+                    var (quote, quoteUseUntil) = await GetCarrierQuoteAsync(
+                        provider,
+                        cacheKey,
+                        cacheTags,
+                        ct => provider.Provider.GetRatesForAllServicesAsync(request, warehouseConfig, ct),
+                        cancellationToken);
+                    useUntil = Earliest(useUntil, quoteUseUntil);
 
                     if (quote != null)
                     {
@@ -290,15 +440,16 @@ public class ShippingQuoteService(
                 // Non-dynamic and flat-rate providers are handled via the basket-level
                 // GetQuotesAsync flow with configured ShippingOption records
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                useUntil = Earliest(useUntil, GetUtcNow() + CarrierRetryDelay);
                 logger.LogError(ex,
                     "Shipping provider {ProviderKey} failed while retrieving quotes for warehouse {WarehouseId}",
                     provider.Metadata.Key, warehouseId);
             }
         }
 
-        return quotes;
+        return new CachedShippingQuotes(quotes, useUntil);
     }
 
     private string BuildWarehouseCacheKey(
@@ -339,8 +490,12 @@ public class ShippingQuoteService(
 
         var normalizedSubtotal = Math.Round(itemsSubtotal, 2, MidpointRounding.AwayFromZero)
             .ToString("F2", CultureInfo.InvariantCulture);
+        return BuildStoreKey($"wh:{warehouseId}:{destination}:{currency}:{normalizedSubtotal}:{packagesHash}");
+    }
+
+    private string BuildStoreKey(string suffix)
+    {
         var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
-        var suffix = $"wh:{warehouseId}:{destination}:{currency}:{normalizedSubtotal}:{packagesHash}";
         return storeId != Guid.Empty
             ? StoreCacheKeyHelper.BuildKey(storeId, "shipping-quote", suffix)
             : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";
@@ -390,26 +545,25 @@ public class ShippingQuoteService(
         }
 
         var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
-        var isTaxExemptBasket = ShippingGroupMetricsHelper.IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
 
         // Include subtotal/discount/tax/currency flags in content hash so order-value shipping tiers never serve stale cached quotes
         var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}|{isTaxExemptBasket}|{basket.Currency}";
         var contentHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes($"{productItems}|{addonItems}|{totalsPart}")))[..16];
 
-        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
-        var suffix = $"{basket.Id}:{destination}:{currency}:{contentHash}";
-        return storeId != Guid.Empty
-            ? StoreCacheKeyHelper.BuildKey(storeId, "shipping-quote", suffix)
-            : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";
+        return BuildStoreKey($"{basket.Id}:{destination}:{currency}:{contentHash}");
     }
 
-    private async Task<List<ShippingRateQuote>> FetchQuotesFromProvidersAsync(
+    private async Task<CachedShippingQuotes> FetchQuotesFromProvidersAsync(
         ShippingQuoteRequest request,
         IReadOnlyCollection<RegisteredShippingProvider> providers,
+        string? cacheKey,
+        string[] cacheTags,
         CancellationToken cancellationToken)
     {
         List<ShippingRateQuote> quotes = [];
+        var useUntil = GetUtcNow() + _quoteCacheTtl;
 
         // Collect all unique shipping options from all items in the request
         var allOptions = request.Items
@@ -457,11 +611,13 @@ public class ShippingQuoteService(
                         if (serviceTypes.Count > 0)
                         {
                             // Call GetRatesForServicesAsync with the enabled service types
-                            var quote = await provider.Provider.GetRatesForServicesAsync(
-                                request,
-                                serviceTypes,
-                                providerOptions,
+                            var (quote, quoteUseUntil) = await GetCarrierQuoteAsync(
+                                provider,
+                                cacheKey,
+                                cacheTags,
+                                ct => provider.Provider.GetRatesForServicesAsync(request, serviceTypes, providerOptions, ct),
                                 cancellationToken);
+                            useUntil = Earliest(useUntil, quoteUseUntil);
 
                             if (quote != null)
                             {
@@ -519,10 +675,13 @@ public class ShippingQuoteService(
                             continue;
                         }
 
-                        var quote = await provider.Provider.GetRatesForAllServicesAsync(
-                            request,
-                            effectiveConfig,
+                        var (quote, quoteUseUntil) = await GetCarrierQuoteAsync(
+                            provider,
+                            cacheKey,
+                            cacheTags,
+                            ct => provider.Provider.GetRatesForAllServicesAsync(request, effectiveConfig, ct),
                             cancellationToken);
+                        useUntil = Earliest(useUntil, quoteUseUntil);
 
                         if (quote != null)
                         {
@@ -534,6 +693,11 @@ public class ShippingQuoteService(
                 {
                     // Flat rate or other non-live provider
                     var quote = await provider.Provider.GetRatesAsync(request, cancellationToken);
+                    if (quote is { Errors.Count: > 0, ServiceLevels.Count: 0 })
+                    {
+                        useUntil = Earliest(useUntil, GetUtcNow() + CarrierRetryDelay);
+                    }
+
                     if (quote != null)
                     {
                         // Apply warehouse-level markup/exclusions for flat-rate provider
@@ -545,13 +709,14 @@ public class ShippingQuoteService(
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                useUntil = Earliest(useUntil, GetUtcNow() + CarrierRetryDelay);
                 logger.LogError(ex, "Shipping provider {ProviderKey} failed while retrieving quotes.", provider.Metadata.Key);
             }
         }
 
-        return quotes;
+        return new CachedShippingQuotes(quotes, useUntil);
     }
 
     /// <summary>
@@ -767,7 +932,7 @@ public class ShippingQuoteService(
             basket,
             storeCurrencyCode,
             _currencyService,
-            effectiveSettings.EnableCrossBorderDynamicVat,
+            effectiveSettings.ReplacesHomeTax(countryCode),
             homeTaxRatesByGroup);
 
         var request = new ShippingQuoteRequest
@@ -912,8 +1077,9 @@ public class ShippingQuoteService(
         HashSet<string> enabledProviderKeys,
         HashSet<Guid>? allowedWarehouseIds)
     {
-        // Get allowed shipping options based on product restrictions, filtering out disabled providers and disallowed store warehouses
+        // Get allowed shipping options based on product restrictions, filtering out disabled options, disabled providers, and disallowed store warehouses
         var allowedOptions = product.GetAllowedShippingOptions()
+            .Where(o => o.IsEnabled)
             .Where(o => allowedWarehouseIds == null || allowedWarehouseIds.Contains(o.WarehouseId))
             .Where(o => string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase) ||
                         enabledProviderKeys.Contains(o.ProviderKey));
@@ -947,8 +1113,8 @@ public class ShippingQuoteService(
                 var usesLiveRates = usesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false);
 
                 // For live-rate providers, they're available if the warehouse can ship to the region
-                // For local-rate providers, they need a destination cost OR price/quantity tier configured
-                var hasTierRates = option.PriceTiers.Count > 0 || option.QuantityTiers.Count > 0;
+                // For local-rate providers, they need a destination cost OR a price/quantity tier matching this destination
+                var hasTierRates = HasTierMatchingDestination(option, countryCode, regionCode);
                 var canShipToDestination = !isExcludedForDestination && (usesLiveRates
                     ? canShip  // Live-rate providers calculate costs at runtime
                     : canShip && (destinationCost.HasValue || hasTierRates));  // Local-rate providers need cost or tier configured
@@ -1057,13 +1223,8 @@ public class ShippingQuoteService(
     /// <summary>
     /// Safely extracts a decimal value from ExtendedData, handling JSON deserialization edge cases.
     /// </summary>
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-            return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-        catch { return 0m; }
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 
     private static bool IsDigitalLineItem(LineItem lineItem)
     {
@@ -1079,5 +1240,40 @@ public class ShippingQuoteService(
             string s => bool.TryParse(s, out var parsed) && parsed,
             _ => false
         };
+    }
+
+    private static bool HasTierMatchingDestination(ShippingOption option, string countryCode, string? regionCode)
+    {
+        if (option.PriceTiers.Count == 0 && option.QuantityTiers.Count == 0)
+        {
+            return false;
+        }
+
+        var normalizedCountry = countryCode.Trim();
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim();
+
+        static bool MatchesLocation(string tierCountry, string? tierRegion, string destCountry, string? destRegion)
+        {
+            if (tierCountry == "*")
+            {
+                return true;
+            }
+
+            if (!string.Equals(tierCountry, destCountry, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(tierRegion))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(destRegion) &&
+                   string.Equals(tierRegion.Trim(), destRegion, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return option.PriceTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, normalizedCountry, normalizedRegion)) ||
+               option.QuantityTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, normalizedCountry, normalizedRegion));
     }
 }

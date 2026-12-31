@@ -370,7 +370,7 @@ public class TaxJarTaxProvider(
             }
 
             var unitPrice = item.Amount;
-            if (request.PricesIncludeTax)
+            if (item.PricesIncludeTax ?? request.PricesIncludeTax)
             {
                 decimal? embeddedRate = null;
                 if (item.TaxGroupId.HasValue &&
@@ -558,7 +558,7 @@ public class TaxJarTaxProvider(
 
         if (string.IsNullOrWhiteSpace(request.ShippingAddress?.CountryCode))
         {
-            return TaxTransactionLifecycleResult.Failed("Shipping address country code is required to report an order transaction to TaxJar.");
+            return TaxTransactionLifecycleResult.Refused("Shipping address country code is required to report an order transaction to TaxJar.");
         }
 
         var transactionId = FormatTaxJarTransactionId(NullIfWhiteSpace(request.TransactionId) ?? request.InvoiceNumber);
@@ -572,7 +572,7 @@ public class TaxJarTaxProvider(
         if (!fxSuccess)
         {
             _logger?.LogWarning("TaxJar order reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
-            return TaxTransactionLifecycleResult.Failed(fxError!);
+            return TaxTransactionLifecycleResult.Refused(fxError!);
         }
 
         var origin = ResolveOriginAddress(config, request.OriginAddress);
@@ -609,6 +609,8 @@ public class TaxJarTaxProvider(
                 SalesTax = ConvertToUsdAmount(Math.Max(0m, item.TaxAmount), rateToUsd)
             });
         }
+
+        var providerTax = await GetProviderTaxAsync(request, cancellationToken);
 
         // Per TaxJar API v2 docs: amount = order total including shipping, excluding sales tax.
         var payload = new TaxJarOrderTransactionRequest
@@ -660,16 +662,16 @@ public class TaxJarTaxProvider(
                 }
 
                 var updated = JsonSerializer.Deserialize<TaxJarOrderTransactionResponse>(putBody, JsonOptions);
-                return TaxTransactionLifecycleResult.Succeeded(updated?.Order?.TransactionId ?? transactionId);
+                return TaxTransactionLifecycleResult.Succeeded(updated?.Order?.TransactionId ?? transactionId, providerTax);
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+                return ToLifecycleFailure(response, responseBody);
             }
 
             var created = JsonSerializer.Deserialize<TaxJarOrderTransactionResponse>(responseBody, JsonOptions);
-            return TaxTransactionLifecycleResult.Succeeded(created?.Order?.TransactionId ?? transactionId);
+            return TaxTransactionLifecycleResult.Succeeded(created?.Order?.TransactionId ?? transactionId, providerTax);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -679,6 +681,23 @@ public class TaxJarTaxProvider(
         {
             return TaxTransactionLifecycleResult.Failed($"TaxJar order reporting failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// What TaxJar works out itself for a sale that it did not calculate. Null for other sales, or when it cannot say: the
+    /// sale is recorded without it.
+    /// </summary>
+    private async Task<decimal?> GetProviderTaxAsync(TaxTransactionCommitRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.IsTaxCollectedWithoutProvider || request.IsTaxExempt)
+        {
+            return null;
+        }
+
+        var calculated = await CalculateOrderTaxAsync(
+            CollectedSale.From(request).ToCalculationRequest(request, includesTax: false),
+            cancellationToken);
+        return calculated.Success ? calculated.TotalTax : null;
     }
 
     /// <inheritdoc />
@@ -714,7 +733,7 @@ public class TaxJarTaxProvider(
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+            return ToLifecycleFailure(response, responseBody);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -752,7 +771,7 @@ public class TaxJarTaxProvider(
         if (!fxSuccess)
         {
             _logger?.LogWarning("TaxJar refund reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
-            return TaxTransactionLifecycleResult.Failed(fxError!);
+            return TaxTransactionLifecycleResult.Refused(fxError!);
         }
 
         var origin = ResolveOriginAddress(config, request.OriginAddress);
@@ -804,7 +823,7 @@ public class TaxJarTaxProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+                return ToLifecycleFailure(response, responseBody);
             }
 
             var created = JsonSerializer.Deserialize<TaxJarRefundTransactionResponse>(responseBody, JsonOptions);
@@ -818,6 +837,14 @@ public class TaxJarTaxProvider(
         {
             return TaxTransactionLifecycleResult.Failed($"TaxJar refund reporting failed: {ex.Message}");
         }
+    }
+
+    private static TaxTransactionLifecycleResult ToLifecycleFailure(HttpResponseMessage response, string responseBody)
+    {
+        var errorMessage = FormatErrorMessage(response, responseBody);
+        return TaxProviderHttpStatus.IsRefusal(response.StatusCode)
+            ? TaxTransactionLifecycleResult.Refused(errorMessage)
+            : TaxTransactionLifecycleResult.Failed(errorMessage);
     }
 
     private async Task EnrichWithNexusRegionsAsync(
@@ -988,7 +1015,7 @@ public class TaxJarTaxProvider(
                        request.HomeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate)
                 ? Math.Max(0m, groupRate)
                 : 0m;
-            var weight = request.PricesIncludeTax && rate > 0m
+            var weight = (item.PricesIncludeTax ?? request.PricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;

@@ -34,4 +34,24 @@ public class CreateSubscriptionParameters
     public string? ShippingServiceName { get; init; }
     public Address? ShippingAddress { get; init; }
     public decimal? InitialShippingCost { get; init; }
+
+    /// <summary>
+    /// The delivery terms the shopper accepted. Null charges no delivery on renewals.
+    /// </summary>
+    public SubscriptionRenewalShipping? RenewalShipping { get; init; }
+
+    /// <summary>
+    /// Whether the price came from a tax inclusive price. Null follows the store.
+    /// </summary>
+    public bool? PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Whether an earlier request for the same order line may have reached the payment provider.
+    /// </summary>
+    public bool IsRetry { get; init; }
+
+    /// <summary>
+    /// Goes up by one after the provider clearly refused. The same number always means the same subscription.
+    /// </summary>
+    public int Attempt { get; init; } = 1;
 }

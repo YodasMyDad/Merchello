@@ -5,7 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, formatTaxRate } from "@shared/utils/formatting.js";
 import type { TaxGroupDto } from "@tax/types/tax.types.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import {
@@ -17,17 +17,22 @@ import {
   DataSyncInventoryStockSource,
   DataSyncMissingEmailPolicy,
   DataSyncPaymentReconciliationMode,
+  DataSyncRemovalKind,
   DataSyncRunStatus,
+  DataSyncSessionStatus,
   DataSyncTaxPriceMode,
   DataSyncUpdateMode,
   DataSyncUrlMode,
   type DataSyncCellOverrideDto,
   type DataSyncColumnMappingDto,
+  type DataSyncDryRunPreviewDto,
   type DataSyncGridPageDto,
   type DataSyncImportOptionsDto,
   type DataSyncMappingPresetDto,
   type DataSyncRunDto,
   type DataSyncSessionDto,
+  type DataSyncRecordsToRemoveDto,
+  type DataSyncValuesToClearDto,
 } from "@product-import-export/types/data-sync.types.js";
 import {
   canImportDataSyncEntity,
@@ -37,6 +42,7 @@ import {
   getEntityLabel,
   getFirstPermittedImportEntity,
   getNextPermittedMigrationEntity,
+  hasChangesOfOthers,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -72,6 +78,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   @state() private _isUploading = false;
   @state() private _isUpdatingSession = false;
   @state() private _isCommitting = false;
+  /** The preview whose cleared values were confirmed. A new preview has to be confirmed again. */
+  @state() private _confirmedPreview: DataSyncDryRunPreviewDto | null = null;
   @state() private _isReverting = false;
   @state() private _confirmRevert = false;
   @state() private _errorMessage: string | null = null;
@@ -329,7 +337,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._showSession(data, { isOptionsChanged: true });
     this._notify(
       "positive",
       localizeTerm(this, "merchelloImportExport_autoFixAppliedHeadline", "Auto-fix applied"),
@@ -360,7 +368,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._showSession(data, {
+      isMappingChanged: patch.columnMappings !== undefined,
+      isOptionsChanged: patch.options !== undefined,
+      isSourceChanged: patch.entityType !== undefined || patch.sourceAdapterAlias !== undefined,
+    });
     this._entityType = data.entityType;
     this._adapterAlias = data.sourceAdapterAlias;
     if (patch.entityType !== undefined) {
@@ -369,6 +381,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     if (this._step === 3) {
       await this._loadGrid();
     }
+  }
+
+  /** Shows the session that the server returned after an action, and says so when someone else changed it as well. */
+  private _showSession(session: DataSyncSessionDto, sent: Parameters<typeof hasChangesOfOthers>[2] = {}): void {
+    if (this._session?.id === session.id && hasChangesOfOthers(this._session, session, sent)) {
+      this._errorMessage = this._getChangedByOthersMessage();
+    }
+    this._session = session;
+  }
+
+  private _getChangedByOthersMessage(): string {
+    return localizeTerm(
+      this,
+      "merchelloImportExport_importChangedByOthers",
+      "Someone else changed this import, for example a colleague or an AI assistant. Check the values again before you start it.",
+    );
   }
 
   private _handleMappingChange(sourceHeader: string, targetField: string): void {
@@ -484,7 +512,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._errorMessage = null;
+    this._showSession(data, { cells: overrides });
     this._pendingCellEdits = new Map();
     this._notify(
       "positive",
@@ -501,14 +530,36 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isCommitting = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.commitDataSyncSession(this._session.id);
+    const sessionId = this._session.id;
+    const clearBlankValues = this._isClearConfirmed(this._session);
+    const clearFingerprint = clearBlankValues ? this._session.dryRunPreview?.clearFingerprint ?? null : null;
+    const { data, error, statusCode } = await MerchelloApi.commitDataSyncSession(sessionId, {
+      clearBlankValues,
+      clearFingerprint,
+      sessionFingerprint: this._session.fingerprint || null,
+    });
     if (!this.#isConnected) return;
-    this._isCommitting = false;
 
     if (error || !data) {
       this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_couldNotStartImport", "Could not start import run.");
+      if (clearBlankValues || statusCode === 409) {
+        // The import is refused when this screen is out of date: show the session as it is now, to be checked again
+        const { data: session } = await MerchelloApi.getDataSyncSession(sessionId);
+        if (session && this.#isConnected && this._session?.id === sessionId) {
+          if (statusCode === 409 && session.status !== DataSyncSessionStatus.Committed) {
+            this._errorMessage = this._getChangedByOthersMessage();
+          }
+          this._session = session;
+        }
+      }
+      this._isCommitting = false;
+      // The message is at the start of the page, and the button that was clicked at its end
+      await this.updateComplete;
+      this.shadowRoot?.querySelector(".alert-danger")?.scrollIntoView({ block: "center" });
       return;
     }
+
+    this._isCommitting = false;
 
     this._activeRun = data;
     this.#studioContext?.setActiveRun(data);
@@ -1378,6 +1429,128 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     `;
   }
 
+  /** Says what a blank cell does in the chosen update mode. Orders never clear values, and "create only" never updates. */
+  private _renderBlankCellHint(session: DataSyncSessionDto): unknown {
+    const updateMode = session.options.updateMode;
+    if (session.entityType === DataSyncEntityType.Orders || updateMode === DataSyncUpdateMode.CreateOnly) {
+      return nothing;
+    }
+
+    return html`
+      <span class="muted">
+        ${updateMode === DataSyncUpdateMode.PatchNonEmpty
+          ? localizeTerm(
+              this,
+              "merchelloImportExport_updateModePatchHint",
+              "Blank cells and columns that are not in the file change nothing.",
+            )
+          : localizeTerm(
+              this,
+              "merchelloImportExport_updateModeFullHint",
+              "A blank cell clears the value, but only after you confirm it in step 4. Names, prices, SKUs and stock are never cleared, and a column that is not in the file changes nothing.",
+            )}
+        ${updateMode !== DataSyncUpdateMode.PatchNonEmpty &&
+        (session.entityType === DataSyncEntityType.Products || session.entityType === DataSyncEntityType.Shipping)
+          ? localizeTerm(
+              this,
+              "merchelloImportExport_updateModeFullRemovalHint",
+              "Variants, pictures and rates that are missing from the file are removed, also only after you confirm it.",
+            )
+          : nothing}
+      </span>
+    `;
+  }
+
+  private _isClearConfirmed(session: DataSyncSessionDto): boolean {
+    return session.dryRunPreview !== null && this._confirmedPreview === session.dryRunPreview;
+  }
+
+  /** For example "3 variants". */
+  private _describeRemoval({ kind, count }: DataSyncRecordsToRemoveDto): string {
+    const number = formatNumber(count, 0);
+    const isSingular = count === 1;
+    switch (kind) {
+      case DataSyncRemovalKind.Variant:
+        return isSingular
+          ? localizeTerm(this, "merchelloImportExport_lossVariantsSingular", "%0% variant", number)
+          : localizeTerm(this, "merchelloImportExport_lossVariants", "%0% variants", number);
+      case DataSyncRemovalKind.Picture:
+        return isSingular
+          ? localizeTerm(this, "merchelloImportExport_lossPicturesSingular", "%0% picture", number)
+          : localizeTerm(this, "merchelloImportExport_lossPictures", "%0% pictures", number);
+      case DataSyncRemovalKind.Rate:
+        return isSingular
+          ? localizeTerm(this, "merchelloImportExport_lossRatesSingular", "%0% rate", number)
+          : localizeTerm(this, "merchelloImportExport_lossRates", "%0% rates", number);
+      case DataSyncRemovalKind.ExcludedRegion:
+        return isSingular
+          ? localizeTerm(this, "merchelloImportExport_lossExcludedRegionsSingular", "%0% excluded region", number)
+          : localizeTerm(this, "merchelloImportExport_lossExcludedRegions", "%0% excluded regions", number);
+    }
+  }
+
+  /** For example "Clear 12 values and remove 3 variants". */
+  private _describeLosses(values: DataSyncValuesToClearDto[], removals: DataSyncRecordsToRemoveDto[]): string {
+    const count = values.reduce((total, value) => total + value.count, 0);
+    const cleared = count === 1
+      ? localizeTerm(this, "merchelloImportExport_lossValuesSingular", "%0% value", formatNumber(count, 0))
+      : localizeTerm(this, "merchelloImportExport_lossValues", "%0% values", formatNumber(count, 0));
+    const removed = removals.map((removal) => this._describeRemoval(removal)).join(", ");
+    if (removals.length === 0) return localizeTerm(this, "merchelloImportExport_lossConfirmClear", "Clear %0%", cleared);
+    if (values.length === 0) return localizeTerm(this, "merchelloImportExport_lossConfirmRemove", "Remove %0%", removed);
+    return localizeTerm(this, "merchelloImportExport_lossConfirmBoth", "Clear %0% and remove %1%", cleared, removed);
+  }
+
+  /** Asks before the import clears values or removes records. Without the tick it leaves all of them as they are. */
+  private _renderClearConfirmation(session: DataSyncSessionDto, preview: DataSyncDryRunPreviewDto): unknown {
+    const values = preview.valuesToClear ?? [];
+    const removals = preview.recordsToRemove ?? [];
+    if (values.length === 0 && removals.length === 0) return nothing;
+    const label = this._describeLosses(values, removals);
+
+    return html`
+      <div class="warn-banner" role="group" aria-labelledby="clear-values-heading" aria-describedby="clear-values-hint">
+        <strong id="clear-values-heading">
+          ${localizeTerm(this, "merchelloImportExport_clearValuesHeading", "This import can clear or remove existing data")}
+        </strong>
+        <ul>
+          ${values.map((value) => html`<li>${value.column}: ${formatNumber(value.count, 0)}</li>`)}
+          ${removals.map((removal) => html`<li>${this._describeRemoval(removal)}</li>`)}
+        </ul>
+        <p id="clear-values-hint">
+          ${localizeTerm(
+            this,
+            "merchelloImportExport_clearValuesHint",
+            "If you do not tick this, the import leaves all of this as it is. Revert cannot restore what was cleared or removed.",
+          )}
+        </p>
+        <uui-checkbox
+          label=${label}
+          .checked=${this._isClearConfirmed(session)}
+          ?disabled=${this._isCommitting}
+          @change=${(event: Event) => {
+            this._confirmedPreview = (event.target as HTMLInputElement).checked ? session.dryRunPreview : null;
+          }}>
+          ${label}
+        </uui-checkbox>
+      </div>
+    `;
+  }
+
+  /** What the import will replace or leave out, so it can be read before the import is started. */
+  private _renderPreviewWarnings(warnings: string[]): unknown {
+    if (warnings.length === 0) return nothing;
+
+    return html`
+      <div class="warn-banner" role="status">
+        <strong>${localizeTerm(this, "merchelloImportExport_previewWarningsHeading", "Check before you import")}</strong>
+        <ul>
+          ${warnings.map((warning) => html`<li>${warning}</li>`)}
+        </ul>
+      </div>
+    `;
+  }
+
   private _renderEntityOptionsBox(session: DataSyncSessionDto) {
     const opts = session.options;
     const preview = session.dryRunPreview;
@@ -1396,16 +1569,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               .value=${String(opts.updateMode)}
               @change=${(e: Event) =>
                 this._updateOption("updateMode", Number((e.target as HTMLSelectElement).value) as DataSyncUpdateMode)}>
-              <option value=${DataSyncUpdateMode.CreateAndUpdate}>
+              <option value=${DataSyncUpdateMode.CreateAndUpdate} ?selected=${opts.updateMode === DataSyncUpdateMode.CreateAndUpdate}>
                 ${localizeTerm(this, "merchelloImportExport_updateModeCreateAndUpdate", "Create new & update existing")}
               </option>
-              <option value=${DataSyncUpdateMode.CreateOnly}>
+              <option value=${DataSyncUpdateMode.CreateOnly} ?selected=${opts.updateMode === DataSyncUpdateMode.CreateOnly}>
                 ${localizeTerm(this, "merchelloImportExport_updateModeCreateOnly", "Create new only (skip existing)")}
               </option>
-              <option value=${DataSyncUpdateMode.PatchNonEmpty}>
+              <option value=${DataSyncUpdateMode.PatchNonEmpty} ?selected=${opts.updateMode === DataSyncUpdateMode.PatchNonEmpty}>
                 ${localizeTerm(this, "merchelloImportExport_updateModePatchNonEmpty", "Patch non-empty fields only")}
               </option>
             </select>
+            ${this._renderBlankCellHint(session)}
             ${session.entityType === DataSyncEntityType.Orders
               ? html`
                   <span class="muted">
@@ -1457,7 +1631,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     <option value="">
                       ${localizeTerm(this, "merchelloImportExport_autoFirstWarehouseOption", "Auto (First configured warehouse)")}
                     </option>
-                    ${this._warehouses.map((w) => html`<option value=${w.id}>${w.name}</option>`)}
+                    ${this._warehouses.map((w) => html`<option value=${w.id} ?selected=${opts.defaultWarehouseId === w.id}>${w.name}</option>`)}
                   </select>
                 </div>
               `
@@ -1476,16 +1650,26 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.taxPriceMode)}
                     @change=${(e: Event) =>
                       this._updateOption("taxPriceMode", Number((e.target as HTMLSelectElement).value) as DataSyncTaxPriceMode)}>
-                    <option value=${DataSyncTaxPriceMode.NetExcludingTax}>
-                      ${localizeTerm(this, "merchelloImportExport_taxModeNet", "NET (Excluding Tax — store as-is)")}
-                    </option>
-                    <option value=${DataSyncTaxPriceMode.GrossIncludingTax}>
-                      ${localizeTerm(this, "merchelloImportExport_taxModeGross", "GROSS (Including Tax — convert to NET)")}
-                    </option>
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.AutoDetect,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxAsIs", "Store prices as they are in the file"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.GrossIncludingTax,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxIncluded", "Prices in the file include tax"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.NetExcludingTax,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxExcluded", "Prices in the file exclude tax"),
+                    )}
                   </select>
+                  ${this._renderStoreTaxHint(session.dryRunPreview)}
                 </div>
 
-                ${opts.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
+                ${opts.taxPriceMode !== DataSyncTaxPriceMode.AutoDetect
                   ? html`
                       <div class="control-group">
                         <uui-label for="opt-tax-rate">
@@ -1494,6 +1678,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                         <uui-input
                           id="opt-tax-rate"
                           type="number"
+                          step="0.0001"
                           label=${localizeTerm(this, "merchelloImportExport_sourceTaxRateAria", "Source tax rate percent")}
                           placeholder=${localizeTerm(this, "merchelloImportExport_useTaxGroupRatePlaceholder", "Use Tax Group rate")}
                           .value=${opts.sourceTaxRatePercent !== null ? String(opts.sourceTaxRatePercent) : ""}
@@ -1523,7 +1708,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             ${localizeTerm(this, "merchelloImportExport_autoDefaultTaxGroupOption", "Auto (Store default tax group)")}
                           </option>
                           ${this._taxGroups.map(
-                            (tg) => html`<option value=${tg.id}>${tg.name} (${formatNumber(tg.taxPercentage, 1)}%)</option>`
+                            (tg) => html`<option value=${tg.id} ?selected=${opts.defaultTaxGroupId === tg.id}>${tg.name} (${formatTaxRate(tg.taxPercentage, 1)}%)</option>`
                           )}
                         </select>
                       </div>
@@ -1541,10 +1726,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.urlMode)}
                     @change=${(e: Event) =>
                       this._updateOption("urlMode", Number((e.target as HTMLSelectElement).value) as DataSyncUrlMode)}>
-                    <option value=${DataSyncUrlMode.PreserveSourcePrefix}>
+                    <option value=${DataSyncUrlMode.PreserveSourcePrefix} ?selected=${opts.urlMode === DataSyncUrlMode.PreserveSourcePrefix}>
                       ${localizeTerm(this, "merchelloImportExport_urlModePreservePrefix", "Preserve /products/{handle} URLs (Recommended for SEO)")}
                     </option>
-                    <option value=${DataSyncUrlMode.RootHandleWithRedirects}>
+                    <option value=${DataSyncUrlMode.RootHandleWithRedirects} ?selected=${opts.urlMode === DataSyncUrlMode.RootHandleWithRedirects}>
                       ${localizeTerm(this, "merchelloImportExport_urlModeRootRedirects", "Use /{handle} + Generate 301 Redirect Map CSV")}
                     </option>
                   </select>
@@ -1618,10 +1803,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.inventoryStockSource)}
                     @change=${(e: Event) =>
                       this._updateOption("inventoryStockSource", Number((e.target as HTMLSelectElement).value) as DataSyncInventoryStockSource)}>
-                    <option value=${DataSyncInventoryStockSource.Available}>
+                    <option value=${DataSyncInventoryStockSource.Available} ?selected=${opts.inventoryStockSource === DataSyncInventoryStockSource.Available}>
                       ${localizeTerm(this, "merchelloImportExport_stockSourceAvailable", "Available (excludes open committed orders — Recommended)")}
                     </option>
-                    <option value=${DataSyncInventoryStockSource.OnHand}>
+                    <option value=${DataSyncInventoryStockSource.OnHand} ?selected=${opts.inventoryStockSource === DataSyncInventoryStockSource.OnHand}>
                       ${localizeTerm(this, "merchelloImportExport_stockSourceOnHand", "On Hand (physical total stock)")}
                     </option>
                   </select>
@@ -1642,13 +1827,13 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.missingEmailPolicy)}
                     @change=${(e: Event) =>
                       this._updateOption("missingEmailPolicy", Number((e.target as HTMLSelectElement).value) as DataSyncMissingEmailPolicy)}>
-                    <option value=${DataSyncMissingEmailPolicy.SynthesizePlaceholder}>
+                    <option value=${DataSyncMissingEmailPolicy.SynthesizePlaceholder} ?selected=${opts.missingEmailPolicy === DataSyncMissingEmailPolicy.SynthesizePlaceholder}>
                       ${localizeTerm(this, "merchelloImportExport_emailPolicySynthesise", "Synthesise deterministic placeholder email (preserves orders)")}
                     </option>
-                    <option value=${DataSyncMissingEmailPolicy.Skip}>
+                    <option value=${DataSyncMissingEmailPolicy.Skip} ?selected=${opts.missingEmailPolicy === DataSyncMissingEmailPolicy.Skip}>
                       ${localizeTerm(this, "merchelloImportExport_emailPolicySkip", "Skip rows without email")}
                     </option>
-                    <option value=${DataSyncMissingEmailPolicy.FlagForReview}>
+                    <option value=${DataSyncMissingEmailPolicy.FlagForReview} ?selected=${opts.missingEmailPolicy === DataSyncMissingEmailPolicy.FlagForReview}>
                       ${localizeTerm(this, "merchelloImportExport_emailPolicyBlock", "Block import until edited inline")}
                     </option>
                   </select>
@@ -1658,6 +1843,34 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
           ${session.entityType === DataSyncEntityType.Orders
             ? html`
+                <div class="control-group">
+                  <uui-label for="opt-order-tax-mode">
+                    ${localizeTerm(this, "merchelloImportExport_orderTaxModeLabel", "Order prices in the file")}
+                  </uui-label>
+                  <select
+                    id="opt-order-tax-mode"
+                    class="native-select"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_orderTaxModeLabel", "Order prices in the file")}
+                    .value=${String(opts.orderTaxMode)}
+                    @change=${(e: Event) =>
+                      this._updateOption("orderTaxMode", Number((e.target as HTMLSelectElement).value) as DataSyncTaxPriceMode)}>
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.AutoDetect,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_orderTaxModeAuto", "Work it out for each order (recommended)"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.GrossIncludingTax,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxIncluded", "Prices in the file include tax"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.NetExcludingTax,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxExcluded", "Prices in the file exclude tax"),
+                    )}
+                  </select>
+                </div>
                 <div class="control-group">
                   <uui-label for="opt-fx-mode">
                     ${localizeTerm(this, "merchelloImportExport_paymentFxPolicyLabel", "Payment & FX Rounding Policy")}
@@ -1669,14 +1882,14 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.paymentReconciliationMode)}
                     @change=${(e: Event) =>
                       this._updateOption("paymentReconciliationMode", Number((e.target as HTMLSelectElement).value) as DataSyncPaymentReconciliationMode)}>
-                    <option value=${DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus}>
+                    <option value=${DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus} ?selected=${opts.paymentReconciliationMode === DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus}>
                       ${localizeTerm(
                         this,
                         "merchelloImportExport_paymentModeTrustSource",
                         "Trust Shopify Financial Status (Recommended for FX drift)",
                       )}
                     </option>
-                    <option value=${DataSyncPaymentReconciliationMode.StrictSourceAmounts}>
+                    <option value=${DataSyncPaymentReconciliationMode.StrictLedgerBalance} ?selected=${opts.paymentReconciliationMode === DataSyncPaymentReconciliationMode.StrictLedgerBalance}>
                       ${localizeTerm(
                         this,
                         "merchelloImportExport_paymentModeStrict",
@@ -1810,7 +2023,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                         @change=${(e: Event) =>
                           this._updateLocationWarehouse(loc, (e.target as HTMLSelectElement).value)}>
                         <option value="">${localizeTerm(this, "merchelloImportExport_useDefaultWarehouseOption", "Use Default Warehouse")}</option>
-                        ${this._warehouses.map((w) => html`<option value=${w.id}>${w.name}</option>`)}
+                        ${this._warehouses.map((w) => html`<option value=${w.id} ?selected=${opts.locationWarehouseMap[loc] === w.id}>${w.name}</option>`)}
                       </select>
                     </div>
                   `
@@ -1819,6 +2032,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             `
           : nothing}
       </uui-box>
+    `;
+  }
+
+  private _renderTaxModeOption(value: DataSyncTaxPriceMode, chosen: DataSyncTaxPriceMode, label: string) {
+    return html`<option value=${value} ?selected=${chosen === value}>${label}</option>`;
+  }
+
+  /** Says what the store's own prices are, because the prices in the file are converted to that. */
+  private _renderStoreTaxHint(preview: DataSyncDryRunPreviewDto | null) {
+    if (preview?.storePricesIncludeTax === undefined || preview.storePricesIncludeTax === null) return nothing;
+    return html`
+      <span class="muted">
+        ${preview.storePricesIncludeTax
+          ? localizeTerm(this, "merchelloImportExport_storePricesIncludeTax", "Prices in this store include tax.")
+          : localizeTerm(this, "merchelloImportExport_storePricesExcludeTax", "Prices in this store exclude tax.")}
+      </span>
     `;
   }
 
@@ -1921,12 +2150,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ? html`<p class="meta-line">
                     <strong>${localizeTerm(this, "merchelloImportExport_orderRangePrefix", "Order Number Range:")}</strong>
                     ${preview.orderNumberRange} ·
-                    <strong>${localizeTerm(this, "merchelloImportExport_detectedTaxModePrefix", "Detected Tax Mode:")}</strong>
-                    ${preview.detectedOrderTaxMode ?? localizeTerm(this, "merchelloImportExport_taxModeAuto", "Auto")} ·
+                    <strong>${localizeTerm(this, "merchelloImportExport_orderTaxCountsPrefix", "Tax:")}</strong>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_orderTaxCounts",
+                      "included in the prices of %0% order(s), added on top for %1%, none for %2%",
+                      formatNumber(preview.taxInclusiveOrderCount, 0),
+                      formatNumber(preview.taxExclusiveOrderCount, 0),
+                      formatNumber(preview.untaxedOrderCount, 0),
+                    )} ·
                     <strong>${localizeTerm(this, "merchelloImportExport_fxDriftOrdersPrefix", "FX Drift Orders:")}</strong>
                     ${formatNumber(preview.fxDriftOrderCount, 0)}
                   </p>`
                 : nothing}
+
+              ${this._renderPreviewWarnings(preview.warnings)}
+              ${this._renderClearConfirmation(session, preview)}
 
               ${preview.openUnfulfilledPaidOrders.length > 0
                 ? html`
@@ -1983,23 +2222,24 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   `
                 : nothing}
 
-              ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
+              ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode !== DataSyncTaxPriceMode.AutoDetect
                 ? html`
-                    <h4>${localizeTerm(this, "merchelloImportExport_priceConversionHeading", "Gross -> Net Price Conversion Preview")}</h4>
+                    <h4>${localizeTerm(this, "merchelloImportExport_filePricesHeading", "Prices after the import")}</h4>
+                    ${this._renderStoreTaxHint(preview)}
                     <div class="table-container">
                       <uui-table class="merchello-table">
                         <uui-table-head>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvPriceGross", "CSV Price (Gross)")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnFilePrice", "Price in the file")}</uui-table-head-cell>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnTaxRate", "Tax Rate")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStoredPriceNet", "Stored Merchello Price (NET)")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStorePrice", "Price in the store")}</uui-table-head-cell>
                         </uui-table-head>
                         ${preview.samplePricePreviews.map(
                           (p) => html`
                             <uui-table-row>
                               <uui-table-cell>${p.sku}</uui-table-cell>
                               <uui-table-cell>${formatCurrency(p.sourcePrice)}</uui-table-cell>
-                              <uui-table-cell>${formatNumber(p.taxRatePercent, 1)}%</uui-table-cell>
+                              <uui-table-cell>${formatTaxRate(p.taxRatePercent, 1)}%</uui-table-cell>
                               <uui-table-cell><strong>${formatCurrency(p.storedNetPrice)}</strong></uui-table-cell>
                             </uui-table-row>
                           `
@@ -2109,6 +2349,14 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               : nothing}
           </div>
         </div>
+
+        ${this._confirmRevert && run.canRevert && this._canRevert(run.entityType)
+          ? html`<p class="revert-hint" role="status">${localizeTerm(
+                this,
+                "merchelloImportExport_revertScopeHint",
+                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored. Products and customers that were used since then, for example in an order, stay.",
+              )}</p>`
+          : nothing}
 
         <div class="progress-bar-track" role="progressbar" aria-valuenow=${run.progressPercent} aria-valuemin="0" aria-valuemax="100">
           <div class="progress-bar-fill ${run.statusCssClass}" style="width: ${run.progressPercent}%"></div>
@@ -2522,6 +2770,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       font-size: var(--uui-type-small-size);
     }
 
+    .warn-banner ul {
+      margin: var(--uui-size-space-2) 0 0 0;
+      padding-inline-start: 1.25rem;
+      line-height: 1.5;
+    }
+
     .alert-danger {
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
@@ -2537,6 +2791,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       gap: var(--uui-size-space-3);
       flex-wrap: wrap;
       margin-bottom: var(--uui-size-space-3);
+    }
+
+    .revert-hint {
+      margin: 0 0 var(--uui-size-space-3);
     }
 
     .live-actions,

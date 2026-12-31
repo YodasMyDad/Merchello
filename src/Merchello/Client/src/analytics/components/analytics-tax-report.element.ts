@@ -8,7 +8,7 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, formatTaxRate } from "@shared/utils/formatting.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
 import "@shared/components/pagination.element.js";
@@ -382,7 +382,7 @@ export class MerchelloAnalyticsTaxReportElement extends UmbElementMixin(LitEleme
                                 ${row.regionName ? html`<div class="secondary-text">${row.regionName}</div>` : ""}
                               </uui-table-cell>
                               <uui-table-cell>${row.taxGroupName}</uui-table-cell>
-                              <uui-table-cell class="numeric-col">${formatNumber(row.taxRate, 2)}%</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${formatTaxRate(row.taxRate, 2)}%</uui-table-cell>
                               <uui-table-cell>${this._renderStatusBadge(row)}</uui-table-cell>
                               <uui-table-cell class="numeric-col">${formatNumber(row.invoiceCount)}</uui-table-cell>
                               <uui-table-cell class="numeric-col">${this._fmtCurrency(row.netSales)}</uui-table-cell>

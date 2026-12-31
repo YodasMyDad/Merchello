@@ -38,7 +38,7 @@ namespace Merchello.Tests.Analyzers;
 
 /// <summary>
 /// Batch B23 (S14-03, S14-06, S14-07, S14-08, S14-12):
-/// - Positive and negative Roslyn tests for new analyzers MERCH042-MERCH047
+/// - Positive and negative Roslyn tests for new analyzers MERCH043-MERCH047 (MERCH042: RequireGlobalResourceAuthOnGlobalMutationsAnalyzerTests)
 /// - Hardened bypass-closure tests for MERCH003, MERCH021, MERCH031, MERCH033, MERCH038, MERCH039, MERCH041
 /// - Runtime fail-closed verification for controllers when optional security services are null
 /// </summary>
@@ -79,70 +79,6 @@ public class AuditBatchB23AnalyzerAndControllerGuardTests
 
         var withAnalyzers = compilation.WithAnalyzers([analyzer]);
         return await withAnalyzers.GetAnalyzerDiagnosticsAsync();
-    }
-
-    // =========================================================================
-    // MERCH042 — RequireGlobalResourceAuthOnGlobalMutations
-    // =========================================================================
-
-    [Fact]
-    public async Task MERCH042_FlagsGlobalMutationWithoutGlobalResourceAuthHelper_AllowsGuardedAndHelperDelegated()
-    {
-        const string code = """
-            using System;
-            using System.Threading;
-            using System.Threading.Tasks;
-
-            namespace Microsoft.AspNetCore.Mvc
-            {
-                public class ControllerBase { }
-                [AttributeUsage(AttributeTargets.Method)]
-                public sealed class HttpPostAttribute(string template = "") : Attribute { public string Template => template; }
-                [AttributeUsage(AttributeTargets.Method)]
-                public sealed class HttpDeleteAttribute(string template = "") : Attribute { public string Template => template; }
-            }
-
-            namespace Merchello.Authorization
-            {
-                public static class GlobalResourceAuthorizationHelper
-                {
-                    public static Task<bool> CanMutateGlobalResourceAsync(CancellationToken ct) => Task.FromResult(true);
-                }
-            }
-
-            namespace Merchello.Controllers
-            {
-                using Merchello.Authorization;
-                using Microsoft.AspNetCore.Mvc;
-
-                public abstract class MerchelloApiControllerBase : ControllerBase { }
-
-                public sealed class TaxApiController : MerchelloApiControllerBase
-                {
-                    private Task<bool> CanMutateAsync(CancellationToken ct)
-                        => GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(ct);
-
-                    [HttpPost("tax-groups")]
-                    public Task BadCreateTaxGroup(CancellationToken ct) => Task.CompletedTask;
-
-                    [HttpDelete("tax-groups/{id}")]
-                    public async Task GoodDeleteTaxGroup(CancellationToken ct)
-                    {
-                        if (!await CanMutateAsync(ct)) return;
-                    }
-
-                    [HttpPost("tax/preview")]
-                    public Task PreviewCustomItemTax(CancellationToken ct) => Task.CompletedTask;
-                }
-            }
-            """;
-
-        var diags = (await RunAnalyzerAsync(new RequireGlobalResourceAuthOnGlobalMutationsAnalyzer(), ("TaxApiController.cs", code)))
-            .Where(d => d.Id == "MERCH042")
-            .ToList();
-
-        diags.Count.ShouldBe(1);
-        diags[0].GetMessage().ShouldContain("BadCreateTaxGroup");
     }
 
     // =========================================================================
@@ -504,10 +440,11 @@ public class AuditBatchB23AnalyzerAndControllerGuardTests
 
                 public sealed class SampleService(IStoreContext storeContext, SampleDb db)
                 {
-                    public async Task QueryTwoInvoicesAsync()
+                    public async Task<Invoice[]> QueryTwoInvoicesAsync()
                     {
                         var scoped = await db.Invoices.Where(i => i.StoreId == storeContext.CurrentStoreId).ToArrayAsync();
                         var unscopedLeak = await db.Invoices.ToArrayAsync();
+                        return [.. scoped, .. unscopedLeak];
                     }
                 }
             }

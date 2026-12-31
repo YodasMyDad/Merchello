@@ -20,4 +20,15 @@ public class ProductFactory(SlugHelper slugHelper)
             Url = slugHelper.GenerateSlug(name)
         };
     }
+
+    /// <summary>
+    /// Makes a product to ask a price for. It holds only what a price needs, so never show or save it.
+    /// </summary>
+    internal static Product CreateForPricing(Guid id, Guid productRootId, Guid taxGroupId, decimal price) => new()
+    {
+        Id = id,
+        ProductRootId = productRootId,
+        ProductRoot = new ProductRoot { Id = productRootId, TaxGroupId = taxGroupId },
+        Price = price
+    };
 }

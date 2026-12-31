@@ -14,8 +14,11 @@ using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Webhooks.Models;
+using Merchello.Testing.Host;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -112,23 +115,32 @@ public class UcpWebhookSignatureIntegrityTests
                 ContentDigest = "sha-256=:DIGEST:"
             });
 
+        using var host = new InMemoryMerchelloTestHost();
+        var settings = Options.Create(new ProtocolSettings
+        {
+            PublicBaseUrl = "https://shop.example.com",
+            Ucp = new UcpSettings
+            {
+                Version = ProtocolVersions.CurrentUcpVersion,
+                WebhookTimeoutSeconds = 30,
+                Capabilities = new UcpCapabilitySettings { Order = true }
+            }
+        });
         var handler = new UcpOrderWebhookHandler(
             invoiceService.Object,
             orderMapper,
-            httpMessageSigner.Object,
-            signingKeyStore.Object,
-            httpClientFactory.Object,
+            new UcpWebhookDeliveryService(
+                host.ScopeProvider,
+                httpMessageSigner.Object,
+                signingKeyStore.Object,
+                httpClientFactory.Object,
+                notificationPublisher.Object,
+                settings,
+                Options.Create(new MerchelloSettings()),
+                Options.Create(new WebhookSettings()),
+                NullLogger<UcpWebhookDeliveryService>.Instance),
             notificationPublisher.Object,
-            Options.Create(new ProtocolSettings
-            {
-                PublicBaseUrl = "https://shop.example.com",
-                Ucp = new UcpSettings
-                {
-                    Version = ProtocolVersions.CurrentUcpVersion,
-                    WebhookTimeoutSeconds = 30,
-                    Capabilities = new UcpCapabilitySettings { Order = true }
-                }
-            }),
+            settings,
             logger.Object,
             Options.Create(new MerchelloSettings()));
 

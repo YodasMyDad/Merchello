@@ -171,6 +171,8 @@
     "openOrdersWarning": "Faturas: %0%. A remoção dos detalhes de envio antes da conclusão do processamento logístico pode impedir a entrega.",
     "acknowledgeOpenOrdersLabel": "Confirmar conhecimento das encomendas em aberto e prosseguir com o apagamento",
     "acknowledgeOpenOrdersText": "Compreendo que existem encomendas em aberto em curso e autorizo explicitamente o apagamento dos dados pessoais agora",
+    "unansweredPaymentsWarning": "Faturas: %0%. O fornecedor de pagamentos não indicou o que aconteceu a um pagamento, captura ou reembolso. Resolva isso primeiro: após a eliminação não poderá ver de quem era.",
+    "acknowledgeUnansweredPayments": "Compreendo e autorizo a eliminação dos dados pessoais agora",
     "deleteLinkedMemberLabel": "Também eliminar permanentemente a conta de membro do Umbraco associada",
     "deleteLinkedMemberText": "Também eliminar permanentemente a conta de membro do Umbraco associada (%0%)",
     "deleteLinkedMemberHint": "Deixe desmarcado se o membro do Umbraco for partilhado com áreas não comerciais do site. A ligação MemberKey do cliente é sempre removida.",

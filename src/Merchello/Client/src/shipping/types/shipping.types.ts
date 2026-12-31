@@ -6,6 +6,7 @@ import type {
   ConfigurationFieldType,
   ProviderFieldDto,
 } from "@shared/types/provider-fields.types.js";
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
 
 // Re-export shared types for backward compatibility
 export type { SelectOptionDto, ConfigurationFieldType };
@@ -65,13 +66,11 @@ export interface AvailableProviderDto {
 }
 
 /** Persisted provider configuration */
-export interface ShippingProviderConfigurationDto {
+export interface ShippingProviderConfigurationDto extends ProviderSettingsScopeDto {
   id: string;
   providerKey: string;
   displayName: string;
   isEnabled: boolean;
-  isStoreOverride?: boolean;
-  inheritsGlobal?: boolean;
   configuration?: Record<string, string>;
   sortOrder: number;
   dateCreated: string;
@@ -100,6 +99,8 @@ export interface UpdateShippingProviderDto {
   isEnabled?: boolean;
   /** Configuration values (key-value pairs) */
   configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }
 
 // ============================================
@@ -119,7 +120,7 @@ export interface ShippingOptionDto {
   name?: string;
   warehouseId: string;
   warehouseName?: string;
-  fixedCost?: number;
+  fixedCost?: number | null;
   daysFrom: number;
   daysTo: number;
   isNextDay: boolean;
@@ -129,6 +130,8 @@ export interface ShippingOptionDto {
   priceTierCount?: number;
   quantityTierCount?: number;
   exclusionCount: number;
+  postcodeRuleCount?: number;
+  destinationSummary?: string | null;
   updateDate: string;
   /** The provider key (e.g., "flat-rate", "ups", "fedex") */
   providerKey: string;
@@ -256,7 +259,7 @@ export interface CreateShippingDestinationExclusionDto {
 export interface CreateShippingOptionDto {
   name: string;
   warehouseId: string;
-  fixedCost?: number;
+  fixedCost?: number | null;
   daysFrom?: number;
   daysTo?: number;
   isNextDay?: boolean;
@@ -283,6 +286,22 @@ export interface CreateShippingCostDto {
   countryCode: string;
   regionCode?: string;
   cost: number;
+}
+
+/** DTO for batch-adding or bulk-updating flat-rate shipping costs */
+export interface BatchShippingCostsDto {
+  countryCodes: string[];
+  regionCode?: string;
+  cost: number;
+  updateExisting: boolean;
+}
+
+/** Result DTO returned after batch shipping cost upsert */
+export interface BatchShippingCostsResultDto {
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  costs: ShippingCostDto[];
 }
 
 /** DTO for creating/updating a weight tier */

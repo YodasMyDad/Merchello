@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Reviews.Dtos;
+using Merchello.Core.Reviews.Helpers;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
@@ -86,7 +87,7 @@ public partial class ReviewPhotoService(
             return result;
         }
 
-        if (!MatchesImageMagicBytes(bytes, ext))
+        if (!MatchesImageMagicBytes(bytes, ext) || PhotoMetadata.Remove(bytes, ext) is not { } photo)
         {
             result.AddErrorMessage("Uploaded file content does not match a valid JPG, PNG, or WebP image.");
             return result;
@@ -104,7 +105,7 @@ public partial class ReviewPhotoService(
             return result;
         }
 
-        await File.WriteAllBytesAsync(filePath, bytes, cancellationToken);
+        await File.WriteAllBytesAsync(filePath, photo, cancellationToken);
 
         result.ResultObject = new ReviewPhotoUploadResultDto
         {
@@ -112,7 +113,7 @@ public partial class ReviewPhotoService(
             Url = GetPublicUrl(token),
             FileName = Path.GetFileName(parameters.FileName ?? token),
             ContentType = expectedContentType,
-            SizeBytes = bytes.LongLength
+            SizeBytes = photo.LongLength
         };
 
         return result;
@@ -134,8 +135,9 @@ public partial class ReviewPhotoService(
             return null;
         }
 
-        var content = await File.ReadAllBytesAsync(filePath, cancellationToken);
-        return (content, contentType, token);
+        // A photo that an earlier version stored still has its hidden data, so it is taken out here as well.
+        var stored = await File.ReadAllBytesAsync(filePath, cancellationToken);
+        return PhotoMetadata.Remove(stored, ext) is { } photo ? (photo, contentType, token) : null;
     }
 
     public bool IsValidToken(string? token) =>

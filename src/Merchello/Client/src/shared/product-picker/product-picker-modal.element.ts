@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { ProductPickerModalData, ProductPickerModalValue } from "@shared/product-picker/product-picker-modal.token.js";
 import type {
   ProductPickerSelection,
@@ -1116,6 +1117,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     return html`
       <div class="search-container">
         <uui-input
+          ${umbFocus()}
           type="text"
           placeholder=${localizeTerm(this, "merchelloShared_searchByNameOrSku", "Search by name or SKU...")}
           .value=${this._searchTerm}

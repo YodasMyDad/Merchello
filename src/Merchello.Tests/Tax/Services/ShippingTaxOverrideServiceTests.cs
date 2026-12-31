@@ -11,7 +11,7 @@ namespace Merchello.Tests.Tax.Services;
 /// Integration tests for shipping tax override functionality in TaxService.
 /// Tests CRUD operations, geographic lookup priority, and database interactions.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class ShippingTaxOverrideServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

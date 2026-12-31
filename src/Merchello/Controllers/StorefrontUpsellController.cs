@@ -80,6 +80,7 @@ public class StorefrontUpsellController(
         {
             CustomerId = basket.CustomerId,
             BasketId = basket.Id,
+            MarketId = basket.MarketId,
             Location = location,
             CountryCode = resolvedCountryCode,
             RegionCode = resolvedRegionCode,

@@ -1,15 +1,20 @@
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
+using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Filters;
+using Merchello.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.IO;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 
@@ -18,7 +23,7 @@ namespace Merchello.Controllers;
 /// <summary>
 /// API controller for secure digital product downloads.
 /// Enforces Umbraco member authentication explicitly so headless/SPA clients receive 401 JSON
-/// rather than an HTML login redirect.
+/// rather than an HTML login redirect. A browser that opens a download link gets a page of the shop instead.
 /// </summary>
 [ApiController]
 [Route("api/merchello/downloads")]
@@ -31,7 +36,10 @@ public class DownloadsController(
     IInvoiceService invoiceService,
     IMemberManager memberManager,
     IWebHostEnvironment? webHostEnvironment = null,
-    IStoreContext? storeContext = null) : ControllerBase
+    IStoreContext? storeContext = null,
+    MediaFileManager? mediaFileManager = null,
+    ILogger<DownloadsController>? logger = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
     /// <summary>
     /// Downloads a file using a secure token.
@@ -39,6 +47,7 @@ public class DownloadsController(
     /// </summary>
     [HttpGet("{token}")]
     [EnableRateLimiting("downloads")]
+    [TypeFilter(typeof(LinkStatusPageFilter), Arguments = [true])]
     public async Task<IActionResult> Download(string token, CancellationToken ct)
     {
         var member = await memberManager.GetCurrentMemberAsync();
@@ -131,31 +140,48 @@ public class DownloadsController(
             return NotFound(new { error = "Media file path not found" });
         }
 
-        // Map virtual path to physical path using IWebHostEnvironment.WebRootPath (with fallback)
-        var webRoot = !string.IsNullOrWhiteSpace(webHostEnvironment?.WebRootPath)
-            ? webHostEnvironment.WebRootPath
-            : Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-        var wwwrootPath = Path.GetFullPath(webRoot);
-        var wwwrootPrefix = wwwrootPath.EndsWith(Path.DirectorySeparatorChar)
-            ? wwwrootPath
-            : wwwrootPath + Path.DirectorySeparatorChar;
-        var relativeSegment = filePath.TrimStart('/', '\\').Replace('/', Path.DirectorySeparatorChar);
-        var fullPath = Path.GetFullPath(Path.Combine(wwwrootPath, relativeSegment));
-
-        // Security: Validate path stays strictly within wwwroot to prevent path traversal attacks
-        var pathComparison = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        if (!fullPath.StartsWith(wwwrootPrefix, pathComparison))
+        // Open the file first: one that cannot be read must not use up a download
+        Stream? content;
+        try
         {
+            content = DownloadFile.Open(filePath, mediaFileManager, webHostEnvironment);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger?.LogWarning(ex, "The file of download link {DownloadLinkId} (media {MediaId}) may not be read", link.Id, mediaGuid);
             return Forbid();
         }
-
-        if (!System.IO.File.Exists(fullPath))
+        catch (Exception ex)
         {
-            return NotFound(new { error = "File not found on disk" });
+            logger?.LogError(ex, "The file of download link {DownloadLinkId} (media {MediaId}) could not be read", link.Id, mediaGuid);
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = "The file cannot be downloaded just now. Please try again later." });
         }
 
+        if (content == null)
+        {
+            return NotFound(new { error = "File not found" });
+        }
+
+        var isHandedOver = false;
+        try
+        {
+            var result = await RecordAndCreateResultAsync(link, content, filePath, ct);
+            isHandedOver = result is FileStreamResult;
+            return result;
+        }
+        finally
+        {
+            if (!isHandedOver)
+            {
+                await content.DisposeAsync();
+            }
+        }
+    }
+
+    private async Task<IActionResult> RecordAndCreateResultAsync(DownloadLink link, Stream content, string filePath, CancellationToken ct)
+    {
         // Atomically claim a download slot and increment download count (prevents MaxDownloads TOCTOU race)
         var recordResult = await digitalProductService.RecordDownloadAsync(link.Id, ct);
         if (!recordResult.Success)
@@ -184,8 +210,8 @@ public class DownloadsController(
             fileName += Path.GetExtension(filePath);
         }
 
-        // Stream the file using PhysicalFile for proper handling
-        return PhysicalFile(fullPath, contentType, fileName);
+        // The result disposes the stream
+        return File(content, contentType, fileName);
     }
 
     /// <summary>
@@ -213,7 +239,10 @@ public class DownloadsController(
                 IncludeExpired = includeExpired
             }, ct);
 
-        var dtos = links.Select(MapToDto).ToList();
+        var hiddenInvoiceIds = orderVisibilityService == null
+            ? new HashSet<Guid>()
+            : await orderVisibilityService.GetHiddenInvoiceIdsAsync(customer.Id, ct);
+        var dtos = links.Where(l => !hiddenInvoiceIds.Contains(l.InvoiceId)).Select(MapToDto).ToList();
         return Ok(dtos);
     }
 
@@ -244,7 +273,9 @@ public class DownloadsController(
             return NotFound(new { error = "Invoice not found" });
         }
 
-        if (invoice.CustomerId != customer.Id)
+        // An order that the account only matches by an address its holder has not confirmed is not theirs either.
+        if (invoice.CustomerId != customer.Id ||
+            (orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct)))
         {
             return Forbid();
         }
@@ -256,7 +287,7 @@ public class DownloadsController(
         return Ok(dtos);
     }
 
-    private static DownloadLinkDto MapToDto(Core.DigitalProducts.Models.DownloadLink link)
+    private static DownloadLinkDto MapToDto(DownloadLink link)
     {
         var now = DateTime.UtcNow;
         return new DownloadLinkDto

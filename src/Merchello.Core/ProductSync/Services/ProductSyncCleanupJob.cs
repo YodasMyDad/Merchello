@@ -1,3 +1,4 @@
+using Merchello.Core.Data;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -81,7 +82,7 @@ public class ProductSyncCleanupJob(
                         stoppingToken);
                 }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
             {
                 break;
             }

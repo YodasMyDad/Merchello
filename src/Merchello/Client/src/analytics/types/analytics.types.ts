@@ -53,6 +53,8 @@ export interface SalesBreakdownDto {
   paymentFeesChange?: number;
   returnFees: number;
   returnFeesChange: number;
+  giftCardsSold?: number;
+  giftCardsSoldChange?: number;
   taxes: number;
   taxesChange: number;
   totalSales: number;
@@ -249,6 +251,7 @@ export interface PaymentReconciliationRowDto {
   openDisputeCount: number;
   openDisputeAmount: number;
   netCollectedAmount: number;
+  giftCardsRedeemedAmount?: number;
   settledPaymentCount: number;
   expectedStoreAmount: number;
   grossSettledAmount?: number;
@@ -269,6 +272,7 @@ export interface PaymentReconciliationReportDto {
   totalChargedBack: number;
   totalOpenDisputes: number;
   totalNetCollected: number;
+  totalGiftCardsRedeemed?: number;
   totalExpectedStoreAmount: number;
   totalGrossSettledAmount?: number;
   totalSettledAmount: number;

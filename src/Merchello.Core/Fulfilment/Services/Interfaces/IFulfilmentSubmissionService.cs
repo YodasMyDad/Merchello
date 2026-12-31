@@ -22,4 +22,12 @@ public interface IFulfilmentSubmissionService
     Task<CrudResult<Order>> RetryOrderAsync(
         Guid orderId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Retries a failed fulfilment submission, also one that may already have reached the provider when
+    /// <see cref="RetryFulfilmentOrderParameters.IsConfirmedNotReceived"/> is set.
+    /// </summary>
+    Task<CrudResult<Order>> RetryOrderAsync(
+        RetryFulfilmentOrderParameters parameters,
+        CancellationToken cancellationToken = default) => RetryOrderAsync(parameters.OrderId, cancellationToken);
 }

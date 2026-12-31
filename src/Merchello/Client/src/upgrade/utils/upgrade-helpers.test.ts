@@ -8,6 +8,7 @@ import {
   getUpgradeDocsUrl,
 } from "@upgrade/utils/upgrade-helpers.js";
 import type { UpgradeCheckItemDto, UpgradeStatusDto } from "@upgrade/types/upgrade.types.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 
 function createCheck(overrides: Partial<UpgradeCheckItemDto>): UpgradeCheckItemDto {
   return {
@@ -84,7 +85,7 @@ describe("upgrade-helpers", () => {
   });
 
   it("resolves preset descriptions, workspace hrefs, and docs URLs", () => {
-    expect(getPermissionPresetDescription("full")).toContain("18");
+    expect(getPermissionPresetDescription("full")).toContain(`all ${Object.keys(MERCHELLO_PERMISSIONS).length} Merchello`);
     expect(getUpgradeActionHref("suppliers")).toBe("section/merchello/workspace/merchello-suppliers/edit/suppliers");
     expect(getUpgradeActionHref("webhooks")).toBe("section/merchello/workspace/merchello-webhooks/edit/webhooks");
     expect(getUpgradeDocsUrl("#1-backoffice-signalr-authorization-policy")).toBe(

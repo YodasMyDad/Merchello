@@ -13,6 +13,7 @@ using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -88,6 +89,12 @@ public class SellingPlanService(
             return result;
         }
 
+        if (dto.SellingPlans.Any(p => !Enum.IsDefined(p.BillingInterval)))
+        {
+            result.AddErrorMessage(InvalidBillingIntervalMessage);
+            return result;
+        }
+
         var stampStoreId = storeContext?.GetStampStoreId();
         var normalizedCode = string.IsNullOrWhiteSpace(dto.MerchantCode) ? null : dto.MerchantCode.Trim();
 
@@ -136,7 +143,8 @@ public class SellingPlanService(
                             payPalPlanId: p.PayPalPlanId,
                             braintreePlanId: p.BraintreePlanId,
                             isActive: p.IsActive,
-                            sortOrder: p.SortOrder != 0 ? p.SortOrder : i);
+                            sortOrder: p.SortOrder != 0 ? p.SortOrder : i,
+                            freeRenewalShipping: p.FreeRenewalShipping);
                         group.SellingPlans.Add(plan);
                     }
 
@@ -225,6 +233,15 @@ public class SellingPlanService(
                     }
                 }
 
+                // A plan that was saved with an unknown interval renews every month. It can still be edited.
+                if (dto.SellingPlans.Any(p =>
+                        !Enum.IsDefined(p.BillingInterval) &&
+                        !group.SellingPlans.Any(existing => existing.Id == p.Id && existing.BillingInterval == p.BillingInterval)))
+                {
+                    result.AddErrorMessage(InvalidBillingIntervalMessage);
+                    return null;
+                }
+
                 var now = DateTime.UtcNow;
                 group.Name = dto.Name.Trim();
                 group.MerchantCode = normalizedCode;
@@ -257,6 +274,7 @@ public class SellingPlanService(
                         existingPlan.StripePriceId = NormalizeOptional(p.StripePriceId, 200);
                         existingPlan.PayPalPlanId = NormalizeOptional(p.PayPalPlanId, 200);
                         existingPlan.BraintreePlanId = NormalizeOptional(p.BraintreePlanId, 200);
+                        existingPlan.FreeRenewalShipping = p.FreeRenewalShipping;
                         existingPlan.IsActive = p.IsActive;
                         existingPlan.SortOrder = effectiveSort;
                         existingPlan.DateUpdated = now;
@@ -277,7 +295,8 @@ public class SellingPlanService(
                             payPalPlanId: p.PayPalPlanId,
                             braintreePlanId: p.BraintreePlanId,
                             isActive: p.IsActive,
-                            sortOrder: effectiveSort);
+                            sortOrder: effectiveSort,
+                            freeRenewalShipping: p.FreeRenewalShipping);
                         db.SellingPlans.Add(newPlan);
                         retainedIds.Add(newPlan.Id);
                     }
@@ -518,10 +537,29 @@ public class SellingPlanService(
         return result;
     }
 
-    public async Task<CrudResult<ProductSellingPlansDto>> SetProductSellingPlanGroupsAsync(
+    public Task<CrudResult<ProductSellingPlansDto>> SetProductSellingPlanGroupsAsync(
         Guid productRootId,
         List<Guid> sellingPlanGroupIds,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        SaveProductSellingPlanGroupsAsync(productRootId, _ => sellingPlanGroupIds ?? [], ct);
+
+    /// <inheritdoc />
+    public Task<CrudResult<ProductSellingPlansDto>> ChangeProductSellingPlanGroupsAsync(
+        ChangeProductSellingPlansParameters parameters,
+        CancellationToken ct = default) =>
+        SaveProductSellingPlanGroupsAsync(
+            parameters.ProductRootId,
+            current => current.Except(parameters.RemoveSellingPlanGroupIds).Union(parameters.AddSellingPlanGroupIds),
+            ct);
+
+    /// <summary>
+    /// Saves the groups of a product. <paramref name="getGroupIds"/> receives the groups the product has now, in their
+    /// order, and returns the groups it should have.
+    /// </summary>
+    private async Task<CrudResult<ProductSellingPlansDto>> SaveProductSellingPlanGroupsAsync(
+        Guid productRootId,
+        Func<List<Guid>, IEnumerable<Guid>> getGroupIds,
+        CancellationToken ct)
     {
         var result = new CrudResult<ProductSellingPlansDto>();
         if (productRootId == Guid.Empty)
@@ -544,11 +582,7 @@ public class SellingPlanService(
             return result;
         }
 
-        var distinctGroupIds = (sellingPlanGroupIds ?? [])
-            .Where(id => id != Guid.Empty)
-            .Distinct()
-            .ToList();
-
+        List<Guid> distinctGroupIds = [];
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -569,16 +603,22 @@ public class SellingPlanService(
                     .ToListAsync(ct);
                 var visibleSet = visibleStoreGroupIds.ToHashSet();
 
+                var existingLinks = await db.ProductRootSellingPlanGroups
+                    .Where(l => l.ProductRootId == productRootId && visibleStoreGroupIds.Contains(l.SellingPlanGroupId))
+                    .OrderBy(l => l.SortOrder)
+                    .ToListAsync(ct);
+
+                distinctGroupIds = getGroupIds(existingLinks.Select(l => l.SellingPlanGroupId).ToList())
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+
                 var invalidIds = distinctGroupIds.Where(id => !visibleSet.Contains(id)).ToList();
                 if (invalidIds.Count > 0)
                 {
                     result.AddErrorMessage("One or more selected selling plan groups do not exist in the current store.");
                     return false;
                 }
-
-                var existingLinks = await db.ProductRootSellingPlanGroups
-                    .Where(l => l.ProductRootId == productRootId && visibleStoreGroupIds.Contains(l.SellingPlanGroupId))
-                    .ToListAsync(ct);
 
                 var desiredSet = distinctGroupIds.ToHashSet();
                 foreach (var link in existingLinks)
@@ -801,6 +841,8 @@ public class SellingPlanService(
         return ResolvedProductSellingPlan.OneTime();
     }
 
+    private const string InvalidBillingIntervalMessage = "Billing interval must be daily, weekly, monthly or yearly.";
+
     private static string? ValidateGroupInput(
         string? name,
         string? merchantCode,
@@ -900,6 +942,7 @@ public class SellingPlanService(
             StripePriceId = plan.StripePriceId,
             PayPalPlanId = plan.PayPalPlanId,
             BraintreePlanId = plan.BraintreePlanId,
+            FreeRenewalShipping = plan.FreeRenewalShipping,
             IsActive = plan.IsActive,
             SortOrder = plan.SortOrder,
             DateCreated = plan.DateCreated,

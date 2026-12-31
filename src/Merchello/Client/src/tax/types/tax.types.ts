@@ -1,3 +1,5 @@
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
+
 // Re-export TaxGroupDto from order types (already defined there for dropdowns)
 export type { TaxGroupDto } from "@orders/types/order.types.js";
 
@@ -90,7 +92,7 @@ export interface UpdateTaxGroupRateDto {
 // ============================================
 
 /** Tax provider DTO */
-export interface TaxProviderDto {
+export interface TaxProviderDto extends ProviderSettingsScopeDto {
   /** Provider alias (unique identifier) */
   alias: string;
   /** Display name */
@@ -109,10 +111,6 @@ export interface TaxProviderDto {
   setupInstructions?: string;
   /** Whether this provider is currently active */
   isActive: boolean;
-  /** Whether this configuration is a store-specific override */
-  isStoreOverride?: boolean;
-  /** Whether this store inherits the global provider configuration */
-  inheritsGlobal?: boolean;
   /** Current configuration values */
   configuration?: Record<string, string>;
 }
@@ -150,7 +148,9 @@ export interface TaxProviderFieldOptionDto {
 /** Request DTO for saving tax provider settings */
 export interface SaveTaxProviderSettingsDto {
   /** Configuration key-value pairs */
-  configuration: Record<string, string>;
+  configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }
 
 /** Result DTO for tax provider test/validation */

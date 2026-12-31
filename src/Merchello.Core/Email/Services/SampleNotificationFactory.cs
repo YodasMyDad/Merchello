@@ -779,15 +779,16 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             BasketId = Guid.NewGuid(),
             CustomerEmail = "customer@example.com",
             CustomerName = "John Doe",
-            BasketTotal = 99.99m,
+            BasketTotal = 104.99m,
             CurrencyCode = "USD",
             CurrencySymbol = "$",
             RecoveryLink = "https://example.com/checkout/recover/sample-recovery-token",
             UnsubscribeLink = "https://example.com/checkout/recovery/unsubscribe?token=sample-unsubscribe-token",
             AcceptsMarketing = true,
-            FormattedTotal = "$99.99",
+            FormattedTotal = "$104.99",
             ItemCount = 3,
-            LineItems = CreateSampleAbandonedLineItems()
+            LineItems = CreateSampleAbandonedLineItems(),
+            TotalRows = [new AbandonedCartTotalRow("Subtotal", "$99.99"), new AbandonedCartTotalRow("Shipping", "$5.00")]
         };
         // EmailSequenceNumber is set by the constructor of T
         return notification;

@@ -51,13 +51,7 @@ public class McpMaintenanceJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(McpMaintenanceJob)))
                 {
-                    using var scope = serviceScopeFactory.CreateScope();
-                    var maintenanceService = scope.ServiceProvider.GetRequiredService<IMcpMaintenanceService>();
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => maintenanceService.RunCleanupAsync(stoppingToken),
-                        logger,
-                        "MCP maintenance cleanup cycle",
-                        stoppingToken);
+                    await RunCycleAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -81,6 +75,28 @@ public class McpMaintenanceJob(
             {
                 break;
             }
+        }
+    }
+
+    internal async Task RunCycleAsync(CancellationToken stoppingToken)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var maintenanceService = scope.ServiceProvider.GetRequiredService<IMcpMaintenanceService>();
+        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => maintenanceService.RunCleanupAsync(stoppingToken),
+            logger,
+            "MCP maintenance cleanup cycle",
+            stoppingToken);
+
+        // Asked in every cycle: during a rolling upgrade a server of the earlier version still writes hashes without a key
+        var replaced = 1;
+        while (replaced > 0)
+        {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                async () => replaced = await maintenanceService.ReplaceUnkeyedIpHashesAsync(stoppingToken),
+                logger,
+                "MCP IP address hash upgrade",
+                stoppingToken);
         }
     }
 

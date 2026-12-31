@@ -40,6 +40,7 @@ public class GetCustomerMcpTool(
         var dto = await customerService.GetDtoByIdAsync(customerId.Value, ct);
         var segmentIds = await segmentService.GetCustomerSegmentIdsAsync(customerId.Value, ct);
 
+        var canReadOrders = McpOrderDetails.CanRead(context.Auth);
         return McpToolResult.Ok(new
         {
             customer.Id,
@@ -52,7 +53,8 @@ public class GetCustomerMcpTool(
             customer.CreditLimit,
             customer.TaxExempt,
             customer.Tags,
-            orderCount = dto?.OrderCount ?? 0,
+            orderCount = canReadOrders ? dto?.OrderCount ?? 0 : (int?)null,
+            withheld = McpOrderDetails.GetWithheldNote(canReadOrders),
             segmentIds,
             customer.DateCreated
         });

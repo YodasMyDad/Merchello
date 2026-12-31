@@ -109,7 +109,7 @@ public static class ConcurrentTestHelper
         var operationCount = 0;
 
         var tasks = Enumerable.Range(0, parallelism)
-            .Select(async _ =>
+            .Select(_ => Task.Run(async () =>
             {
                 while (!cts.Token.IsCancellationRequested)
                 {
@@ -123,7 +123,7 @@ public static class ConcurrentTestHelper
                         break;
                     }
                 }
-            });
+            }));
 
         await Task.WhenAll(tasks);
         return operationCount;
@@ -144,8 +144,9 @@ public static class ConcurrentTestHelper
         int successCount = 0;
         int failureCount = 0;
 
+        // SQLite's async methods run synchronously, so without Task.Run the operations would run one after another.
         var tasks = Enumerable.Range(0, operationCount)
-            .Select(async _ =>
+            .Select(_ => Task.Run(async () =>
             {
                 try
                 {
@@ -157,7 +158,7 @@ public static class ConcurrentTestHelper
                     exceptions.Add(ex);
                     Interlocked.Increment(ref failureCount);
                 }
-            });
+            }));
 
         await Task.WhenAll(tasks);
         return new ConcurrentTestResult(successCount, failureCount, [.. exceptions]);
@@ -181,8 +182,9 @@ public static class ConcurrentTestHelper
         int successCount = 0;
         int failureCount = 0;
 
+        // SQLite's async methods run synchronously, so without Task.Run the operations would run one after another.
         var tasks = Enumerable.Range(0, operationCount)
-            .Select(async _ =>
+            .Select(_ => Task.Run(async () =>
             {
                 var result = await operation();
                 results.Add(result);
@@ -191,7 +193,7 @@ public static class ConcurrentTestHelper
                     Interlocked.Increment(ref successCount);
                 else
                     Interlocked.Increment(ref failureCount);
-            });
+            }));
 
         await Task.WhenAll(tasks);
         return new ConcurrentTestResult<TResult>(successCount, failureCount, [.. results]);

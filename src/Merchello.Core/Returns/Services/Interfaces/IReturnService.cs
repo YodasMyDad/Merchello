@@ -126,6 +126,23 @@ public interface IReturnService
         => Task.FromResult(new CrudResult<Return>());
 
     /// <summary>
+    /// The refunds that <see cref="ProcessRefundAsync"/> would make with the same parameters: what the gateways refund by
+    /// themselves, and what staff have to pay back by hand. Nothing is sent or saved.
+    /// </summary>
+    Task<CrudResult<ReturnRefundPreviewDto>> PreviewRefundAsync(
+        ProcessReturnRefundParameters parameters,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("PreviewRefundAsync is not implemented by this IReturnService implementation.");
+
+    /// <summary>
+    /// How far the refund of a return has come, or null when there is no such return.
+    /// </summary>
+    Task<ReturnRefundProgress?> GetRefundProgressAsync(
+        Guid returnId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<ReturnRefundProgress?>(null);
+
+    /// <summary>
     /// Builds a store-scoped <see cref="ReturnDetailDto"/> including refundable payments, customer store credit accounts,
     /// exchange invoice number, warehouse names, and store RMA policy defaults.
     /// </summary>

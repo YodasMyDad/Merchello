@@ -349,12 +349,24 @@ export function registerProductPage(Alpine) {
                 return false;
             }
             const pageExpiry = new Date(this.googleAutoDiscount.pageExpiryUtc);
-            return !Number.isNaN(pageExpiry.getTime()) && pageExpiry > new Date();
+            return !Number.isNaN(pageExpiry.getTime()) && pageExpiry > new Date() && this.googleUnitPrice < this.shopUnitPrice;
+        },
+
+        get shopUnitPrice() {
+            return this.activePriceTier ? this.activePriceTier.unitPrice : this.displayPrice;
+        },
+
+        // The price Google signed, or the shop's own price when that is lower. The basket uses the same rule.
+        get googleUnitPrice() {
+            const signedPrice = Number(this.googleAutoDiscount?.signedPrice) || 0;
+            if (signedPrice > 0) return Math.min(signedPrice, this.shopUnitPrice);
+            const percentage = Number(this.googleAutoDiscount?.discountPercentage) || 0;
+            return this.shopUnitPrice * (1 - percentage / 100);
         },
 
         get googleAutoDiscountLabel() {
             if (!this.hasGoogleAutoDiscount) return "";
-            return `${this.googleAutoDiscount.discountPercentage}% off`;
+            return `${Math.max(1, Math.round((1 - this.googleUnitPrice / this.shopUnitPrice) * 100))}% off`;
         },
 
         get formattedOriginalPrice() {
@@ -515,24 +527,7 @@ export function registerProductPage(Alpine) {
                     : this.activeSellingPlanPrice.recurringUnitPrice;
                 return subBase + this.addonsDisplayTotal;
             }
-            let base = this.activePriceTier ? this.activePriceTier.unitPrice : this.displayPrice;
-            if (this.hasGoogleAutoDiscount) {
-                const activeCurrency = (this.currencyCode || Alpine.store("currency")?.code || "").toUpperCase();
-                const gadCurrency = (this.googleAutoDiscount.currencyCode || "").toUpperCase();
-                const pct = Number(this.googleAutoDiscount.discountPercentage) || 0;
-                const gadPrice = Number(this.googleAutoDiscount.discountedPrice) || 0;
-                if (!activeCurrency || !gadCurrency || activeCurrency === gadCurrency) {
-                    if (gadPrice > 0 && gadPrice < base) {
-                        base = gadPrice;
-                    } else if (pct > 0) {
-                        base = base * (1 - pct / 100);
-                    } else if (gadPrice > 0) {
-                        base = Math.min(gadPrice, base);
-                    }
-                } else if (pct > 0) {
-                    base = base * (1 - pct / 100);
-                }
-            }
+            const base = this.hasGoogleAutoDiscount ? this.googleUnitPrice : this.shopUnitPrice;
             return base + this.addonsDisplayTotal;
         },
 

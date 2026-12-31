@@ -1,8 +1,10 @@
 import {
   DataSyncDirection,
   DataSyncEntityType,
+  type DataSyncCellOverrideDto,
   type DataSyncColumnMappingDto,
   type DataSyncMigrationOverviewDto,
+  type DataSyncSessionDto,
   type DataSyncTargetFieldDto,
 } from "@product-import-export/types/data-sync.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -59,6 +61,38 @@ export function formatFileSize(bytes: number): string {
 }
 
 export { triggerBlobDownload } from "@shared/utils/file-download.js";
+
+/**
+ * True when the server returns a session with other cells, another mapping, other options or another kind of file than the
+ * page had and sent: then someone else, such as an AI assistant, works on the same session.
+ * @param sent - What the page itself changed. A new source or kind of data also gets a new mapping and options.
+ */
+export function hasChangesOfOthers(
+  before: DataSyncSessionDto,
+  after: DataSyncSessionDto,
+  sent: { cells?: DataSyncCellOverrideDto[]; isMappingChanged?: boolean; isOptionsChanged?: boolean; isSourceChanged?: boolean } = {},
+): boolean {
+  const cellKey = (cell: DataSyncCellOverrideDto): string => `${cell.rowNumber}::${cell.columnName.trim().toLowerCase()}`;
+  const known = new Map([...before.cellOverrides, ...(sent.cells ?? [])].map((cell) => [cellKey(cell), cell.value]));
+  if (after.cellOverrides.some((cell) => !known.has(cellKey(cell)) || known.get(cellKey(cell)) !== cell.value)) return true;
+
+  if (sent.isSourceChanged) return false;
+  if (before.entityType !== after.entityType || before.sourceAdapterAlias !== after.sourceAdapterAlias) return true;
+
+  const describeMapping = (session: DataSyncSessionDto): string =>
+    JSON.stringify(session.columnMappings.map((mapping) => [mapping.sourceHeader, mapping.targetField ?? null]));
+  if (!sent.isMappingChanged && describeMapping(before) !== describeMapping(after)) return true;
+  return !sent.isOptionsChanged && describeOptions(before.options) !== describeOptions(after.options);
+}
+
+/** The options as a text that does not depend on the order of the keys. */
+function describeOptions(options: unknown): string {
+  return JSON.stringify(options, (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value,
+  );
+}
 
 export const DATA_SYNC_ENTITY_ORDER: readonly DataSyncEntityType[] = [
   DataSyncEntityType.Products,

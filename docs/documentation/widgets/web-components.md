@@ -240,8 +240,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 ```html
 <merchello-product-availability
   product-id="00000000-0000-0000-0000-000000000000"
-  quantity="1"
-  low-stock-threshold="5">
+  quantity="1">
 </merchello-product-availability>
 ```
 
@@ -250,7 +249,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 | `product-id` | *(required)* | Variant `Product.Id` GUID |
 | `quantity` | `1` | Requested quantity to verify stock against |
 | `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
-| `low-stock-threshold` | `5` | Fallback low-stock threshold used when Store Settings does not return a `lowStockThreshold` value |
+| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings, where `0` means that stock is never called low |
 
 **Methods:** `refresh()`.  
 **CSS Parts:** `badge`, `dot`, `text`.
@@ -324,7 +323,7 @@ For full Account Portal setup, CSRF headers, and the complete `/api/merchello/ac
 | Attribute | Default | Description |
 |-----------|---------|-------------|
 | `api-base` | `"/api/merchello/account"` | Account API root |
-| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
+| `login-url` | `"/login"` | Sign-in link shown when nobody is signed in (the API returns `401`) (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
 | `return-url` | Current relative path | Optional explicit same-origin relative return path appended to `login-url` |
 | `logout-redirect-url` | `""` | Optional same-origin or relative URL to navigate to after signing out (external hosts rejected; when omitted, renders the sign-in card in place) |
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |

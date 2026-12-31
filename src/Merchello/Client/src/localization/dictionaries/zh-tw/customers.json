@@ -171,6 +171,8 @@
     "openOrdersWarning": "發票：%0%。在履約完成前清除運送詳細資料可能會導致無法配送。",
     "acknowledgeOpenOrdersLabel": "確認尚有未結訂單並繼續執行清除",
     "acknowledgeOpenOrdersText": "我了解尚有訂單正在處理中，並明確授權立即清除個人識別資訊",
+    "unansweredPaymentsWarning": "發票：%0%。付款服務商未說明某筆付款、請款或退款的結果。請先處理：清除後將無法查看它屬於誰。",
+    "acknowledgeUnansweredPayments": "我已了解，並授權立即清除個人資料",
     "deleteLinkedMemberLabel": "同時永久刪除關聯的 Umbraco 會員帳號",
     "deleteLinkedMemberText": "同時永久刪除關聯的 Umbraco 會員帳號（%0%）",
     "deleteLinkedMemberHint": "若該 Umbraco 會員帳號與網站的非電商區域共用，請勿勾選此項。顧客的 MemberKey 連結一律會被清除。",

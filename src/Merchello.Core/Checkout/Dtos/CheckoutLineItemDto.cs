@@ -68,6 +68,12 @@ public class CheckoutLineItemDto
     public Guid? AutoAddedByUpsellRuleId { get; set; }
 
     /// <summary>
+    /// The product in the basket that made the rule add one unit of this item. Null when the rule looks at the basket's
+    /// value, or when that product is no longer in the basket.
+    /// </summary>
+    public string? AutoAddedForProductName { get; set; }
+
+    /// <summary>
     /// Customer-supplied personalization properties (P5.3). Never includes server-only ProtectedExtendedData.
     /// </summary>
     public Dictionary<string, string>? CustomProperties { get; set; }
@@ -104,6 +110,30 @@ public class CheckoutLineItemDto
 
     /// <summary>Formatted recurring line total in display currency.</summary>
     public string? FormattedDisplayRecurringLineTotal { get; set; }
+
+    /// <summary>
+    /// How renewals of a physical product are delivered: <c>"Free"</c>, <c>"Charged"</c> on top of the recurring price, or
+    /// <c>"InPlanPrice"</c>. Null for a digital product.
+    /// </summary>
+    public string? RenewalShipping { get; set; }
+
+    /// <summary>
+    /// What each renewal charges in full, with tax and delivery, in the currency the shopper pays in. Null until the
+    /// delivery option is chosen.
+    /// </summary>
+    public decimal? RenewalTotal { get; set; }
+
+    /// <summary>
+    /// The aliases of payment providers that charge their own price for this plan on renewal. With one of them the shopper
+    /// pays the recurring price without <see cref="RenewalTotal"/>'s delivery.
+    /// </summary>
+    public IReadOnlyList<string> RenewalPlanPriceProviders { get; set; } = [];
+
+    /// <summary>Formatted <see cref="RenewalTotal"/>.</summary>
+    public string? FormattedRenewalTotal { get; set; }
+
+    /// <summary>The delivery in <see cref="RenewalTotal"/>, formatted. Null when none is charged.</summary>
+    public string? FormattedRenewalShipping { get; set; }
 
     /// <summary>True when this line item is fulfilled via backorder capacity.</summary>
     public bool IsBackorder { get; set; }

@@ -1,6 +1,5 @@
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
-using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Locality.Factories;
@@ -11,6 +10,7 @@ using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
+using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -26,7 +26,6 @@ public class ShippingQuoteServiceTests
     private readonly Mock<IShippingProviderManager> _providerManagerMock;
     private readonly Mock<IShippingCostResolver> _costResolverMock;
     private readonly Mock<IWarehouseProviderConfigService> _warehouseConfigServiceMock;
-    private readonly Mock<ICacheService> _cacheServiceMock;
     private readonly Mock<ICurrencyService> _currencyServiceMock;
     private readonly Mock<ILogger<ShippingQuoteService>> _loggerMock;
     private readonly ShippingQuoteService _sut;
@@ -38,24 +37,12 @@ public class ShippingQuoteServiceTests
         _providerManagerMock = new Mock<IShippingProviderManager>();
         _costResolverMock = new Mock<IShippingCostResolver>();
         _warehouseConfigServiceMock = new Mock<IWarehouseProviderConfigService>();
-        _cacheServiceMock = new Mock<ICacheService>();
         _currencyServiceMock = new Mock<ICurrencyService>();
         _currencyServiceMock
             .Setup(x => x.Round(It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns<decimal, string>((amount, _) => amount);
         _loggerMock = new Mock<ILogger<ShippingQuoteService>>();
         var settings = Options.Create(new MerchelloSettings());
-
-        // Configure cache to always invoke the factory (bypass caching in tests)
-        _cacheServiceMock
-            .Setup(c => c.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<List<ShippingRateQuote>>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns<string, Func<CancellationToken, Task<List<ShippingRateQuote>>>, TimeSpan?, IEnumerable<string>?, CancellationToken>(
-                (_, factory, _, _, ct) => factory(ct));
 
         // We cannot mock IEFCoreScopeProvider<MerchelloDbContext> easily for the basket-level path
         // since it uses EF Core. For GetQuotesForWarehouseAsync, the scope provider is not used.
@@ -64,7 +51,7 @@ public class ShippingQuoteServiceTests
             _providerManagerMock.Object,
             _costResolverMock.Object,
             _warehouseConfigServiceMock.Object,
-            _cacheServiceMock.Object,
+            new PassThroughCacheService(),
             settings,
             _currencyServiceMock.Object,
             _loggerMock.Object);
@@ -1019,7 +1006,7 @@ public class ShippingQuoteServiceTests
         var quote = result.First();
         quote.IsFallbackRate.ShouldBeTrue();
         quote.FallbackReason.ShouldBe("carrier_api_unavailable");
-        quote.Errors.ShouldContain("Carrier API returned 503");
+        quote.Errors.ShouldBeEmpty("the shopper has rates, and the carrier's own error is for the log");
     }
 
     #endregion

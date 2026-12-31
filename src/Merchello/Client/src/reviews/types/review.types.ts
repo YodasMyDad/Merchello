@@ -1,3 +1,5 @@
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
+
 export type ReviewStatusValue = 0 | 1 | 2 | 3;
 
 export const REVIEW_STATUS = {
@@ -104,7 +106,7 @@ export interface ReviewProviderFieldDto {
   options?: ReviewProviderSelectOption[] | null;
 }
 
-export interface ReviewProviderDto {
+export interface ReviewProviderDto extends ProviderSettingsScopeDto {
   alias: string;
   displayName: string;
   icon?: string | null;
@@ -118,8 +120,6 @@ export interface ReviewProviderDto {
   setupInstructions?: string | null;
   isActive: boolean;
   isConfigured: boolean;
-  isStoreOverride?: boolean;
-  inheritsGlobal?: boolean;
   configuration?: Record<string, string> | null;
 }
 

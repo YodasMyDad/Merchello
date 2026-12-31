@@ -5,6 +5,7 @@ using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -12,6 +13,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Authorization.Services;
@@ -30,6 +32,11 @@ public sealed class RefundAuthorizationService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IMerchelloMultiStoreService? multiStoreService = null) : IRefundAuthorizationService
 {
+    /// <inheritdoc />
+    public bool HasRefundLimit(IUser user) =>
+        authorizationOptions.CurrentValue.EnforcementMode != MerchelloAuthorizationEnforcementMode.AuditOnly &&
+        permissionEvaluator.GetExplicitRefundCap(user) is { IsUnlimited: false };
+
     public async Task<RefundAuthorizationDecision> AuthorizeRefundAsync(
         AuthorizeRefundParameters parameters,
         CancellationToken ct = default)
@@ -148,8 +155,10 @@ public sealed class RefundAuthorizationService(
         var existingPaymentRefunds = currencyService.Round(
             originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
             paymentCurrency);
+        // A refund without a clear answer counts as made
+        var openRefunds = RefundAttempts.GetOpen(invoice).Where(a => a.Key != parameters.ExceptRefundKey).ToList();
         var paymentRefundable = currencyService.Round(
-            Math.Max(0m, originalPayment.Amount - existingPaymentRefunds),
+            Math.Max(0m, originalPayment.Amount - existingPaymentRefunds - openRefunds.Where(a => a.PaymentId == originalPayment.Id).Sum(a => a.Amount)),
             paymentCurrency);
 
         // Mirror PaymentService.CalculateRefundableCeilingAsync so null RequestedAmount (full remaining refund)
@@ -176,7 +185,7 @@ public sealed class RefundAuthorizationService(
                     storeCreditReturns.Sum(r => r.RefundAmount),
                     paymentCurrency);
                 var invoiceNetRemaining = currencyService.Round(
-                    Math.Max(0m, invoiceTotalPaid - invoiceTotalReversed - priorStoreCreditSettled),
+                    Math.Max(0m, invoiceTotalPaid - invoiceTotalReversed - priorStoreCreditSettled - openRefunds.Sum(a => a.Amount)),
                     paymentCurrency);
                 refundableAmount = Math.Min(paymentRefundable, invoiceNetRemaining);
             }
@@ -197,6 +206,7 @@ public sealed class RefundAuthorizationService(
         var existingRefundedInStoreCurrency = await CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
             invoiceRefunds,
             storeCreditReturns,
+            [.. openRefunds, .. RefundAttempts.GetStatedNotMade(invoice, parameters.User.Key)],
             storeCurrencyCode,
             originalPayment,
             invoice,
@@ -520,6 +530,11 @@ public sealed class RefundAuthorizationService(
         var existingRefundedInStoreCurrency = await CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
             invoiceRefunds,
             storeCreditReturns,
+            // The caller adds what returns may have refunded
+            [
+                .. RefundAttempts.GetOpen(invoice).Where(a => !RefundAttempts.IsReturnRefund(a.Key)),
+                .. RefundAttempts.GetStatedNotMade(invoice, parameters.User.Key)
+            ],
             storeCurrencyCode,
             referencePayment,
             invoice,
@@ -833,17 +848,35 @@ public sealed class RefundAuthorizationService(
     private async Task<decimal?> CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
         List<Payment> invoiceRefunds,
         List<Return> storeCreditReturns,
+        List<RefundAttempt> openRefunds,
         string storeCurrencyCode,
         Payment? originalPayment,
         Invoice? invoice,
         CancellationToken ct)
     {
-        if (invoiceRefunds.Count == 0 && storeCreditReturns.Count == 0)
+        if (invoiceRefunds.Count == 0 && storeCreditReturns.Count == 0 && openRefunds.Count == 0)
         {
             return 0m;
         }
 
         var total = 0m;
+        foreach (var openRefund in openRefunds)
+        {
+            var converted = await CalculateRefundAmountInStoreCurrencyAsync(
+                openRefund.Amount,
+                string.IsNullOrWhiteSpace(originalPayment?.CurrencyCode) ? storeCurrencyCode : originalPayment.CurrencyCode,
+                storeCurrencyCode,
+                originalPayment,
+                invoice,
+                ct);
+            if (!converted.HasValue)
+            {
+                return null;
+            }
+
+            total += converted.Value;
+        }
+
         foreach (var refund in invoiceRefunds)
         {
             if (refund.AmountInStoreCurrency.HasValue)

@@ -767,13 +767,13 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
 
         var shipping = item.Element(g + "shipping");
         shipping.ShouldNotBeNull();
-        shipping!.Element(g + "country")?.Value.ShouldBe("GB");
-        shipping.Element(g + "service")?.Value.ShouldBe("Standard Tracked");
-        shipping.Element(g + "price")?.Value.ShouldBe("12.00 USD"); // 10 + 20% shipping tax
-        shipping.Element(g + "min_handling_time")?.Value.ShouldBe("1");
-        shipping.Element(g + "max_handling_time")?.Value.ShouldBe("2");
-        shipping.Element(g + "min_transit_time")?.Value.ShouldBe("2");
-        shipping.Element(g + "max_transit_time")?.Value.ShouldBe("4");
+        shipping!.Element(g + "country").ShouldNotBeNull().Value.ShouldBe("GB");
+        shipping.Element(g + "service").ShouldNotBeNull().Value.ShouldBe("Standard Tracked");
+        shipping.Element(g + "price").ShouldNotBeNull().Value.ShouldBe("12.00 USD"); // 10 + 20% shipping tax
+        shipping.Element(g + "min_handling_time").ShouldNotBeNull().Value.ShouldBe("1");
+        shipping.Element(g + "max_handling_time").ShouldNotBeNull().Value.ShouldBe("2");
+        shipping.Element(g + "min_transit_time").ShouldNotBeNull().Value.ShouldBe("2");
+        shipping.Element(g + "max_transit_time").ShouldNotBeNull().Value.ShouldBe("4");
     }
 
     [Fact]
@@ -827,12 +827,12 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
         // Structured nested product_detail elements
         var details = item.Elements(g + "product_detail").ToList();
         details.Count.ShouldBe(2);
-        details[0].Element(g + "section_name")?.Value.ShouldBe("Materials");
-        details[0].Element(g + "attribute_name")?.Value.ShouldBe("Fabric");
-        details[0].Element(g + "attribute_value")?.Value.ShouldBe("Organic Cotton");
-        details[1].Element(g + "section_name")?.Value.ShouldBe("Care");
-        details[1].Element(g + "attribute_name")?.Value.ShouldBe("Wash");
-        details[1].Element(g + "attribute_value")?.Value.ShouldBe("Cold Gentle");
+        details[0].Element(g + "section_name").ShouldNotBeNull().Value.ShouldBe("Materials");
+        details[0].Element(g + "attribute_name").ShouldNotBeNull().Value.ShouldBe("Fabric");
+        details[0].Element(g + "attribute_value").ShouldNotBeNull().Value.ShouldBe("Organic Cotton");
+        details[1].Element(g + "section_name").ShouldNotBeNull().Value.ShouldBe("Care");
+        details[1].Element(g + "attribute_name").ShouldNotBeNull().Value.ShouldBe("Wash");
+        details[1].Element(g + "attribute_value").ShouldNotBeNull().Value.ShouldBe("Cold Gentle");
     }
 
     [Fact]

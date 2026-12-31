@@ -5,7 +5,14 @@ namespace Merchello.Core.Warehouses.Dtos;
 /// </summary>
 public class UpdateSupplierDto
 {
-    public required string Name { get; set; }
+    /// <summary>
+    /// Name of the supplier. A null name keeps the current one.
+    /// </summary>
+    public string? Name { get; set; }
+
+    /// <summary>
+    /// Supplier code. For this and the contact fields: null keeps the current value, an empty text clears it.
+    /// </summary>
     public string? Code { get; set; }
 
     /// <summary>

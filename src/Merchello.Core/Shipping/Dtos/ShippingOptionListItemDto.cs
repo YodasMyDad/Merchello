@@ -16,6 +16,8 @@ public class ShippingOptionListItemDto : ShippingOptionBaseDto
     public int PriceTierCount { get; set; }
     public int QuantityTierCount { get; set; }
     public int ExclusionCount { get; set; }
+    public int PostcodeRuleCount { get; set; }
+    public string? DestinationSummary { get; set; }
     public DateTime UpdateDate { get; set; }
 
     /// <summary>

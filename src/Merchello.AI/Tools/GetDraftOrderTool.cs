@@ -72,6 +72,7 @@ public sealed class GetDraftOrderTool(
         return new
         {
             draftOrderId = draft.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             draftNumber = draft.DraftNumber,
             status = draft.Status.ToString(),
             customerId = draft.CustomerId,

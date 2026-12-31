@@ -1,6 +1,7 @@
 import { html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type {
   UmbTableColumn,
   UmbTableConfig,
@@ -220,6 +221,7 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
         <div id="main">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloSuppliers_searchSuppliers", "Search suppliers")}
               placeholder=${localizeTerm(this, "merchelloSuppliers_searchSuppliersPlaceholder", "Search by supplier name or code")}

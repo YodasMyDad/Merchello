@@ -18,29 +18,27 @@ public class OrderAttributionMiddleware(
     ILogger<OrderAttributionMiddleware> logger,
     IRuntimeState? runtimeState = null)
 {
-    private static readonly string[] ExcludedPrefixes =
+    private static readonly PathString[] ExcludedPaths =
     [
         "/umbraco",
-        "/api/",
+        "/api",
         "/App_Plugins",
         "/media",
         "/merchello",
         "/.well-known",
-        "/sitemap-products",
-        "/css/",
-        "/js/",
-        "/lib/",
-        "/images/",
-        "/favicon.ico"
+        "/css",
+        "/js",
+        "/lib",
+        "/images"
     ];
 
-    private static readonly string[] ExcludedStoreRelativePrefixes =
+    private static readonly PathString[] ExcludedStoreRelativePaths =
     [
         "/checkout",
-        "/account/",
-        "/reviews/",
-        "/waitlist/",
-        "/marketing/"
+        "/account",
+        "/reviews",
+        "/waitlist",
+        "/marketing"
     ];
 
     private static readonly HashSet<string> StaticFileExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -81,12 +79,9 @@ public class OrderAttributionMiddleware(
         var path = request.Path.Value;
         if (!string.IsNullOrEmpty(path))
         {
-            foreach (var prefix in ExcludedPrefixes)
+            if (IsUnderAny(path, ExcludedPaths) || StaticFileRequest.IsStaticFile(request.HttpContext))
             {
-                if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                return true;
             }
 
             // Strip active multi-store path prefix so store-prefixed checkout/token/account routes
@@ -97,17 +92,20 @@ public class OrderAttributionMiddleware(
             var normalizedStorePath = string.IsNullOrEmpty(unprefixed)
                 ? "/"
                 : (unprefixed[0] == '/' ? unprefixed : "/" + unprefixed);
-            foreach (var excluded in ExcludedStoreRelativePrefixes)
+            if (IsUnderAny(normalizedStorePath, ExcludedStoreRelativePaths))
             {
-                if (normalizedStorePath.Equals(excluded.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ||
-                    normalizedStorePath.StartsWith(excluded, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                return true;
             }
 
             var extension = Path.GetExtension(path);
-            if (!string.IsNullOrEmpty(extension) && StaticFileExtensions.Contains(extension))
+            if (extension.Equals(".xml", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetFileName(path).StartsWith("sitemap-products", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Without a route that matched, the file name is all there is to go by
+            if (request.HttpContext.GetEndpoint() == null && StaticFileExtensions.Contains(extension))
             {
                 return true;
             }
@@ -124,4 +122,10 @@ public class OrderAttributionMiddleware(
 
         return false;
     }
+
+    /// <summary>
+    /// Compares whole path segments, so a page such as /media-stand is not taken for /media.
+    /// </summary>
+    private static bool IsUnderAny(string path, PathString[] parents) =>
+        parents.Any(parent => new PathString(path).StartsWithSegments(parent, StringComparison.OrdinalIgnoreCase));
 }

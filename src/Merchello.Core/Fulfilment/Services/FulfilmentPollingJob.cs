@@ -113,7 +113,7 @@ public class FulfilmentPollingJob(
     {
         var polledStoreConfigs = new HashSet<(Guid StoreId, Guid ConfigId)>();
 
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(FulfilmentPollingJob),

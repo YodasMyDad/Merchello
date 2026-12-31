@@ -6,6 +6,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
@@ -99,6 +100,8 @@ public class ReportingService(
                         i.DateCreated,
                         i.BillingAddress.Email))
                     .ToListAsync(cancellationToken);
+                var giftCards = await LoadSoldGiftCardsAsync(db, start, end, cancellationToken);
+                current = current.ConvertAll(i => i.Without(giftCards));
 
                 var currentFulfilled = await db.Orders
                     .AsNoTracking()
@@ -138,6 +141,8 @@ public class ReportingService(
                             i.DateCreated,
                             i.BillingAddress.Email))
                         .ToListAsync(cancellationToken);
+                    var comparisonGiftCards = await LoadSoldGiftCardsAsync(db, comp.comparisonStart, comp.comparisonEnd, cancellationToken);
+                    comparison = comparison.ConvertAll(i => i.Without(comparisonGiftCards));
 
                     compFulfilled = await db.Orders
                         .AsNoTracking()
@@ -381,13 +386,17 @@ public class ReportingService(
                     .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
                     .Select(i => new TimeSeriesInvoiceProjection(
+                        i.Id,
                         i.DateCreated,
+                        i.SubTotal,
+                        i.SubTotalInStoreCurrency,
                         i.Total,
                         i.TotalInStoreCurrency,
                         i.CurrencyCode,
                         i.StoreCurrencyCode,
                         i.PricingExchangeRate))
                     .ToListAsync(cancellationToken);
+                current = WithoutGiftCards(current, await LoadSoldGiftCardsAsync(db, start, end, cancellationToken));
 
                 List<TimeSeriesInvoiceProjection> comparison = [];
                 if (comparisonRange is { } comp)
@@ -397,16 +406,29 @@ public class ReportingService(
                         .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
                         .Select(i => new TimeSeriesInvoiceProjection(
+                            i.Id,
                             i.DateCreated,
+                            i.SubTotal,
+                            i.SubTotalInStoreCurrency,
                             i.Total,
                             i.TotalInStoreCurrency,
                             i.CurrencyCode,
                             i.StoreCurrencyCode,
                             i.PricingExchangeRate))
                         .ToListAsync(cancellationToken);
+                    comparison = WithoutGiftCards(
+                        comparison,
+                        await LoadSoldGiftCardsAsync(db, comp.comparisonStart, comp.comparisonEnd, cancellationToken));
                 }
 
                 return (current, comparison);
+
+                // An order with only gift cards is no order with a value, so it does not lower the average
+                List<TimeSeriesInvoiceProjection> WithoutGiftCards(List<TimeSeriesInvoiceProjection> invoices, SoldGiftCards giftCards) =>
+                    invoices
+                        .Where(i => !isAverage || !giftCards.IsOnlyCards(i.Id, i.SubTotal))
+                        .Select(i => i.Without(giftCards))
+                        .ToList();
             });
 
             scope.Complete();
@@ -606,6 +628,8 @@ public class ReportingService(
         {
             PaymentFees = currentBreakdown.PaymentFees,
             PaymentFeesChange = comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.PaymentFees, comparisonBreakdown.PaymentFees) : 0,
+            GiftCardsSold = currentBreakdown.GiftCardsSold,
+            GiftCardsSoldChange = comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GiftCardsSold, comparisonBreakdown.GiftCardsSold) : 0,
             CurrencyCode = reportingCurrencyCode
         };
     }
@@ -720,9 +744,12 @@ public class ReportingService(
                 i.StoreId,
                 i.AdjustedSubTotal))
             .ToListAsync(cancellationToken);
+        var giftCards = await LoadSoldGiftCardsAsync(db, start, end, cancellationToken);
+        invoices = invoices.ConvertAll(i => i.Without(giftCards));
 
         // Calculate returns and lost chargebacks attributed to the period when the refund/chargeback occurred
-        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated, so closed prior periods never shift retroactively).
+        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated). An earlier period can still change:
+        // how much of a refund takes back a sale depends on everything that happened to the invoice later (see ReturnedSales).
         var refundPayments = await db.Payments
             .AsNoTracking()
             .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
@@ -735,6 +762,7 @@ public class ReportingService(
                         p.DateCreated >= start &&
                         p.DateCreated <= end)
             .Select(p => new BreakdownRefundProjection(
+                p.Id,
                 p.InvoiceId,
                 p.Amount,
                 p.AmountInStoreCurrency,
@@ -757,6 +785,7 @@ public class ReportingService(
                         !r.Invoice.IsDeleted &&
                         !r.Invoice.IsCancelled)
             .Select(r => new BreakdownCompletedReturnProjection(
+                r.Id,
                 r.InvoiceId,
                 r.RefundAmount,
                 r.RefundAmountInStoreCurrency,
@@ -768,6 +797,35 @@ public class ReportingService(
                 r.Invoice.Tax,
                 r.Invoice.Total))
             .ToListAsync(cancellationToken);
+
+        var returnedSales = await ReturnedSales.LoadAsync(
+            db,
+            refundPayments.Select(r => r.InvoiceId).Concat(completedReturns.Where(r => r.IsStoreCreditWithoutPayment).Select(r => r.InvoiceId)),
+            cancellationToken,
+            separateGiftCards: true);
+        refundPayments = refundPayments.ConvertAll(r =>
+        {
+            var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.Amount, r.AmountInStoreCurrency, r.StoreCurrencyCode);
+            var (cards, cardsInStoreCurrency) = returnedSales.GetGiftCards(r.Id, r.Amount, r.AmountInStoreCurrency, r.StoreCurrencyCode);
+            return r with
+            {
+                Amount = amount,
+                AmountInStoreCurrency = inStoreCurrency,
+                GiftCards = cards,
+                GiftCardsInStoreCurrency = cardsInStoreCurrency,
+                InvoiceTotal = r.InvoiceTotal - returnedSales.GetGiftCardsOfInvoice(r.InvoiceId)
+            };
+        });
+        completedReturns = completedReturns.ConvertAll(r =>
+        {
+            var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.RefundAmount, r.RefundAmountInStoreCurrency, r.StoreCurrencyCode);
+            return r with
+            {
+                RefundAmount = amount,
+                RefundAmountInStoreCurrency = inStoreCurrency,
+                InvoiceTotal = r.InvoiceTotal - returnedSales.GetGiftCardsOfInvoice(r.InvoiceId)
+            };
+        });
 
         if (invoices.Count == 0)
         {
@@ -899,6 +957,7 @@ public class ReportingService(
         decimal paymentFees = 0m;
         decimal taxes = 0m;
         decimal totalCost = 0m;
+        decimal giftCardsSold = 0m;
 
         foreach (var inv in raw.Invoices)
         {
@@ -926,6 +985,7 @@ public class ReportingService(
             var discount = ToReporting(inv.DiscountInStoreCurrency, inv.Discount);
             var tax = ToReporting(inv.TaxInStoreCurrency, inv.Tax);
             var total = ToReporting(inv.TotalInStoreCurrency, inv.Total);
+            var giftCards = ToReporting(inv.GiftCardsInStoreCurrency, inv.GiftCards);
             var paymentFee = inv.PaymentFee.HasValue || inv.PaymentFeeInStoreCurrency.HasValue
                 ? ToReporting(inv.PaymentFeeInStoreCurrency, inv.PaymentFee ?? 0m)
                 : 0m;
@@ -979,6 +1039,7 @@ public class ReportingService(
             }
 
             totalCost += invoiceCost;
+            giftCardsSold += giftCards;
 
             if (!inv.PricesIncludeTax)
             {
@@ -1088,6 +1149,18 @@ public class ReportingService(
                 continue;
             }
 
+            if (refund.GiftCards != 0m)
+            {
+                giftCardsSold -= Math.Abs(ResolveReportingAmount(
+                    refund.CurrencyCode,
+                    refundStoreCurrency,
+                    refund.PricingExchangeRate,
+                    refund.GiftCardsInStoreCurrency,
+                    refund.GiftCards,
+                    fx,
+                    recordSkipped: false) ?? 0m);
+            }
+
             var grossRefund = Math.Abs(converted.Value);
             var taxRatio = refund.InvoiceTotal > 0m && refund.InvoiceTax > 0m
                 ? Math.Clamp(refund.InvoiceTax / refund.InvoiceTotal, 0m, 1m)
@@ -1168,8 +1241,22 @@ public class ReportingService(
             totalSales,
             totalCost,
             grossProfit,
-            grossProfitMargin);
+            grossProfitMargin)
+        {
+            GiftCardsSold = giftCardsSold
+        };
     }
+
+    /// <summary>
+    /// The gift cards on the invoices of a period.
+    /// </summary>
+    private Task<SoldGiftCards> LoadSoldGiftCardsAsync(MerchelloDbContext db, DateTime start, DateTime end, CancellationToken cancellationToken) =>
+        SoldGiftCards.LoadAsync(
+            db,
+            db.Invoices
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end),
+            cancellationToken);
 
     private sealed record AnalyticsInvoiceProjection(
         Guid Id,
@@ -1179,15 +1266,32 @@ public class ReportingService(
         string StoreCurrencyCode,
         decimal? PricingExchangeRate,
         DateTime DateCreated,
-        string? Email);
+        string? Email)
+    {
+        public AnalyticsInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { SubTotal = SubTotal - cards.Price, SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency };
+        }
+    }
 
     private sealed record TimeSeriesInvoiceProjection(
+        Guid Id,
         DateTime DateCreated,
+        decimal SubTotal,
+        decimal? SubTotalInStoreCurrency,
         decimal Total,
         decimal? TotalInStoreCurrency,
         string CurrencyCode,
         string StoreCurrencyCode,
-        decimal? PricingExchangeRate);
+        decimal? PricingExchangeRate)
+    {
+        public TimeSeriesInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { Total = Total - cards.Paid, TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency };
+        }
+    }
 
     private sealed record BreakdownInvoiceProjection(
         Guid Id,
@@ -1207,7 +1311,28 @@ public class ReportingService(
         string StoreCurrencyCode,
         decimal? PricingExchangeRate,
         Guid? StoreId,
-        decimal AdjustedSubTotal);
+        decimal AdjustedSubTotal)
+    {
+        public decimal GiftCards { get; init; }
+        public decimal? GiftCardsInStoreCurrency { get; init; }
+
+        public BreakdownInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with
+            {
+                SubTotal = SubTotal - cards.Price,
+                SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency,
+                Discount = Discount - cards.Discount,
+                DiscountInStoreCurrency = DiscountInStoreCurrency - cards.DiscountInStoreCurrency,
+                AdjustedSubTotal = AdjustedSubTotal - cards.Paid,
+                Total = Total - cards.Paid,
+                TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency,
+                GiftCards = cards.Paid,
+                GiftCardsInStoreCurrency = cards.PaidInStoreCurrency
+            };
+        }
+    }
 
     private sealed record BreakdownOrderProjection(
         Guid InvoiceId,
@@ -1215,6 +1340,7 @@ public class ReportingService(
         decimal? ShippingCostInStoreCurrency);
 
     private sealed record BreakdownRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal Amount,
         decimal? AmountInStoreCurrency,
@@ -1222,9 +1348,14 @@ public class ReportingService(
         string StoreCurrencyCode,
         decimal? PricingExchangeRate,
         decimal InvoiceTax,
-        decimal InvoiceTotal);
+        decimal InvoiceTotal)
+    {
+        public decimal GiftCards { get; init; }
+        public decimal? GiftCardsInStoreCurrency { get; init; }
+    }
 
     private sealed record BreakdownCompletedReturnProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal RefundAmount,
         decimal? RefundAmountInStoreCurrency,
@@ -1544,7 +1675,10 @@ public class ReportingService(
 
                         var chunkItems = await db.LineItems
                             .AsNoTracking()
-                            .Where(li => li.Order != null && chunkIds.Contains(li.Order.InvoiceId))
+                            .Where(li => li.Order != null
+                                && chunkIds.Contains(li.Order.InvoiceId)
+                                && li.LineItemType != LineItemType.Discount
+                                && li.LineItemType != LineItemType.PaymentFee)
                             .SumAsync(li => (int?)li.Quantity, cancellationToken) ?? 0;
 
                         itemsToday += chunkItems;
@@ -1556,7 +1690,7 @@ public class ReportingService(
                 }
 
                 // Pre-filter candidate unpaid invoices in SQL using double aggregates (SQLite & SQL Server compatible)
-                // matching IsInvoiceSettledOrRefunded / CalculatePaymentStatus semantics (only Captured payments count as paid).
+                // matching InvoiceBalanceRule.IsSettled / CalculatePaymentStatus semantics (only Captured payments count as paid).
                 const double eps = 0.00001;
                 var paymentTotalsByInvoice = db.Payments
                     .AsNoTracking()
@@ -1574,7 +1708,13 @@ public class ReportingService(
                             : 0.0,
                         ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                             ? Math.Abs((double)p.Amount)
-                            : 0.0
+                            : 0.0,
+                        RefundNotOwed = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? (double?)p.AuthorizedAmount ?? 0.0
+                            : 0.0,
+                        OlderRefunds = (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) && p.AuthorizedAmount == null
+                            ? 1
+                            : 0
                     })
                     .GroupBy(p => p.InvoiceId)
                     .Select(g => new
@@ -1582,7 +1722,9 @@ public class ReportingService(
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
                         TotalRefunded = g.Sum(x => x.RefundAmount),
-                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount),
+                        RefundsNotOwed = g.Sum(x => x.RefundNotOwed),
+                        OlderRefunds = g.Sum(x => x.OlderRefunds)
                     });
 
                 var scopedInvoices = db.Invoices
@@ -1598,7 +1740,9 @@ public class ReportingService(
                     let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
                     let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                     let netPaid = totalPaid - totalRefunded - totalChargedBack
-                    where (totalPaid - totalChargedBack) < (double)i.Total - eps &&
+                    let refundsNotOwed = (double?)pt.RefundsNotOwed ?? 0.0
+                    let hasOlderRefunds = ((int?)pt.OlderRefunds ?? 0) > 0
+                    where (hasOlderRefunds ? totalPaid - totalChargedBack : netPaid + refundsNotOwed) < (double)i.Total - eps &&
                           !(totalRefunded > eps && netPaid <= eps) &&
                           !(totalChargedBack > eps && netPaid <= eps)
                     select new OutstandingCandidateProjection(
@@ -1689,7 +1833,7 @@ public class ReportingService(
                 StoreCurrencyCode = invoiceStoreCurrency
             });
 
-            if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total))
+            if (InvoiceBalanceRule.IsSettled(paymentStatus))
             {
                 continue;
             }
@@ -1785,6 +1929,9 @@ public class ReportingService(
                     .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= thisMonthStart)
                     .Select(i => new DashboardInvoiceProjection(
+                        i.Id,
+                        i.SubTotal,
+                        i.SubTotalInStoreCurrency,
                         i.Total,
                         i.TotalInStoreCurrency,
                         i.CurrencyCode,
@@ -1792,12 +1939,17 @@ public class ReportingService(
                         i.PricingExchangeRate,
                         i.BillingAddress.Email))
                     .ToListAsync(cancellationToken);
+                var giftCards = await LoadSoldGiftCardsAsync(db, lastMonthStart, DateTime.MaxValue, cancellationToken);
+                thisMonth = thisMonth.ConvertAll(i => i.Without(giftCards));
 
                 var lastMonth = await db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= lastMonthStart && i.DateCreated < lastMonthEnd)
                     .Select(i => new DashboardInvoiceProjection(
+                        i.Id,
+                        i.SubTotal,
+                        i.SubTotalInStoreCurrency,
                         i.Total,
                         i.TotalInStoreCurrency,
                         i.CurrencyCode,
@@ -1805,6 +1957,7 @@ public class ReportingService(
                         i.PricingExchangeRate,
                         null))
                     .ToListAsync(cancellationToken);
+                lastMonth = lastMonth.ConvertAll(i => i.Without(giftCards));
 
                 // Product count (scoped to assigned store catalog allow-list for both single-store and restricted All-Stores scope)
                 int prodCount;
@@ -1964,14 +2117,27 @@ public class ReportingService(
         DateTime? DueDate);
 
     private sealed record DashboardInvoiceProjection(
+        Guid Id,
+        decimal SubTotal,
+        decimal? SubTotalInStoreCurrency,
         decimal Total,
         decimal? TotalInStoreCurrency,
         string CurrencyCode,
         string StoreCurrencyCode,
         decimal? PricingExchangeRate,
-        string? Email);
+        string? Email)
+    {
+        public DashboardInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { Total = Total - cards.Paid, TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency };
+        }
+    }
 
-    private const int MaxOrdersExportRows = 50_000;
+    /// <summary>
+    /// The largest number of orders in one export.
+    /// </summary>
+    internal int MaxOrdersExportRows { get; init; } = 50_000;
 
     /// <inheritdoc />
     public async Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
@@ -1993,20 +2159,26 @@ public class ReportingService(
                     && i.DateCreated >= start
                     && i.DateCreated <= toDateEndOfDay)
                 .OrderBy(i => i.DateCreated)
-                .Take(MaxOrdersExportRows)
+                .Take(MaxOrdersExportRows + 1)
                 .Select(i => new
                 {
                     i.Id,
                     i.InvoiceNumber,
                     i.DateCreated,
                     BillingName = i.BillingAddress.Name,
+                    i.PricesIncludeTax,
                     i.SubTotal,
+                    i.Discount,
+                    i.AdjustedSubTotal,
+                    i.PaymentFee,
                     i.Tax,
                     i.Total,
                     i.CurrencyCode,
                     i.StoreCurrencyCode,
                     i.PricingExchangeRate,
                     i.SubTotalInStoreCurrency,
+                    i.DiscountInStoreCurrency,
+                    i.PaymentFeeInStoreCurrency,
                     i.TaxInStoreCurrency,
                     i.TotalInStoreCurrency
                 })
@@ -2015,6 +2187,11 @@ public class ReportingService(
             if (invoices.Count == 0)
             {
                 return [];
+            }
+
+            if (invoices.Count > MaxOrdersExportRows)
+            {
+                throw new OrderExportTooLargeException(MaxOrdersExportRows);
             }
 
             var invoiceIds = invoices.Select(i => i.Id).ToList();
@@ -2062,6 +2239,31 @@ public class ReportingService(
                 }
             }
 
+            // The amounts to show can only be found from the lines when tax was taken out of the prices, for example for an
+            // exempt buyer, or when the delivery is priced on another basis than the products
+            var shownByInvoice = new Dictionary<Guid, (ShownLinePrices Prices, ShownInvoiceCharges Charges)>();
+            foreach (var chunk in invoices
+                .Where(i => (i.PricesIncludeTax && i.AdjustedSubTotal != i.SubTotal - i.Discount) ||
+                            i.Total != i.SubTotal - i.Discount + (i.PaymentFee ?? 0m) + (i.PricesIncludeTax ? 0m : i.Tax) +
+                            (ordersByInvoice.GetValueOrDefault(i.Id)?.Sum(o => o.ShippingCost) ?? 0m))
+                .Select(i => i.Id)
+                .Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var chunkInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.LineItems)
+                    .AsSplitQuery()
+                    .Where(i => chunkIds.Contains(i.Id))
+                    .ToListAsync(cancellationToken);
+                foreach (var chunkInvoice in chunkInvoices)
+                {
+                    var prices = ShownLinePrices.For(chunkInvoice, currencyService);
+                    shownByInvoice[chunkInvoice.Id] = (prices, ShownInvoiceCharges.For(chunkInvoice, prices, currencyService));
+                }
+            }
+
             List<OrderExportItemDto> result = new(invoices.Count);
 
             foreach (var invoice in invoices)
@@ -2098,21 +2300,38 @@ public class ReportingService(
                     ? null
                     : orderShippingInStoreCurrency.Sum(amount => amount!.Value);
 
+                var (shownPrices, shownCharges) = shownByInvoice.GetValueOrDefault(invoice.Id);
+                var subTotal = shownPrices?.SubTotal ?? invoice.SubTotal;
+                var discount = shownPrices?.Discount ?? invoice.Discount;
+                var shipping = shownCharges?.Shipping ?? shippingTotal;
+                var paymentFee = shownCharges?.PaymentFee ?? invoice.PaymentFee ?? 0m;
+                var adjustmentsAfterTax = shownCharges?.AdjustmentsAfterTax ?? 0m;
+                decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) => shown == stored
+                    ? storedInStoreCurrency
+                    : ResolveInvoiceStoreAmount(invoice.CurrencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate, null, shown);
+
                 result.Add(new OrderExportItemDto
                 {
                     InvoiceNumber = invoice.InvoiceNumber,
                     InvoiceDate = invoice.DateCreated,
                     PaymentStatus = paymentDetails.StatusDisplay,
                     BillingName = invoice.BillingName ?? string.Empty,
-                    SubTotal = invoice.SubTotal,
+                    PricesIncludeTax = invoice.PricesIncludeTax,
+                    SubTotal = subTotal,
+                    Discount = discount,
+                    PaymentFee = paymentFee,
                     Tax = invoice.Tax,
-                    Shipping = shippingTotal,
+                    Shipping = shipping,
+                    AdjustmentsAfterTax = adjustmentsAfterTax,
                     Total = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     StoreCurrencyCode = invoice.StoreCurrencyCode,
-                    SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
+                    SubTotalInStoreCurrency = ToStoreCurrency(subTotal, invoice.SubTotal, invoice.SubTotalInStoreCurrency),
+                    DiscountInStoreCurrency = ToStoreCurrency(discount, invoice.Discount, invoice.DiscountInStoreCurrency),
+                    PaymentFeeInStoreCurrency = ToStoreCurrency(paymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
                     TaxInStoreCurrency = invoice.TaxInStoreCurrency,
-                    ShippingInStoreCurrency = shippingTotalInStoreCurrency,
+                    ShippingInStoreCurrency = ToStoreCurrency(shipping, shippingTotal, shippingTotalInStoreCurrency),
+                    AdjustmentsAfterTaxInStoreCurrency = ToStoreCurrency(adjustmentsAfterTax, 0m, null),
                     TotalInStoreCurrency = invoice.TotalInStoreCurrency
                 });
             }
@@ -2227,22 +2446,6 @@ public class ReportingService(
             sourceCurrencies,
             reportingCurrencyCode,
             cancellationToken);
-
-    private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
-    {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
-            paymentStatus.TotalChargedBack > 0m)
-        {
-            return true;
-        }
-
-        if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoiceTotal)
-        {
-            return true;
-        }
-
-        return paymentStatus.BalanceDue <= 0m;
-    }
 
     private static bool TryReadExtendedDecimal(
         Dictionary<string, object>? extendedData,

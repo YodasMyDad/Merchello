@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Auditing.Services;
 using Merchello.Core.Checkout.Services;
+using Merchello.Core.Data.Handlers;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.DraftOrders.Services;
@@ -24,13 +25,16 @@ internal static partial class MerchelloBuilderExtensions
 {
     internal static IUmbracoBuilder AddMerchelloBackgroundJobs(this IUmbracoBuilder builder)
     {
+        builder.Services.AddHostedService<StartupRecoveryJob>();
         builder.Services.AddHostedService<ExchangeRateRefreshJob>();
+        builder.Services.AddHostedService<Core.Tax.Services.TaxTransactionRetryJob>();
         builder.Services.AddHostedService<DiscountStatusJob>();
         builder.Services.AddHostedService<UpsellStatusJob>();
         builder.Services.AddHostedService<OutboundDeliveryJob>();
         builder.Services.AddHostedService<UcpSigningKeyRotationJob>();
         builder.Services.AddHostedService<InvoiceReminderJob>();
         builder.Services.AddHostedService<UnpaidInvoiceExpirationJob>();
+        builder.Services.AddHostedService<UnfinishedOrderJob>();
         builder.Services.AddHostedService<AbandonedCheckoutDetectionJob>();
         builder.Services.AddHostedService<BasketCleanupJob>();
         builder.Services.AddHostedService<FulfilmentRetryJob>();

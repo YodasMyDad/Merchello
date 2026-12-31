@@ -54,6 +54,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
       window.addEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
       window.addEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
       window.addEventListener("merchello:store-changed", this.#onStoreChanged);
+      window.addEventListener("merchello:store-switch-finished", this.#onStoreSwitchFinished);
     }
   }
 
@@ -66,6 +67,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     window.removeEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
     window.removeEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
     window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
+    window.removeEventListener("merchello:store-switch-finished", this.#onStoreSwitchFinished);
   }
 
   #onKeydown = (e: KeyboardEvent): void => {
@@ -97,6 +99,12 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     // Store switcher already confirmed discarding unsaved edits via merchello:before-store-change;
     // allow its immediate detail-route exit navigation without popping a second discard modal.
     this.allowNextNavigation();
+  };
+
+  #onStoreSwitchFinished = (): void => {
+    // A page that stays open, such as Store Settings, asks again about the edits made after the switch.
+    this.#allowNavigateAway = false;
+    this.#allowResetScheduled = false;
   };
 
   #onWillChangeState = async (e: CustomEvent<{ url?: string | URL }>): Promise<void> => {

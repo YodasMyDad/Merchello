@@ -123,6 +123,7 @@ public interface IReportingService
     /// <param name="toDate">End date (inclusive).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>List of order export items for CSV generation.</returns>
+    /// <exception cref="Models.OrderExportTooLargeException">The range holds more orders than one export can.</exception>
     Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
         DateTime fromDate,
         DateTime toDate,

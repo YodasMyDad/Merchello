@@ -21,13 +21,20 @@ public class FrankfurterExchangeRateProvider(
     private readonly HttpClient _httpClient = httpClientFactory.CreateClient(HttpClientName);
     private volatile string _baseUrl = DefaultBaseUrl;
 
+    private static readonly string[] EcbSupportedCurrencies =
+    [
+        "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD",
+        "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK",
+        "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR"
+    ];
+
     public ExchangeRateProviderMetadata Metadata => new(
         Alias: "frankfurter",
         DisplayName: "Frankfurter (ECB Rates)",
         Icon: "icon-globe",
         Description: "Free exchange rates from the European Central Bank via frankfurter.dev",
         SupportsHistoricalRates: true,
-        SupportedCurrencies: []);
+        SupportedCurrencies: EcbSupportedCurrencies);
 
     public ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default)
@@ -137,17 +144,18 @@ public class FrankfurterExchangeRateProvider(
             return new ExchangeRateResult(false, "", new(), DateTime.UtcNow, "Base currency is required.");
         }
 
+        var normalizedBase = baseCurrency.Trim().ToUpperInvariant();
         try
         {
             using var response = await _httpClient.GetAsync(
-                $"{_baseUrl}/latest?base={Uri.EscapeDataString(baseCurrency.ToUpperInvariant())}",
+                $"{_baseUrl}/latest?base={Uri.EscapeDataString(normalizedBase)}",
                 cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
                 return new ExchangeRateResult(
                     false,
-                    baseCurrency.ToUpperInvariant(),
+                    normalizedBase,
                     new(),
                     DateTime.UtcNow,
                     $"API returned {response.StatusCode}");
@@ -156,7 +164,7 @@ public class FrankfurterExchangeRateProvider(
             var data = await response.Content.ReadFromJsonAsync<FrankfurterResponse>(cancellationToken: cancellationToken);
             if (data?.Rates == null || string.IsNullOrWhiteSpace(data.Base))
             {
-                return new ExchangeRateResult(false, baseCurrency.ToUpperInvariant(), new(), DateTime.UtcNow, "Invalid response.");
+                return new ExchangeRateResult(false, normalizedBase, new(), DateTime.UtcNow, "Invalid response.");
             }
 
             var timestampUtc = DateTime.UtcNow;
@@ -204,15 +212,17 @@ public class FrankfurterExchangeRateProvider(
             return null;
         }
 
-        if (string.Equals(fromCurrency, toCurrency, StringComparison.OrdinalIgnoreCase))
+        var normalizedFrom = fromCurrency.Trim().ToUpperInvariant();
+        var normalizedTo = toCurrency.Trim().ToUpperInvariant();
+        if (string.Equals(normalizedFrom, normalizedTo, StringComparison.OrdinalIgnoreCase))
         {
             return 1m;
         }
 
         try
         {
-            var from = Uri.EscapeDataString(fromCurrency.ToUpperInvariant());
-            var to = Uri.EscapeDataString(toCurrency.ToUpperInvariant());
+            var from = Uri.EscapeDataString(normalizedFrom);
+            var to = Uri.EscapeDataString(normalizedTo);
             using var response = await _httpClient.GetAsync($"{_baseUrl}/latest?base={from}&symbols={to}", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -227,7 +237,7 @@ public class FrankfurterExchangeRateProvider(
 
             foreach (var kvp in data.Rates)
             {
-                if (string.Equals(kvp.Key, toCurrency, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(kvp.Key, normalizedTo, StringComparison.OrdinalIgnoreCase))
                 {
                     return kvp.Value > 0m ? kvp.Value : null;
                 }

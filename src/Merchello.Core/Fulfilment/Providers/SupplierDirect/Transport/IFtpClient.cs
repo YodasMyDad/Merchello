@@ -20,7 +20,8 @@ public interface IFtpClient : IAsyncDisposable
     /// <param name="content">File content as bytes.</param>
     /// <param name="overwrite">Whether to overwrite if file exists.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>True if upload succeeded, false if skipped (file exists and overwrite is false).</returns>
+    /// <returns>True if the whole file has its final name, false if skipped (file exists and overwrite is false).</returns>
+    /// <exception cref="FileNotDeliveredException">The upload failed and it is certain that there is no file.</exception>
     Task<bool> UploadFileAsync(
         string remotePath,
         byte[] content,
@@ -34,6 +35,13 @@ public interface IFtpClient : IAsyncDisposable
     /// <param name="ct">Cancellation token.</param>
     /// <returns>True if the file exists.</returns>
     Task<bool> FileExistsAsync(string remotePath, CancellationToken ct = default);
+
+    /// <summary>
+    /// Compares the file at the remote path with the contents it should have. A client that does not implement this cannot
+    /// tell whether a file that exists is the right one.
+    /// </summary>
+    async Task<RemoteFileState> CompareFileAsync(string remotePath, byte[] content, CancellationToken ct = default) =>
+        await FileExistsAsync(remotePath, ct) ? RemoteFileState.Unknown : RemoteFileState.Missing;
 
     /// <summary>
     /// Disconnects from the remote server.

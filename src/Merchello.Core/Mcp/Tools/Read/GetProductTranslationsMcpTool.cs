@@ -28,6 +28,11 @@ public class GetProductTranslationsMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var productRootId = McpToolJsonHelper.GetOptionalGuid(arguments, "productRootId");
         if (!productRootId.HasValue)
         {

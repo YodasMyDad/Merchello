@@ -14,6 +14,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings, refreshStoreSettings } from "@api/store-settings.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCountryRegionDisplay } from "@shared/utils/country-presets.js";
 import { getProvidersViewHref } from "@shared/utils/navigation.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
 import type {
@@ -243,7 +244,15 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       return;
     }
 
-    await MerchelloApi.switchStoreMode("simple");
+    const switchResult = await MerchelloApi.switchStoreMode("simple");
+    if (switchResult.error && this.#isConnected) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_setupFailed", "Setup failed"),
+          message: switchResult.error.message,
+        },
+      });
+    }
     await refreshStoreSettings();
     await this._loadData();
   }
@@ -264,7 +273,14 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     }
   }
 
+  private _formatOptionDeleteLabel(option: ShippingOptionDto): string {
+    const name = option.name || localizeTerm(this, "merchelloWarehouses_unnamed", "Unnamed");
+    const details = [this._formatDeliveryWindow(option), option.destinationSummary].filter(Boolean).join(" · ");
+    return details ? `${name} (${details})` : name;
+  }
+
   private async _deleteShippingOption(option: ShippingOptionDto): Promise<void> {
+    const deleteLabel = this._formatOptionDeleteLabel(option);
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: localizeTerm(this, "merchelloShipping_deleteRateHeadline", "Delete Shipping Rate"),
@@ -272,7 +288,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
           this,
           "merchelloShipping_deleteRateConfirm",
           'Delete "%0%" and all of its configured destination rates and rules.',
-          option.name ?? "",
+          deleteLabel,
         ),
         confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
@@ -326,13 +342,20 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     }
   }
 
+  private _getCountryNameMap(): Map<string, string> {
+    return new Map(this._countries.map((c) => [c.code.toUpperCase(), c.name]));
+  }
+
   private async _deleteRegion(region: ServiceRegionDto): Promise<void> {
     if (!this._location) return;
 
-    const label =
-      region.countryCode === "*"
-        ? localizeTerm(this, "merchelloShipping_worldwide", "Worldwide")
-        : (region.regionDisplay || region.countryCode);
+    const label = formatCountryRegionDisplay(
+      region.countryCode,
+      region.regionCode,
+      this._getCountryNameMap(),
+      localizeTerm(this, "merchelloShipping_worldwide", "Worldwide"),
+      region.regionDisplay,
+    );
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: localizeTerm(this, "merchelloShipping_removeDestinationHeadline", "Remove Shipping Destination"),
@@ -463,6 +486,15 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     this._addressForm = {
       ...this._addressForm,
       [field]: value || null,
+    };
+  }
+
+  private _handleDispatchCountryChange(countryCode: string): void {
+    const matched = this._countries.find((c) => c.code === countryCode);
+    this._addressForm = {
+      ...this._addressForm,
+      countryCode: countryCode || null,
+      country: matched?.name ?? null,
     };
   }
 
@@ -648,62 +680,85 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                       : nothing}
                   </uui-table-head>
                   ${this._shippingOptions.map(
-                    (opt) => html`
-                      <uui-table-row>
-                        <uui-table-cell>
-                          <div class="option-name-cell">
-                            <strong>${opt.name}</strong>
-                            ${opt.isNextDay
-                              ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloShipping_nextDay", "Next Day")}</uui-tag>`
-                              : nothing}
-                          </div>
-                        </uui-table-cell>
-                        <uui-table-cell>${this._formatDeliveryWindow(opt)}</uui-table-cell>
-                        <uui-table-cell>
-                          ${opt.fixedCost === 0
-                            ? html`<uui-tag color="positive" look="secondary">${localizeTerm(this, "merchelloShipping_free", "Free")}</uui-tag>`
-                            : opt.fixedCost != null
-                              ? formatCurrency(opt.fixedCost)
-                              : localizeTerm(this, "merchelloShipping_regional", "Regional")}
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <span class="meta-text">
-                            ${opt.costCount === 1
-                              ? localizeTerm(this, "merchelloShipping_rateCountSingular", "%0% rate", opt.costCount)
-                              : localizeTerm(this, "merchelloShipping_rateCountPlural", "%0% rates", opt.costCount)} ·
-                            ${opt.weightTierCount === 1
-                              ? localizeTerm(this, "merchelloShipping_tierCountSingular", "%0% tier", opt.weightTierCount)
-                              : localizeTerm(this, "merchelloShipping_tierCountPlural", "%0% tiers", opt.weightTierCount)} ·
-                            ${opt.exclusionCount === 1
-                              ? localizeTerm(this, "merchelloShipping_exclusionCountSingular", "%0% exclusion", opt.exclusionCount)
-                              : localizeTerm(this, "merchelloShipping_exclusionCountPlural", "%0% exclusions", opt.exclusionCount)}
-                          </span>
-                        </uui-table-cell>
-                        ${canWriteSettings
-                          ? html`
-                              <uui-table-cell class="actions-col">
-                                <div class="row-actions">
-                                  <uui-button
-                                    look="secondary"
-                                    compact
-                                    label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", opt.name ?? "")}
-                                    @click=${() => this._openShippingOptionModal(opt)}>
-                                    ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                                  </uui-button>
-                                  <uui-button
-                                    look="secondary"
-                                    color="danger"
-                                    compact
-                                    label=${localizeTerm(this, "merchelloShipping_deleteNamedItem", "Delete %0%", opt.name ?? "")}
-                                    @click=${() => this._deleteShippingOption(opt)}>
-                                    <uui-icon name="icon-trash"></uui-icon>
-                                  </uui-button>
-                                </div>
-                              </uui-table-cell>
-                            `
-                          : nothing}
-                      </uui-table-row>
-                    `,
+                    (opt) => {
+                      const totalTiers =
+                        opt.weightTierCount + (opt.priceTierCount ?? 0) + (opt.quantityTierCount ?? 0);
+                      const postcodeRuleCount = opt.postcodeRuleCount ?? 0;
+                      return html`
+                        <uui-table-row>
+                          <uui-table-cell>
+                            <div class="option-name-stack">
+                              <div class="option-name-cell">
+                                <strong>${opt.name}</strong>
+                                ${opt.isNextDay
+                                  ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloShipping_nextDay", "Next Day")}</uui-tag>`
+                                  : nothing}
+                                ${!opt.isEnabled
+                                  ? html`<uui-tag color="default" look="secondary">${localizeTerm(this, "merchelloCommon_disabled", "Disabled")}</uui-tag>`
+                                  : nothing}
+                              </div>
+                              ${opt.destinationSummary
+                                ? html`<span class="option-summary">${opt.destinationSummary}</span>`
+                                : nothing}
+                            </div>
+                          </uui-table-cell>
+                          <uui-table-cell>${this._formatDeliveryWindow(opt)}</uui-table-cell>
+                          <uui-table-cell>
+                            ${opt.usesLiveRates
+                              ? html`<uui-tag color="default" look="secondary">${localizeTerm(this, "merchelloWarehouses_liveRates", "Live Rates")}</uui-tag>`
+                              : opt.fixedCost === 0
+                                ? html`<uui-tag color="positive" look="secondary">${opt.costCount > 0
+                                    ? localizeTerm(this, "merchelloShipping_freeFallback", "Free fallback")
+                                    : localizeTerm(this, "merchelloShipping_free", "Free")}</uui-tag>`
+                                : opt.fixedCost != null
+                                  ? formatCurrency(opt.fixedCost)
+                                  : html`<span class="meta-text">${localizeTerm(this, "merchelloShipping_regionalNoFallback", "Regional (no fallback)")}</span>`}
+                          </uui-table-cell>
+                          <uui-table-cell>
+                            <span class="meta-text">
+                              ${opt.costCount === 1
+                                ? localizeTerm(this, "merchelloShipping_rateCountSingular", "%0% rate", opt.costCount)
+                                : localizeTerm(this, "merchelloShipping_rateCountPlural", "%0% rates", opt.costCount)} ·
+                              ${totalTiers === 1
+                                ? localizeTerm(this, "merchelloShipping_tierCountSingular", "%0% tier", totalTiers)
+                                : localizeTerm(this, "merchelloShipping_tierCountPlural", "%0% tiers", totalTiers)}${postcodeRuleCount > 0
+                                ? ` · ${
+                                    postcodeRuleCount === 1
+                                      ? localizeTerm(this, "merchelloShipping_postcodeRuleCountSingular", "%0% postcode rule", postcodeRuleCount)
+                                      : localizeTerm(this, "merchelloShipping_postcodeRuleCountPlural", "%0% postcode rules", postcodeRuleCount)
+                                  }`
+                                : ""} ·
+                              ${opt.exclusionCount === 1
+                                ? localizeTerm(this, "merchelloShipping_exclusionCountSingular", "%0% exclusion", opt.exclusionCount)
+                                : localizeTerm(this, "merchelloShipping_exclusionCountPlural", "%0% exclusions", opt.exclusionCount)}
+                            </span>
+                          </uui-table-cell>
+                          ${canWriteSettings
+                            ? html`
+                                <uui-table-cell class="actions-col">
+                                  <div class="row-actions">
+                                    <uui-button
+                                      look="secondary"
+                                      compact
+                                      label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", this._formatOptionDeleteLabel(opt))}
+                                      @click=${() => this._openShippingOptionModal(opt)}>
+                                      ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                    </uui-button>
+                                    <uui-button
+                                      look="secondary"
+                                      color="danger"
+                                      compact
+                                      label=${localizeTerm(this, "merchelloShipping_deleteNamedItem", "Delete %0%", this._formatOptionDeleteLabel(opt))}
+                                      @click=${() => this._deleteShippingOption(opt)}>
+                                      <uui-icon name="icon-trash"></uui-icon>
+                                    </uui-button>
+                                  </div>
+                                </uui-table-cell>
+                              `
+                            : nothing}
+                        </uui-table-row>
+                      `;
+                    },
                   )}
                 </uui-table>
               </div>
@@ -743,15 +798,18 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                       ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                       : nothing}
                   </uui-table-head>
-                  ${regions.map(
-                    (region) => html`
+                  ${regions.map((region) => {
+                    const displayLabel = formatCountryRegionDisplay(
+                      region.countryCode,
+                      region.regionCode,
+                      this._getCountryNameMap(),
+                      localizeTerm(this, "merchelloShipping_worldwideAllCountries", "Worldwide (All Countries)"),
+                      region.regionDisplay,
+                    );
+                    return html`
                       <uui-table-row>
                         <uui-table-cell>
-                          <strong>
-                            ${region.countryCode === "*"
-                              ? localizeTerm(this, "merchelloShipping_worldwideAllCountries", "Worldwide (All Countries)")
-                              : (region.regionDisplay || region.countryCode)}
-                          </strong>
+                          <strong>${displayLabel}</strong>
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-tag color=${region.isExcluded ? "danger" : "positive"} look="secondary">
@@ -767,7 +825,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                                   <uui-button
                                     look="secondary"
                                     compact
-                                    label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", region.regionDisplay || region.countryCode)}
+                                    label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", displayLabel)}
                                     @click=${() => this._openRegionModal(region)}>
                                     ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                                   </uui-button>
@@ -775,7 +833,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                                     look="secondary"
                                     color="danger"
                                     compact
-                                    label=${localizeTerm(this, "merchelloShipping_removeNamedItem", "Remove %0%", region.regionDisplay || region.countryCode)}
+                                    label=${localizeTerm(this, "merchelloShipping_removeNamedItem", "Remove %0%", displayLabel)}
                                     @click=${() => this._deleteRegion(region)}>
                                     <uui-icon name="icon-trash"></uui-icon>
                                   </uui-button>
@@ -784,8 +842,8 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                             `
                           : nothing}
                       </uui-table-row>
-                    `,
-                  )}
+                    `;
+                  })}
                 </uui-table>
               </div>
             `}
@@ -861,7 +919,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
               label=${localizeTerm(this, "merchelloShipping_dispatchCountry", "Dispatch Country")}
               .options=${this._getCountryOptions()}
               ?disabled=${!canWriteSettings}
-              @change=${(e: Event) => this._updateAddressField("countryCode", (e.target as HTMLSelectElement).value)}>
+              @change=${(e: Event) => this._handleDispatchCountryChange((e.target as HTMLSelectElement).value)}>
             </uui-select>
           </div>
         </umb-property-layout>
@@ -990,11 +1048,22 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       overflow-x: auto;
     }
 
+    .option-name-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
     .option-name-cell {
       display: inline-flex;
       align-items: center;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+
+    .option-summary {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
     }
 
     .actions-col {

@@ -1,10 +1,14 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -14,8 +18,22 @@ namespace Merchello.Controllers;
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class LocalizationApiController(
-    ICatalogLocalizationService catalogLocalizationService) : MerchelloApiControllerBase
+    ICatalogLocalizationService catalogLocalizationService,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    /// <summary>Collections and filters are shared by every store, so their translations are too.</summary>
+    private Task<bool> CanMutateGlobalCatalogAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
+
     /// <summary>
     /// Returns Umbraco's configured languages for the Merchello.Condition.MultiLanguage manifest condition.
     /// </summary>
@@ -79,12 +97,18 @@ public class LocalizationApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<SimpleEntityTranslationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SaveCollectionTranslation(
         Guid collectionId,
         string culture,
         [FromBody] SimpleEntityTranslationDto dto,
         CancellationToken ct = default)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         dto.EntityId = collectionId;
         dto.Culture = culture;
         var result = await catalogLocalizationService.SaveCollectionTranslationAsync(dto, ct);
@@ -109,12 +133,18 @@ public class LocalizationApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<SimpleEntityTranslationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SaveFilterTranslation(
         Guid filterId,
         string culture,
         [FromBody] SimpleEntityTranslationDto dto,
         CancellationToken ct = default)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         dto.EntityId = filterId;
         dto.Culture = culture;
         var result = await catalogLocalizationService.SaveFilterTranslationAsync(dto, ct);

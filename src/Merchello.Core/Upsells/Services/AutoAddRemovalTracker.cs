@@ -1,7 +1,6 @@
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.BasketNotifications;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Upsells.Models;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -27,14 +26,8 @@ public class AutoAddRemovalTracker(
             var lineItem = notification.Item;
 
             // Only track removals of auto-added items
-            if (!lineItem.ExtendedData.TryGetValue(
-                    Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj))
-                return;
-
-            if (!Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var ruleId))
-                return;
-
-            if (!lineItem.ProductId.HasValue)
+            var ruleId = AutoAddedUnits.GetRuleId(lineItem);
+            if (ruleId == Guid.Empty || !lineItem.ProductId.HasValue)
                 return;
 
             await checkoutSessionService.TrackRemovedAutoAddAsync(

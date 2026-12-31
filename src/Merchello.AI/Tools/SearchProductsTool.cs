@@ -53,20 +53,14 @@ public sealed class SearchProductsTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        var stockFilter = ProductStockStatusFilter.All;
-        if (!string.IsNullOrWhiteSpace(args.StockStatus)
-            && !Enum.TryParse(args.StockStatus, ignoreCase: true, out stockFilter))
+        if (!MerchelloAIToolResults.TryParseFilter<ProductStockStatusFilter>(args.StockStatus, "stockStatus", out var stockFilter, out var stockStatusError))
         {
-            return MerchelloAIToolResults.InvalidArgument(
-                $"Invalid stockStatus '{args.StockStatus}'. Valid values: All, InStock, LowStock, OutOfStock.");
+            return stockStatusError;
         }
 
-        var availabilityFilter = ProductAvailabilityFilter.All;
-        if (!string.IsNullOrWhiteSpace(args.Availability)
-            && !Enum.TryParse(args.Availability, ignoreCase: true, out availabilityFilter))
+        if (!MerchelloAIToolResults.TryParseFilter<ProductAvailabilityFilter>(args.Availability, "availability", out var availabilityFilter, out var availabilityError))
         {
-            return MerchelloAIToolResults.InvalidArgument(
-                $"Invalid availability '{args.Availability}'. Valid values: All, Available, Unavailable.");
+            return availabilityError;
         }
 
         var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
@@ -80,8 +74,8 @@ public sealed class SearchProductsTool(
             new ProductQueryParameters
             {
                 Search = args.Search,
-                StockStatusFilter = stockFilter,
-                AvailabilityFilter = availabilityFilter,
+                StockStatusFilter = stockFilter ?? ProductStockStatusFilter.All,
+                AvailabilityFilter = availabilityFilter ?? ProductAvailabilityFilter.All,
                 MinPrice = args.MinPrice,
                 MaxPrice = args.MaxPrice,
                 LowStockThreshold = runtime.Merchello.LowStockThreshold,

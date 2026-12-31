@@ -40,6 +40,9 @@ public static class DataSyncTargetSchema
         new() { Key = "VariantBarcode", Label = "Variant Barcode / GTIN", Group = "Pricing & SKU", MaxLength = 150 },
         new() { Key = "VariantPrice", Label = "Variant Price", Group = "Pricing & SKU", DataType = "decimal" },
         new() { Key = "VariantCompareAtPrice", Label = "Compare At Price", Group = "Pricing & SKU", DataType = "decimal" },
+        new() { Key = "SalePrice", Label = "Timed Sale Price", Group = "Pricing & SKU", DataType = "decimal", Description = "The price during a sale with a start or end date." },
+        new() { Key = "SaleStartUtc", Label = "Sale Start (UTC)", Group = "Pricing & SKU", DataType = "datetime" },
+        new() { Key = "SaleEndUtc", Label = "Sale End (UTC)", Group = "Pricing & SKU", DataType = "datetime" },
         new() { Key = "CostPerItem", Label = "Cost Per Item (COGS)", Group = "Pricing & SKU", DataType = "decimal" },
         new() { Key = "VariantTaxCode", Label = "Tax Group / Code", Group = "Tax" },
         new() { Key = "VariantTaxable", Label = "Taxable", Group = "Tax", DataType = "bool" },
@@ -65,6 +68,10 @@ public static class DataSyncTargetSchema
         new() { Key = "GoogleProductCategory", Label = "Google Shopping Category", Group = "SEO & Feeds", MaxLength = 1000 },
         new() { Key = "GoogleCondition", Label = "Google Shopping Condition", Group = "SEO & Feeds", MaxLength = 20 },
 
+        new() { Key = "ProductId", Label = "Merchello Product ID", Group = "Identity", Description = "Written by Merchello exports. Finds the product when the handle is not unique or has changed." },
+        new() { Key = "VariantId", Label = "Merchello Variant ID", Group = "Identity", Description = "Written by Merchello exports. Finds the variant when it has no SKU or the SKU is edited." },
+        new() { Key = "ExportedOnHand", Label = "On Hand At Export", Group = "Inventory & Shipping", DataType = "int", Description = "Written by Merchello exports. Used to notice stock that was sold after the export." },
+
         new() { Key = "ExtendedAddonOptionsJson", Label = "Merchello Add-on Options JSON", Group = "Merchello Extended", DataType = "json" },
         new() { Key = "ExtendedOptionTypeMapJson", Label = "Merchello Option Type Map JSON", Group = "Merchello Extended", DataType = "json" },
         new() { Key = "ExtendedRootExtendedDataJson", Label = "Merchello Extended Data JSON", Group = "Merchello Extended", DataType = "json" }
@@ -75,6 +82,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Handle", Label = "Product Handle", Group = "Identity" },
         new() { Key = "Sku", Label = "Variant SKU", Group = "Identity", Required = true, MaxLength = 150 },
         new() { Key = "Title", Label = "Product Title", Group = "Identity" },
+        new() { Key = "VariantId", Label = "Merchello Variant ID", Group = "Identity", Description = "Written by Merchello exports. Used when the SKU in the row is still the SKU of this variant." },
+        new() { Key = "WarehouseId", Label = "Merchello Warehouse ID", Group = "Identity", Description = "Written by Merchello exports. Used when the location in the row is still the name of this warehouse." },
         new() { Key = "Option1Value", Label = "Option 1 Value", Group = "Identity" },
         new() { Key = "Option2Value", Label = "Option 2 Value", Group = "Identity" },
         new() { Key = "Option3Value", Label = "Option 3 Value", Group = "Identity" },
@@ -82,6 +91,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Available", Label = "Available Quantity", Group = "Stock", DataType = "int" },
         new() { Key = "OnHand", Label = "On Hand Quantity", Group = "Stock", DataType = "int" },
         new() { Key = "Committed", Label = "Committed Quantity", Group = "Stock", DataType = "int" },
+        new() { Key = "Tracked", Label = "Track Stock", Group = "Stock", DataType = "bool", Description = "TRUE or FALSE. Leave blank to keep the current setting." },
+        new() { Key = "ExportedOnHand", Label = "On Hand At Export", Group = "Stock", DataType = "int", Description = "Written by Merchello exports. Used to recognise figures you did not edit, so units sold since the export are not put back." },
         new() { Key = "HsCode", Label = "HS Code", Group = "Customs", MaxLength = 10 },
         new() { Key = "CountryOfOrigin", Label = "Country of Origin", Group = "Customs", MaxLength = 10 },
         new() { Key = "PackedLength", Label = "Packed Length", Group = "Dimensions", DataType = "decimal" },
@@ -142,6 +153,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Subtotal", Label = "Subtotal", Group = "Financials", DataType = "decimal" },
         new() { Key = "Shipping", Label = "Shipping", Group = "Financials", DataType = "decimal" },
         new() { Key = "Taxes", Label = "Taxes", Group = "Financials", DataType = "decimal" },
+        new() { Key = "TaxesIncluded", Label = "Taxes Included", Group = "Financials", DataType = "bool", Description = "Yes when the prices of the order include the taxes, no when these come on top. Without this column, the totals of each order decide." },
+        new() { Key = "ShippingTaxesIncluded", Label = "Shipping Taxes Included", Group = "Financials", DataType = "bool", Description = "The same for the shipping cost. Without this column, it follows Taxes Included." },
         new() { Key = "Duties", Label = "Duties", Group = "Financials", DataType = "decimal" },
         new() { Key = "Total", Label = "Total", Group = "Financials", DataType = "decimal" },
         new() { Key = "DiscountCode", Label = "Discount Code", Group = "Financials" },
@@ -193,6 +206,7 @@ public static class DataSyncTargetSchema
 
     public static IReadOnlyList<DataSyncTargetFieldDto> ShippingFields { get; } =
     [
+        new() { Key = "OptionKey", Label = "Option Key / ID", Group = "Shipping Method", MaxLength = 100, Description = "Optional unique key or Merchello shipping option ID to disambiguate multiple options sharing the same customer-facing name." },
         new() { Key = "OptionName", Label = "Shipping Option Name", Group = "Shipping Method", Required = true, MaxLength = 200, Description = "Customer-facing shipping option name (e.g. Standard Shipping, Free UK Delivery)." },
         new() { Key = "Location", Label = "Warehouse / Location", Group = "Shipping Method", MaxLength = 200, Description = "Source fulfilment location or Merchello warehouse name." },
         new() { Key = "ProfileName", Label = "Shipping Profile", Group = "Shipping Method", MaxLength = 200, Description = "Optional source shipping profile (e.g. Shopify General profile)." },
@@ -201,10 +215,12 @@ public static class DataSyncTargetSchema
         new() { Key = "RegionCode", Label = "State / Province Code", Group = "Destination", MaxLength = 20, Description = "Optional state/province code (e.g. CA, NY); leave blank for whole country." },
         new() { Key = "RateType", Label = "Rate Type", Group = "Pricing & Conditions", MaxLength = 30, Description = "flat (default), price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated." },
         new() { Key = "Cost", Label = "Rate / Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Rate amount in store currency (0.00 = free shipping), or percentage when Rate Mode is percent." },
+        new() { Key = "FixedCost", Label = "Fixed Fallback Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Optional fallback cost when no destination rate or tier matches. Leave blank so unlisted countries are ineligible." },
         new() { Key = "Currency", Label = "Currency", Group = "Pricing & Conditions", MaxLength = 3, Description = "ISO 4217 currency code of the rate amount." },
         new() { Key = "RateMode", Label = "Rate Mode", Group = "Pricing & Conditions", MaxLength = 30, Description = "fixed (default), percent (price_tier), or per_item (quantity_tier)." },
         new() { Key = "MinOrderTotal", Label = "Min Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum order subtotal for price_tier rows." },
         new() { Key = "MaxOrderTotal", Label = "Max Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum order subtotal for price_tier rows (blank = unlimited)." },
+        new() { Key = "IncludeTaxInThreshold", Label = "Include Tax In Threshold", Group = "Pricing & Conditions", DataType = "bool", Description = "Whether price_tier thresholds include order tax." },
         new() { Key = "MinWeightKg", Label = "Min Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum parcel weight in kg for weight_tier rows." },
         new() { Key = "MaxWeightKg", Label = "Max Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum parcel weight in kg for weight_tier rows (blank = unlimited)." },
         new() { Key = "MinQuantity", Label = "Min Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Inclusive minimum item quantity for quantity_tier rows." },
@@ -214,7 +230,7 @@ public static class DataSyncTargetSchema
         new() { Key = "IsNextDay", Label = "Next Day Delivery", Group = "Delivery Estimate", DataType = "bool" },
         new() { Key = "IsEnabled", Label = "Enabled", Group = "Shipping Method", DataType = "bool" },
         new() { Key = "ProviderKey", Label = "Shipping Provider", Group = "Shipping Method", MaxLength = 50, Description = "Defaults to flat-rate." },
-        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 100 },
+        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 50 },
         new() { Key = "Description", Label = "Description / Notes", Group = "Shipping Method", MaxLength = 500 }
     ];
 

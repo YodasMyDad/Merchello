@@ -20,6 +20,11 @@ public class SaveAddressesParameters
     public string? Email { get; init; }
 
     /// <summary>
+    /// Whether <see cref="Email"/> is the address of the signed-in member, and not one that somebody typed.
+    /// </summary>
+    public bool IsEmailOfMember { get; init; }
+
+    /// <summary>
     /// The billing address
     /// Optional for partial saves (capture mode).
     /// </summary>

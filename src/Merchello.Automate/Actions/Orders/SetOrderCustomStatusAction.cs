@@ -2,6 +2,7 @@ using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Authorization;
@@ -60,7 +61,8 @@ public sealed class SetOrderCustomStatusAction(
                     OrderId = orderId,
                     CustomOrderStatusId = targetStatusId,
                     CustomOrderStatusAlias = targetAlias,
-                    Reason = string.IsNullOrWhiteSpace(settings.Reason)
+                    // The reason in the notification goes to webhooks. These words are for staff.
+                    StaffReason = string.IsNullOrWhiteSpace(settings.Reason)
                         ? $"Updated by {FormatActorName(context)}"
                         : settings.Reason.Trim(),
                     SyncMappedOrderStatus = settings.SyncMappedOrderStatus
@@ -73,6 +75,13 @@ public sealed class SetOrderCustomStatusAction(
             }
 
             var updatedOrder = result.ResultObject;
+            var stayedOnHold = updatedOrder.IsHeldDespiteCustomStatus();
+            if (stayedOnHold)
+            {
+                context.LogWarning(
+                    $"Order {orderId} is on hold and stays on hold until somebody releases it. Only its custom status changed.");
+            }
+
             context.LogInfo(
                 $"Assigned custom status '{updatedOrder.CustomOrderStatus?.Alias ?? "(none)"}' on order {orderId}.");
 
@@ -82,7 +91,8 @@ public sealed class SetOrderCustomStatusAction(
                 CoreOrderStatus = updatedOrder.Status.ToString(),
                 CustomOrderStatusId = updatedOrder.CustomOrderStatusId,
                 CustomOrderStatusAlias = updatedOrder.CustomOrderStatus?.Alias,
-                CustomOrderStatusName = updatedOrder.CustomOrderStatus?.Name
+                CustomOrderStatusName = updatedOrder.CustomOrderStatus?.Name,
+                OrderStayedOnHold = stayedOnHold
             });
         }, cancellationToken);
     }

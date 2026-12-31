@@ -578,6 +578,110 @@ describe("Payment & Express Adapters", () => {
     stripePaymentAdapter.teardown?.();
   });
 
+  describe("WorldPay device data collection", () => {
+    const sdkUrl = "https://try.access.worldpay.com/access-checkout/v2/checkout.js";
+    let bodies: Array<{ metadata?: Record<string, string> }> = [];
+
+    const startPayment = async (challengeUrl: string): Promise<Promise<{ success: boolean; errorMessage?: string | null }>[]> => {
+      vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+      const script = document.createElement("script");
+      script.src = sdkUrl;
+      document.head.appendChild(script);
+      vi.stubGlobal("Worldpay", {
+        checkout: {
+          init: vi.fn((_opts: unknown, cb: (err: null, checkout: unknown) => void) =>
+            cb(null, {
+              generateSessionState: (gcb: (err: null, state: string) => void) => gcb(null, "session"),
+              clear: vi.fn(),
+            }),
+          ),
+        },
+      });
+      bodies = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          bodies.push(JSON.parse(String(init?.body)));
+          return {
+            ok: true,
+            status: 200,
+            json: async () =>
+              bodies.length === 1
+                ? {
+                    success: false,
+                    status: "requiresAction",
+                    actionRequired: {
+                      type: "3ds_device_data",
+                      challengeUrl,
+                      challengeData: { jwt: "jwt", bin: "400000", continuation: "3dsDeviceData.link.mac" },
+                    },
+                  }
+                : { success: true },
+          };
+        }),
+      );
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      await worldpayPaymentAdapter.render(container, {
+        success: true,
+        providerAlias: "worldpay",
+        methodAlias: "cards",
+        integrationType: IntegrationType.HostedFields,
+        javaScriptSdkUrl: sdkUrl,
+        sdkConfiguration: { merchantId: "merch-1" },
+      });
+      vi.useFakeTimers();
+      return [worldpayPaymentAdapter.submit("inv", { idempotencyKey: "key" })];
+    };
+
+    afterEach(() => {
+      worldpayPaymentAdapter.teardown?.();
+      vi.useRealTimers();
+    });
+
+    it("continues without a collection reference when the issuer never answers", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(9_900);
+      expect(bodies).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect((await payment).success).toBe(true);
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+      expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
+    });
+
+    it("continues without a collection reference when collection fails", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(0);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://ddc.worldpay.test",
+          data: { MessageType: "profile.completed", SessionId: "0_ignored", Status: false },
+        }),
+      );
+
+      expect((await payment).success).toBe(true);
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+    });
+
+    it("never opens an unsafe collection URL", async () => {
+      const [payment] = await startPayment("javascript:alert(1)");
+
+      expect((await payment).success).toBe(true);
+      expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+    });
+
+    it("does not send the payment when the shopper leaves the form during collection", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(0);
+      worldpayPaymentAdapter.teardown?.();
+
+      expect((await payment).success).toBe(false);
+      expect(bodies).toHaveLength(1);
+    });
+  });
+
   it("FE-02: hosted-field adapters and DirectForm forward idempotencyKey (including WorldPay 3DS suffix)", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const okJsonResponse = (body: Record<string, unknown>) => ({
@@ -709,7 +813,7 @@ describe("Payment & Express Adapters", () => {
     expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-bt-3");
     await braintreePaymentAdapter.teardown?.();
 
-    // 4. WorldPay (initial + 3DS follow-up)
+    // 4. WorldPay (initial + 3DS device data + 3DS challenge)
     vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
     const wpSdkUrl = "https://try.access.worldpay.com/access-checkout/v2/checkout.js";
     const wpScript = document.createElement("script");
@@ -736,13 +840,20 @@ describe("Payment & Express Adapters", () => {
             success: false,
             status: "requiresAction",
             actionRequired: {
+              type: "3ds_device_data",
+              challengeUrl: "https://ddc.worldpay.test/collect",
+              challengeData: { jwt: "ddc-jwt", bin: "400000", continuation: "3dsDeviceData.link.mac" },
+            },
+          });
+        }
+        if (wpCall === 2) {
+          return okJsonResponse({
+            success: false,
+            status: "requiresAction",
+            actionRequired: {
               type: "3ds_challenge",
               challengeUrl: "https://challenge.worldpay.test/3ds",
-              challengeData: {
-                jwt: "jwt-token",
-                reference: "ref-123",
-                sessionState: "wp-session-1",
-              },
+              challengeData: { jwt: "jwt-token", reference: "ref-123", continuation: "3dsChallenges.link.mac" },
             },
           });
         }
@@ -762,6 +873,17 @@ describe("Payment & Express Adapters", () => {
     });
     const wpSubmitPromise = worldpayPaymentAdapter.submit("inv-4", { idempotencyKey: "pay-wp-4" });
     await new Promise((r) => setTimeout(r, 10));
+    const ddcForm = document.querySelector<HTMLFormElement>("#worldpay-3ds-ddc-form");
+    expect(ddcForm?.action).toBe("https://ddc.worldpay.test/collect");
+    expect(ddcForm?.querySelector<HTMLInputElement>("[name=Bin]")?.value).toBe("400000");
+    expect(ddcForm?.querySelector<HTMLInputElement>("[name=JWT]")?.value).toBe("ddc-jwt");
+    const profileCompleted = JSON.stringify({ MessageType: "profile.completed", SessionId: "0_session", Status: true });
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://evil.test", data: profileCompleted }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(wpCall).toBe(1);
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://ddc.worldpay.test", data: profileCompleted }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
     const threeDsIframe = document.querySelector<HTMLIFrameElement>("#worldpay-3ds-iframe");
     window.dispatchEvent(
       new MessageEvent("message", {
@@ -772,8 +894,16 @@ describe("Payment & Express Adapters", () => {
     );
     const wpResult = await wpSubmitPromise;
     expect(wpResult.success).toBe(true);
-    expect(capturedBodies[capturedBodies.length - 2]?.idempotencyKey).toBe("pay-wp-4");
-    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-wp-4-3ds");
+    const [wpFirst, wpDevice, wpChallenge] = capturedBodies.slice(-3);
+    expect(wpFirst.idempotencyKey).toBe("pay-wp-4");
+    expect(wpFirst.metadata).not.toHaveProperty("threeDSContinuation");
+    expect(wpDevice.idempotencyKey).toBe("pay-wp-4-3ds-device");
+    expect(wpDevice.metadata).toMatchObject({
+      threeDSContinuation: "3dsDeviceData.link.mac",
+      ddcCollectionReference: "0_session",
+    });
+    expect(wpChallenge.idempotencyKey).toBe("pay-wp-4-3ds");
+    expect(wpChallenge.metadata).toMatchObject({ threeDSContinuation: "3dsChallenges.link.mac" });
     worldpayPaymentAdapter.teardown?.();
 
     // 5. DirectForm via PaymentHost
@@ -782,6 +912,11 @@ describe("Payment & Express Adapters", () => {
     directContainer.id = "direct-form-container";
     document.body.appendChild(directContainer);
     const host = new PaymentHost();
+    const customer = host.getCustomerContext();
+    host.setCallbacks({
+      getVaultSettings: () => ({ savePaymentMethod: false, setAsDefaultMethod: false }),
+      getCustomerContext: () => ({ ...customer, quoteTotal: 112 }),
+    });
     await host.handlePaymentFlow({
       success: true,
       providerAlias: "manual",
@@ -793,6 +928,7 @@ describe("Payment & Express Adapters", () => {
     expect(directSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         idempotencyKey: "pay-direct-5",
+        quoteTotalShown: 112,
       }),
     );
 
@@ -1002,21 +1138,29 @@ describe("Payment & Express Adapters", () => {
       errorMessage?: string;
     }>;
 
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
-    const pp502 = await onApprove({ orderID: "PP-1" });
-    expect(pp502.success).toBe(false);
-    expect(pp502.errorMessage).toContain("502");
-    expect(c4.querySelector("#paypal-errors")?.textContent).toContain("502");
+    const paypalErrors = (): string => c4.querySelector("#paypal-errors")?.textContent?.trim() ?? "";
+    const assign = vi.fn();
+    const endExternalSubmit = vi.fn();
+    vi.stubGlobal("MerchelloPayment", { beginExternalSubmit: () => true, endExternalSubmit, safeRedirect: assign });
 
+    // PayPal may have taken the money: the return page finds out, and the page stays locked until then
+    for (const answer of [vi.fn().mockResolvedValue(html502Response()), vi.fn().mockRejectedValue(new Error("Network offline"))]) {
+      assign.mockClear();
+      vi.stubGlobal("fetch", answer);
+      expect((await onApprove({ orderID: "PP-1" })).success).toBe(false);
+      expect(assign.mock.calls[0]?.[0]).toBe("/checkout/return?invoiceId=inv-pp&provider=paypal");
+      expect(paypalErrors()).toBe("");
+      expect(endExternalSubmit).not.toHaveBeenCalled();
+    }
+
+    assign.mockClear();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
     const pp400 = await onApprove({ orderID: "PP-2" });
     expect(pp400.success).toBe(false);
     expect(pp400.errorMessage).toBe("Bad Request");
-
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network offline")));
-    const ppNet = await onApprove({ orderID: "PP-3" });
-    expect(ppNet.success).toBe(false);
-    expect(ppNet.errorMessage).toBe("Network offline");
+    expect(paypalErrors()).toBe("Bad Request");
+    expect(assign).not.toHaveBeenCalled();
+    expect(endExternalSubmit).toHaveBeenCalledTimes(1);
     await paypalUnifiedAdapter.teardown?.();
   });
 
@@ -1226,5 +1370,328 @@ describe("Payment & Express Adapters", () => {
     expect(window.MerchelloExpressAdapters?.["stripe:amazonpay"]).toBeUndefined();
     expect(window.MerchelloExpressAdapters?.["stripe:paypal"]).toBeUndefined();
     expect(window.MerchelloExpressAdapters?.["stripe:klarna"]).toBeUndefined();
+  });
+
+  it("PayPal tells the shopper why the server made no order, in the words of the checkout", async () => {
+    let buttons: Record<string, unknown> = {};
+    vi.stubGlobal("paypal", {
+      FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
+      Buttons: vi.fn((config: Record<string, unknown>) => {
+        buttons = config;
+        return { render: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+      }),
+    });
+    const refusal = { success: false, errorMessage: "Your order total is now $112.00.", errorMessageKey: "checkout.totalChangedPayAgain", formattedTotal: "$112.00" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(refusal), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const describe = vi.fn().mockResolvedValue("Gesamtbetrag jetzt $112.00");
+    window.MerchelloPayment = { describeWidgetRefusal: describe } as never;
+    await paypalUnifiedAdapter.render(document.body.appendChild(document.createElement("div")), {
+      success: true, providerAlias: "paypal", methodAlias: "paypal", integrationType: IntegrationType.Widget,
+    });
+
+    await expect((buttons.createOrder as () => Promise<string>)()).rejects.toThrow("Gesamtbetrag jetzt $112.00");
+
+    expect(describe).toHaveBeenCalledWith(expect.objectContaining(refusal));
+    await paypalUnifiedAdapter.teardown?.();
+    delete window.MerchelloPayment;
+  });
+
+  it("PayPal adapter omits style.label for Pay Later in both standard and express flows while keeping label for PayPal", async () => {
+    const capturedConfigs: Record<string, unknown>[] = [];
+    vi.stubGlobal("paypal", {
+      FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
+      Buttons: vi.fn((cfg: Record<string, unknown>) => {
+        capturedConfigs.push(cfg);
+        return {
+          isEligible: () => true,
+          render: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        };
+      }),
+    });
+
+    // 1. Standard Pay Later button omits style.label
+    const standardPayLaterContainer = document.createElement("div");
+    document.body.appendChild(standardPayLaterContainer);
+    await paypalUnifiedAdapter.render(standardPayLaterContainer, {
+      success: true,
+      providerAlias: "paypal",
+      methodAlias: "paylater",
+      integrationType: IntegrationType.Widget,
+      sessionId: "ORD-STD-PL",
+      sdkConfiguration: { orderId: "ORD-STD-PL" },
+    });
+    const standardPayLaterStyle = (capturedConfigs[0]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[0]?.fundingSource).toBe("paylater");
+    expect(standardPayLaterStyle.color).toBe("blue");
+    expect("label" in standardPayLaterStyle).toBe(false);
+
+    // 2. Standard PayPal button keeps style.label = "paypal"
+    const standardPayPalContainer = document.createElement("div");
+    document.body.appendChild(standardPayPalContainer);
+    await paypalUnifiedAdapter.render(standardPayPalContainer, {
+      success: true,
+      providerAlias: "paypal",
+      methodAlias: "paypal",
+      integrationType: IntegrationType.Widget,
+      sessionId: "ORD-STD-PP",
+      sdkConfiguration: { orderId: "ORD-STD-PP" },
+    });
+    const standardPayPalStyle = (capturedConfigs[1]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[1]?.fundingSource).toBe("paypal");
+    expect(standardPayPalStyle.label).toBe("paypal");
+
+    // 3. Express Pay Later button omits style.label and Express PayPal button keeps style.label = "paypal"
+    const host: ExpressHostApi = {
+      isProcessing: false,
+      error: null,
+      config: null,
+      quoteExpressCheckout: vi.fn(),
+      processExpressCheckout: vi.fn().mockResolvedValue({ success: true }),
+    };
+    const payLaterMethod: ExpressCheckoutMethodDto = {
+      providerAlias: "paypal",
+      methodAlias: "paylater",
+      displayName: "Pay Later",
+      methodType: "bnpl",
+    };
+    const paypalMethod: ExpressCheckoutMethodDto = {
+      providerAlias: "paypal",
+      methodAlias: "paypal",
+      displayName: "PayPal",
+      methodType: "paypal",
+    };
+    const expressConfig: ExpressCheckoutConfigDto = {
+      methods: [payLaterMethod, paypalMethod],
+      amount: 50,
+      subTotal: 45,
+      shipping: 5,
+      tax: 0,
+      currency: "GBP",
+      countryCode: "GB",
+      decimalPlaces: 2,
+    };
+
+    const expressPayLaterContainer = document.createElement("div");
+    document.body.appendChild(expressPayLaterContainer);
+    await paypalUnifiedAdapter.render(expressPayLaterContainer, expressConfig, {
+      isExpress: true,
+      method: payLaterMethod,
+      checkout: host,
+    });
+    const expressPayLaterStyle = (capturedConfigs[2]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[2]?.fundingSource).toBe("paylater");
+    expect("label" in expressPayLaterStyle).toBe(false);
+
+    const expressPayPalContainer = document.createElement("div");
+    document.body.appendChild(expressPayPalContainer);
+    await paypalUnifiedAdapter.render(expressPayPalContainer, expressConfig, {
+      isExpress: true,
+      method: paypalMethod,
+      checkout: host,
+    });
+    const expressPayPalStyle = (capturedConfigs[3]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[3]?.fundingSource).toBe("paypal");
+    expect(expressPayPalStyle.label).toBe("paypal");
+
+    // 4. Express shipping callbacks support lowercase orderId and pass PayPal native rejection error codes
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: false,
+        isShippable: false,
+        errorCode: "INVALID_SHIPPING_ADDRESS",
+        errorMessage: "Cannot ship here",
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const rejectAddr = vi.fn().mockResolvedValue(undefined);
+    const onShippingAddressChange = capturedConfigs[3]?.onShippingAddressChange as (
+      data: Record<string, unknown>,
+      actions: { reject(err?: string): Promise<void> },
+    ) => Promise<void>;
+    await onShippingAddressChange(
+      {
+        orderId: "PP-LOWERCASE-ORDER",
+        shippingAddress: { countryCode: "AQ", city: "McMurdo" },
+        errors: { ADDRESS_ERROR: "ADDRESS_ERROR_TOKEN" },
+      },
+      { reject: rejectAddr },
+    );
+    expect(rejectAddr).toHaveBeenCalledWith("ADDRESS_ERROR_TOKEN");
+    const sentPatchBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sentPatchBody.orderId).toBe("PP-LOWERCASE-ORDER");
+
+    const rejectOpt = vi.fn().mockResolvedValue(undefined);
+    const onShippingOptionsChange = capturedConfigs[3]?.onShippingOptionsChange as (
+      data: Record<string, unknown>,
+      actions: { reject(err?: string): Promise<void> },
+    ) => Promise<void>;
+    await onShippingOptionsChange(
+      {
+        orderId: "PP-LOWERCASE-ORDER",
+        selectedShippingOption: { id: "so:unavailable" },
+        errors: { METHOD_UNAVAILABLE: "METHOD_UNAVAILABLE_TOKEN" },
+      },
+      { reject: rejectOpt },
+    );
+    expect(rejectOpt).toHaveBeenCalledWith("METHOD_UNAVAILABLE_TOKEN");
+
+    await paypalUnifiedAdapter.teardown?.();
+    await paypalUnifiedAdapter.teardownAll?.();
+  });
+
+  it("Stripe Express sorts selected shipping rate first, handles multi-warehouse quotes, aligns buttonHeight to 44, and resets cleanly on cancel", async () => {
+    const handlers: Record<string, (evt: Record<string, unknown>) => Promise<void> | void> = {};
+    const updateMock = vi.fn();
+    let capturedCreateOptions: Record<string, unknown> = {};
+
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          update: updateMock,
+          submit: vi.fn().mockResolvedValue({}),
+          create: vi.fn((_type: string, opts: Record<string, unknown>) => {
+            capturedCreateOptions = opts;
+            return {
+              on: (name: string, fn: (evt: Record<string, unknown>) => void) => {
+                handlers[name] = fn;
+              },
+              mount: vi.fn(),
+              update: vi.fn(),
+              destroy: vi.fn(),
+            };
+          }),
+        })),
+        confirmPayment: vi.fn(),
+      })),
+    );
+
+    const quoteMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        isShippable: true,
+        currencyCode: "USD",
+        decimalPlaces: 2,
+        subTotal: 20,
+        discount: 0,
+        tax: 2,
+        shipping: 4.99,
+        total: 26.99,
+        totalMinorUnits: 2699,
+        selectedSelectionKey: "so:std",
+        selectedShippingOptions: { g1: "so:std" },
+        shippingOptions: [
+          {
+            groupId: "g1",
+            groupName: "US",
+            selectionKey: "so:exp",
+            name: "Express Shipping",
+            description: "Next Day",
+            amount: 12.99,
+            amountMinorUnits: 1299,
+            formattedAmount: "$12.99",
+            isSelected: false,
+          },
+          {
+            groupId: "g1",
+            groupName: "US",
+            selectionKey: "so:std",
+            name: "Standard Shipping",
+            description: "3-5 days",
+            amount: 4.99,
+            amountMinorUnits: 499,
+            formattedAmount: "$4.99",
+            isSelected: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        isShippable: true,
+        currencyCode: "USD",
+        decimalPlaces: 2,
+        subTotal: 20,
+        discount: 0,
+        tax: 2,
+        shipping: 15,
+        total: 37,
+        totalMinorUnits: 3700,
+        selectedSelectionKey: null,
+        selectedShippingOptions: { g1: "so:w1", g2: "so:w2" },
+        shippingOptions: [
+          { groupId: "g1", groupName: "WH1", selectionKey: "so:w1", name: "WH1 Std", amount: 7, amountMinorUnits: 700, formattedAmount: "$7.00", isSelected: true },
+          { groupId: "g2", groupName: "WH2", selectionKey: "so:w2", name: "WH2 Std", amount: 8, amountMinorUnits: 800, formattedAmount: "$8.00", isSelected: true },
+        ],
+      });
+
+    const host: ExpressHostApi = {
+      isProcessing: false,
+      error: null,
+      config: null,
+      quoteExpressCheckout: quoteMock,
+      processExpressCheckout: vi.fn(),
+    };
+
+    window.MerchelloExpressConfig = { buttonHeight: 44, borderRadius: 8, layout: "Auto" };
+    const method: ExpressCheckoutMethodDto = {
+      providerAlias: "stripe",
+      methodAlias: "link",
+      displayName: "Link",
+      methodType: "link",
+      sdkConfig: { publishableKey: "pk_test_123", buttonHeight: 48 },
+    };
+    const config: ExpressCheckoutConfigDto = {
+      methods: [method],
+      amount: 22,
+      subTotal: 20,
+      shipping: 0,
+      tax: 2,
+      currency: "USD",
+      countryCode: "US",
+      decimalPlaces: 2,
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripeExpressAdapter.render(container, method, config, host);
+
+    // Global express buttonHeight (44) wins over legacy sdkConfig 48 so Stripe + PayPal align identically
+    expect(capturedCreateOptions.buttonHeight).toBe(44);
+
+    // 1. Single-warehouse shippingaddresschange places the selected option FIRST for Stripe's index-0 default
+    const resolveAddr1 = vi.fn();
+    await handlers["shippingaddresschange"]?.({
+      address: { country: "US", state: "NY", postal_code: "10001", city: "New York" },
+      resolve: resolveAddr1,
+      reject: vi.fn(),
+    });
+    const rates1 = (resolveAddr1.mock.calls[0]?.[0] as { shippingRates?: Array<{ id: string; amount: number }> })?.shippingRates;
+    expect(rates1?.map((r) => r.id)).toEqual(["so:std", "so:exp"]);
+    expect(rates1?.[0]?.amount).toBe(499);
+
+    // 2. Multi-warehouse quote collapses to a single combined shipping rate
+    const resolveAddr2 = vi.fn();
+    await handlers["shippingaddresschange"]?.({
+      address: { country: "US", state: "CA", postal_code: "90001", city: "LA" },
+      resolve: resolveAddr2,
+      reject: vi.fn(),
+    });
+    const rates2 = (resolveAddr2.mock.calls[0]?.[0] as { shippingRates?: Array<{ id: string; amount: number }> })?.shippingRates;
+    expect(rates2).toHaveLength(1);
+    expect(rates2?.[0]?.id).toBe("multi-warehouse-combined");
+    expect(rates2?.[0]?.amount).toBe(1500);
+
+    // 3. Cancel resets Elements amount back to original basket config amount (2200) and clears processing
+    updateMock.mockClear();
+    host.isProcessing = true;
+    handlers["cancel"]?.({});
+    expect(host.isProcessing).toBe(false);
+    expect(updateMock).toHaveBeenCalledWith({ amount: 2200 });
+
+    await stripeExpressAdapter.teardownAll?.();
   });
 });

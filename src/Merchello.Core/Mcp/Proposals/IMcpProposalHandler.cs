@@ -39,6 +39,19 @@ public interface IMcpProposalHandler
         JsonElement arguments,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Reads the values the payload is about to change, in the same shape as the payload. The proposal service
+    /// compares the two to build the change list a person reviews, and does so again before it applies them.
+    /// <para>
+    /// Rules for the payload: a property that is left out stays as it is and must not be written; an explicit
+    /// null clears the value; <see cref="ExecuteAsync"/> writes nothing that is not in the payload or in
+    /// <see cref="McpProposalState.Effects"/>.
+    /// </para>
+    /// <para>A handler that returns <see langword="null"/> (the default) cannot stage or apply proposals.</para>
+    /// </summary>
+    Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default) =>
+        Task.FromResult<McpProposalState?>(null);
+
     Task<string> ComputeSnapshotHashAsync(
         JsonElement payload,
         IReadOnlyList<string> targetIds,

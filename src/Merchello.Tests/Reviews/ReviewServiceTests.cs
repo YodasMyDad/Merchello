@@ -209,8 +209,7 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
             hostEnvMock.SetupGet(e => e.ContentRootPath).Returns(tempRoot);
             var photoService = new ReviewPhotoService(hostEnvMock.Object, NullLogger<ReviewPhotoService>.Instance);
 
-            // Valid PNG magic bytes (89 50 4E 47 0D 0A 1A 0A + padding)
-            byte[] validPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
+            var validPng = SmallestPng.Create();
             await using (var pngStream = new MemoryStream(validPng))
             {
                 var upload = await photoService.UploadPhotoAsync(new UploadReviewPhotoParameters
@@ -486,6 +485,48 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    /// <summary>
+    /// Whoever registered somebody else's address could otherwise ask, product by product, what the owner bought.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VerifiedBuyer_IgnoresOrdersThatTheAccountMayNotSee(bool isPlacedWithoutAccount)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var root = data.CreateProductRoot("Gi", data.CreateTaxGroup("Standard", 20m));
+        var product = data.CreateProduct("Gi - A2", root, 120m);
+        var customer = data.CreateCustomer("owner@example.com");
+        customer.MemberKey = Guid.NewGuid();
+        var invoice = data.CreateInvoice(total: 120m, customer: customer);
+        if (isPlacedWithoutAccount)
+        {
+            invoice.ExtendedData[Constants.ExtendedDataKeys.PlacedWithoutAccount] = true;
+        }
+
+        data.CreatePayment(invoice, 120m, invoice.CurrencyCode);
+        var warehouse = data.CreateWarehouse("Main");
+        var order = data.CreateOrder(invoice, warehouse, data.CreateShippingOption("Standard", warehouse, 0m));
+        data.CreateLineItem(order, product, name: "Gi", quantity: 1, amount: 120m);
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var review = await _fixture.GetService<IReviewService>().SubmitReviewAsync(new SubmitReviewParameters
+        {
+            ProductRootId = root.Id,
+            ProductId = product.Id,
+            AuthenticatedCustomerId = customer.Id,
+            AuthenticatedCustomerEmail = customer.Email,
+            AuthorName = "Sam",
+            AuthorEmail = customer.Email,
+            Rating = 5,
+            Body = "A review of a product that I may never have bought."
+        });
+
+        review.Success.ShouldBeTrue(string.Join("; ", review.Messages.Select(m => m.Message)));
+        review.ResultObject!.IsVerifiedBuyer.ShouldBe(!isPlacedWithoutAccount);
+    }
+
     [Fact]
     public async Task S09_02_ReviewInvitationToken_CannotBeReplayedAfterSubmission()
     {
@@ -590,7 +631,7 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
                 ControllerContext = new ControllerContext { HttpContext = uploadHttpContext }
             };
 
-            var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52 };
+            var pngBytes = SmallestPng.Create();
             using var formFileStream = new MemoryStream(pngBytes);
             var formFile = new FormFile(formFileStream, 0, pngBytes.Length, "file", "test.png")
             {

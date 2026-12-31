@@ -115,4 +115,12 @@ public class ProductQueryParameters
     /// (used by Backoffice pickers that need to assign products from the shared catalog).
     /// </summary>
     public bool IgnoreStoreCatalogFilter { get; set; }
+
+    /// <summary>
+    /// Looks up the prices a shopper sees, by product id. When set, price sorting follows these prices. Without it the
+    /// sort uses the store price before tax, which can differ from the order on the page: with several tax rates, or
+    /// with market and customer prices. The products passed in only have an id, prices and a tax group.
+    /// Only <see cref="Interfaces.IProductService.QueryProducts"/> uses it.
+    /// </summary>
+    public Func<IReadOnlyCollection<Product>, CancellationToken, Task<IReadOnlyDictionary<Guid, decimal>>>? GetShownPricesAsync { get; set; }
 }

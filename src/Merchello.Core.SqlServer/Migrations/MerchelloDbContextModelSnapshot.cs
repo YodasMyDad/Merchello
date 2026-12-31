@@ -540,8 +540,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("TaxRate")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
+                        .HasPrecision(7, 4)
+                        .HasColumnType("decimal(7,4)");
 
                     b.HasKey("Id");
 
@@ -927,8 +927,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(300)");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
+                        .HasPrecision(7, 4)
+                        .HasColumnType("decimal(7,4)");
 
                     b.HasKey("Id");
 
@@ -961,8 +961,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
+                        .HasPrecision(7, 4)
+                        .HasColumnType("decimal(7,4)");
 
                     b.HasKey("Id");
 
@@ -5907,6 +5907,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime?>("ReminderSentAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ReminderTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<DateTime>("ScheduledForUtc")
                         .HasColumnType("datetime2");
 
@@ -5932,6 +5936,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReminderTokenHash")
+                        .HasDatabaseName("IX_merchelloReviewInvitations_ReminderTokenHash");
 
                     b.HasIndex("StoreId");
 
@@ -6804,6 +6811,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("Description")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("FreeRenewalShipping")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()

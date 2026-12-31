@@ -33,9 +33,14 @@ internal sealed class MolliePaymentResponse
 
     public JsonElement? Reason { get; set; }
 
+    public string? CreatedAt { get; set; }
+
     public string? ReversedAt { get; set; }
 
     public JsonElement? Metadata { get; set; }
+
+    [JsonPropertyName("_embedded")]
+    public MolliePaymentEmbedded? Embedded { get; set; }
 
     [JsonPropertyName("_links")]
     public MolliePaymentLinks? Links { get; set; }

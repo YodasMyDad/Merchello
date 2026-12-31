@@ -1,5 +1,6 @@
 import { html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { SubscriptionListItemDto } from "@subscriptions/types/subscription.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -124,6 +125,7 @@ export class MerchelloSubscriptionPickerModalElement extends UmbModalBaseElement
         <div class="modal-body">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloAutomate_searchSubscriptions", "Search subscriptions")}
               placeholder=${localizeTerm(this, "merchelloAutomate_searchSubscriptionsPlaceholder", "Search by plan name, customer email, or provider ID...")}

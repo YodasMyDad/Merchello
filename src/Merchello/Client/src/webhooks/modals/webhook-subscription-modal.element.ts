@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type {
   WebhookSubscriptionModalData,
@@ -16,9 +17,18 @@ import { localizeTerm } from "@localization/utils/localize.js";
 
 const WEBHOOK_SUBSCRIPTION_FORM_ID = "MerchelloWebhookSubscriptionForm";
 
+/** What the server shows, and accepts, in place of a saved header value. */
+const SAVED_HEADER_VALUE = "********";
+
 interface HeaderEntry {
   key: string;
   value: string;
+  /** The name under which the server has a value for this header. */
+  savedKey?: string;
+}
+
+function keepsSavedValue(entry: HeaderEntry): boolean {
+  return !entry.value && entry.savedKey?.toLowerCase() === entry.key.trim().toLowerCase();
 }
 
 @customElement("merchello-webhook-subscription-modal")
@@ -99,9 +109,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       this._timeoutSeconds = sub.timeoutSeconds;
       this._isActive = sub.isActive;
       this._secret = sub.secret ?? "";
-      this._headers = Object.entries(sub.headers ?? {}).map(([key, value]) => ({
+      this._headers = Object.keys(sub.headers ?? {}).map((key) => ({
         key,
-        value,
+        value: "",
+        savedKey: key,
       }));
     }
   }
@@ -204,7 +215,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     for (const entry of this._headers) {
       const key = entry.key.trim();
       const value = entry.value;
-      if (!key && !value.trim()) {
+      if (!key && !value.trim() && !entry.savedKey) {
         continue;
       }
       if (!key) {
@@ -226,6 +237,15 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         break;
       }
       seenHeaders.add(lowerKey);
+      if (entry.savedKey && !value && !keepsSavedValue(entry)) {
+        errors.headers = localizeTerm(
+          this,
+          "merchelloWebhooks_headerValueRequiredAfterRename",
+          "Enter the value of header %0% again",
+          key,
+        );
+        break;
+      }
     }
 
     this._errors = errors;
@@ -237,7 +257,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     for (const entry of this._headers) {
       const key = entry.key.trim();
       if (key) {
-        record[key] = entry.value;
+        record[key] = keepsSavedValue(entry) ? SAVED_HEADER_VALUE : entry.value;
       }
     }
     return record;
@@ -901,11 +921,17 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                   )}>
                 </uui-input>
                 <uui-input
-                  placeholder=${localizeTerm(
-                    this,
-                    "merchelloWebhooks_customHeaderValuePlaceholder",
-                    "Header value",
-                  )}
+                  placeholder=${keepsSavedValue(entry)
+                    ? localizeTerm(
+                        this,
+                        "merchelloWebhooks_leaveBlankKeepExisting",
+                        "Leave blank to keep existing",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloWebhooks_customHeaderValuePlaceholder",
+                        "Header value",
+                      )}
                   .value=${entry.value}
                   @input=${(e: Event) =>
                     this._handleHeaderChange(index, "value", (e.target as HTMLInputElement).value)}
@@ -994,6 +1020,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     ${localizeTerm(this, "merchelloCommon_name", "Name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="webhook-name"
                     name="webhookName"
                     .value=${this._name}

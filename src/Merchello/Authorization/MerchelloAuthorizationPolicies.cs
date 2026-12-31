@@ -36,6 +36,9 @@ public static class MerchelloAuthorizationPolicies
     public const string DiscountsRead = nameof(DiscountsRead);
     public const string DiscountsWrite = nameof(DiscountsWrite);
 
+    public const string GiftCardsManage = nameof(GiftCardsManage);
+    public const string GiftCardsViewCodes = nameof(GiftCardsViewCodes);
+
     public const string CustomersRead = nameof(CustomersRead);
     public const string CustomersWrite = nameof(CustomersWrite);
     public const string CustomersExport = nameof(CustomersExport);
@@ -120,6 +123,9 @@ public static class MerchelloAuthorizationPolicies
 
         AddPermissionPolicy(options, DiscountsRead, MerchelloPermissions.Discounts.Read);
         AddPermissionPolicy(options, DiscountsWrite, MerchelloPermissions.Discounts.Write);
+
+        AddPermissionPolicy(options, GiftCardsManage, MerchelloPermissions.GiftCards.Manage);
+        AddPermissionPolicy(options, GiftCardsViewCodes, MerchelloPermissions.GiftCards.ViewCodes);
 
         AddPermissionPolicy(options, CustomersRead, MerchelloPermissions.Customers.Read);
         AddPermissionPolicy(options, CustomersWrite, MerchelloPermissions.Customers.Write);

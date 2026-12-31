@@ -29,6 +29,8 @@ description: Pre-launch production checklist for Merchello stores covering curre
 !!! warning "Why persistent Data Protection keys are mandatory in containers & multi-node hosting"
     Merchello encrypts provider credentials, webhook signing secrets/auth headers, Supplier Direct FTP/SFTP passwords, UCP signing keys, and `Merchello.ConfirmationToken` cookies with ASP.NET Core Data Protection. Ephemeral or unshared keys break secret decryption on restart and order confirmation cookies behind load balancers.
 
+- [ ] **Use SQL Server, not SQLite:** On SQLite, sign-ins and saves can hang for minutes when several people are busy at once ([details](../advanced/umbraco-ef-core.md#sql-server-for-a-live-shop)).
+- [ ] **SQL Server only: consider `READ_COMMITTED_SNAPSHOT`:** With this database setting, reads don't wait for requests that are saving, which prevents deadlocks between the two. Azure SQL Database has it on already. Merchello never turns it on for you: read [what it costs and how to turn it on](../advanced/umbraco-ef-core.md#read-committed-snapshot).
 - [ ] **Configure `Merchello:ReverseProxy` behind load balancers/CDNs:** If running behind Nginx, Cloudflare, Azure Front Door, or container ingress, set `"Merchello:ReverseProxy": { "Enabled": true, "KnownProxies": [...], "KnownNetworks": [...] }` so rate limiting, audit logging, and store resolution observe real client IPs without trusting spoofed `X-Forwarded-For` headers ([Configuration Reference](./configuration-reference.md#merchelloreverseproxy-reverseproxysettings)).
 - [ ] **Configure `Merchello:DownloadTokenSecret` (digital products):** Provide a cryptographically random secret (**≥ 32 characters**, e.g. `openssl rand -hex 32`) via environment variables or Key Vault (`DownloadLinkFactory` fails closed otherwise). *(Optional: set `Merchello:OrderStatusTokenSecret` if you prefer an explicit env-var key over the auto-generated database key for guest order-status links.)*
 - [ ] **Audit M2M Admin API Keys:** Remove any development keys, rotate staging secrets, and verify every production **M2M Admin API Key** is scoped to the minimum required permissions and stores.
@@ -39,7 +41,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 3. Payments
 
-- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello → Configuration → Providers → Payments**. Key prefixes are validated automatically against Test Mode on save for **5 providers**: Stripe (`*_live_` vs `*_test_`), Mollie (`live_` vs `test_`), Nets Easy (`live-*-key-` vs `test-*-key-`), Revolut (`sk_sandbox_` vs live `sk_`), and Amazon Pay (`LIVE-` vs `SANDBOX-`).
+- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello → Configuration → Providers → Payments**. Key prefixes are validated automatically against Test Mode on save for **6 providers**: Stripe (`*_live_` vs `*_test_`), Mollie (`live_` vs `test_`), Nets Easy (`live-*-key-` vs `test-*-key-`), Revolut (`sk_sandbox_` vs live `sk_`), Amazon Pay (`LIVE-` vs `SANDBOX-`), and TrueLayer (`sandbox-` Client ID).
 - [ ] **Register production webhooks & signing secrets:** Point active gateways to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` (or `/{alias}/{storeKey}` for store overrides) and save live signing secrets ([Built-in Payment Providers](../payments/payment-providers.md)).
 - [ ] **Review Purchase Order availability:** Disable **Purchase Order** in checkout under **Providers → Payments → Manual Payment** unless B2B customers should place PO orders online.
 - [ ] **Check multi-currency & express wallets:** Map Braintree Merchant Account IDs per currency and verify Apple Pay domains where enabled.
@@ -54,14 +56,14 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 5. Email, Feeds, Recovery & Reminders
 
-- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records. Open **Merchello → Configuration → Emails**: a banner tells you when Umbraco has no mail server. Then send a test email.
 - [ ] **Send test emails** from **Merchello → Emails** across active topics (order confirmation, shipping, refunds, digital downloads, return updates, review requests, back-in-stock alerts) to an external inbox.
 - [ ] **Verify Product Feeds (if enabled):** Confirm live feed URLs, currency/tax settings, and `Merchello:ProductFeeds:AutoRefreshEnabled` across active channels (**Google Shopping**, **OpenAI**, **Meta**, **TikTok**, and **Pinterest**; see [Product Feeds](../product-feeds/product-feeds-overview.md)).
 - [ ] **Confirm background schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (`24h` default).
 
 ## 6. Backoffice Permissions, Refund Caps & Health Checks
 
-- [ ] **Grant `Merchello.Section`, all 20 granular verbs & Refund Caps to non-Admin groups** under **Users → User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`), including `Merchello.Reviews.Read` / `Merchello.Reviews.Write` and appropriate store-currency **Refund Caps** ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
+- [ ] **Grant `Merchello.Section`, all 22 granular verbs & Refund Caps to non-Admin groups** under **Users → User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`), including `Merchello.Reviews.Read` / `Merchello.Reviews.Write` and appropriate store-currency **Refund Caps** ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
 - [ ] **Run all 6 Health Checks** under **Merchello → Health Checks** (`store-configuration-readiness`, `v1-upgrade-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`) and resolve all errors/warnings.
 - [ ] **Run a live smoke test:** Place one low-value real order, verify the payment webhook marks the invoice **Paid**, confirm receipt & email delivery, then issue a refund and check logs for zero warnings/errors.
 
@@ -91,7 +93,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
     ---
 
-    Webhook URLs, required events, and live credential fields for all 17 providers.
+    Webhook URLs, required events, and live credential fields for all 18 providers.
 
 -   :material-heart-pulse:{ .lg .middle .merch-icon--emerald } **[Health Checks](../health-checks/health-checks.md)**
 
@@ -103,6 +105,6 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
     ---
 
-    Schedules and monitoring for all 29 hosted background workers.
+    Schedules and monitoring for all 32 hosted background workers.
 
 </div>

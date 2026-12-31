@@ -28,6 +28,7 @@ public partial class ShopPayPaymentProvider(
     private const string MethodAlias = "shoppay";
     private const string MethodTypeShopPay = "shop-pay";
     private const string DefaultApiVersion = "2026-10";
+    private const string InvalidResponseCode = "INVALID_RESPONSE";
     private const string ShopPayJsSdkUrl = "https://cdn.shopify.com/shopifycloud/shop-js/shop-pay-payment-request.js";
     private const string ShopPayAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/shoppay-payment-adapter.js";
 
@@ -59,11 +60,7 @@ public partial class ShopPayPaymentProvider(
           shopPayPaymentRequestSessionSubmit(token: $token, paymentRequest: $paymentRequest, idempotencyKey: $idempotencyKey) {
             paymentRequestReceipt {
               token
-              processingStatus {
-                state
-                errorCode
-                message
-              }
+              processingStatusType
             }
             userErrors {
               field
@@ -154,6 +151,11 @@ public partial class ShopPayPaymentProvider(
         }
         """;
 
+    private const string NoAnswerMessage = "Shopify did not say which order this is about.";
+
+    private const string AccessRefusedMessage =
+        "Shopify refuses the Admin API access token, so refunds and disputes made in Shopify are not recorded. Enter a token with the read_orders and write_orders permissions in the Shop Pay settings.";
+
     private const string OrderReconciliationQuery = """
         query GetShopPayOrderForReconciliation($id: ID!) {
           order(id: $id) {
@@ -174,10 +176,15 @@ public partial class ShopPayPaymentProvider(
         """;
 
     private const string RefundCreateMutation = """
-        mutation ShopPayRefundCreate($input: RefundInput!) {
-          refundCreate(input: $input) {
+        mutation ShopPayRefundCreate($input: RefundInput!, $idempotencyKey: String!) {
+          refundCreate(input: $input) @idempotent(key: $idempotencyKey) {
             refund {
               id
+              transactions(first: 10) {
+                nodes {
+                  status
+                }
+              }
               totalRefundedSet {
                 presentmentMoney {
                   amount
@@ -196,6 +203,8 @@ public partial class ShopPayPaymentProvider(
           }
         }
         """;
+
+    private static readonly TimeSpan OrderLookupTimeout = TimeSpan.FromSeconds(5);
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(UrlSecurityValidator.CreateSafeSocketsHttpHandler())
     {
@@ -236,6 +245,7 @@ public partial class ShopPayPaymentProvider(
         Description = "Accept fast wallet checkout with Shop Pay via Shopify Commerce Components.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
@@ -438,9 +448,7 @@ public partial class ShopPayPaymentProvider(
         {
             var currency = request.Currency.Trim().ToUpperInvariant();
             var locale = NormalizeLocale(request.Locale);
-            var sourceIdentifier = request.InvoiceId != Guid.Empty
-                ? request.InvoiceId.ToString()
-                : Guid.NewGuid().ToString();
+            var sourceIdentifier = BuildSourceIdentifier(request.InvoiceId);
 
             // 2026-10 schema: shopPayPaymentRequestSessionCreate accepts sourceIdentifier only
             var graphQlRequest = new ShopPayGraphQlRequest
@@ -572,7 +580,8 @@ public partial class ShopPayPaymentProvider(
                 formattedAmount,
                 currency,
                 string.IsNullOrWhiteSpace(request.Description) ? $"Order #{request.InvoiceId}" : request.Description,
-                locale);
+                locale,
+                request.PaymentMethodToken);
 
             var variables = new Dictionary<string, object?>
             {
@@ -597,7 +606,10 @@ public partial class ShopPayPaymentProvider(
 
             if (!success || root is null)
             {
-                return PaymentResult.Failed(errorMessage ?? "Failed to submit Shop Pay payment session.", errorCode);
+                var message = errorMessage ?? "Failed to submit Shop Pay payment session.";
+                return IsUnknownOutcome(errorCode)
+                    ? PaymentResult.TransientFailure(message, errorCode)
+                    : PaymentResult.Failed(message, errorCode);
             }
 
             using (root)
@@ -605,59 +617,60 @@ public partial class ShopPayPaymentProvider(
                 if (!TryGetObjectProperty(root.RootElement, "data", out var dataElement) ||
                     !TryGetObjectProperty(dataElement, "shopPayPaymentRequestSessionSubmit", out var payloadElement))
                 {
-                    return PaymentResult.Failed("Shop Pay did not return a payment submission payload.");
+                    return PaymentResult.TransientFailure("Shop Pay did not return a payment submission payload.");
                 }
 
                 if (TryExtractUserError(payloadElement, out var userErrorMsg, out var userErrorCode))
                 {
-                    return PaymentResult.Failed(userErrorMsg, userErrorCode);
+                    // Both codes mean an earlier submission of this session may have been charged
+                    return userErrorCode is "IDEMPOTENCY_KEY_ALREADY_USED" or "PAYMENT_REQUEST_SESSION_ALREADY_SUBMITTED"
+                        ? PaymentResult.TransientFailure(userErrorMsg, userErrorCode)
+                        : PaymentResult.Failed(userErrorMsg, userErrorCode);
                 }
 
                 if (!TryGetObjectProperty(payloadElement, "paymentRequestReceipt", out var receiptElement))
                 {
-                    return PaymentResult.Failed("Shop Pay did not return a paymentRequestReceipt.");
+                    return PaymentResult.TransientFailure("Shop Pay did not return a paymentRequestReceipt.");
                 }
 
                 var receiptToken = GetStringProperty(receiptElement, "token") ?? token;
-                string? processingStatusState = null;
-                string? statusErrorMessage = null;
-                string? statusErrorCode = null;
-
-                if (TryGetObjectProperty(receiptElement, "processingStatus", out var statusElement))
-                {
-                    processingStatusState = GetStringProperty(statusElement, "state");
-                    statusErrorMessage = GetStringProperty(statusElement, "message");
-                    statusErrorCode = GetStringProperty(statusElement, "errorCode");
-                }
-
-                // Clean fallback for older Shopify API versions that return processingStatusType
-                processingStatusState ??= GetStringProperty(receiptElement, "processingStatusType");
-
+                var processingStatusState = GetStringProperty(receiptElement, "processingStatusType");
                 var normalizedStatus = processingStatusState?.Trim().ToUpperInvariant();
                 var amount = request.Amount.Value;
+                var rawSourceIdentifier =
+                    request.FormData?.GetValueOrDefault("sourceIdentifier")
+                    ?? request.Metadata?.GetValueOrDefault("sourceIdentifier");
+                var sessionSourceRef = IsSessionSourceIdentifier(rawSourceIdentifier, request.InvoiceId)
+                    ? rawSourceIdentifier!.Trim()
+                    : null;
+
+                if (normalizedStatus == "COMPLETED")
+                {
+                    var shopifyOrderId = await FindOrderIdAsync(config, receiptToken, cancellationToken);
+                    var primaryGatewayReference = shopifyOrderId ?? sessionSourceRef;
+                    var additionalGatewayReferences = shopifyOrderId != null && sessionSourceRef != null
+                        ? new[] { sessionSourceRef }
+                        : null;
+
+                    return new PaymentResult
+                    {
+                        Success = true,
+                        TransactionId = receiptToken,
+                        GatewayReference = primaryGatewayReference,
+                        AdditionalGatewayReferences = additionalGatewayReferences,
+                        Amount = amount,
+                        Status = PaymentResultStatus.Completed
+                    };
+                }
 
                 return normalizedStatus switch
                 {
-                    "COMPLETED" or "READY" => PaymentResult.Completed(receiptToken, amount),
-                    "PENDING" or "PROCESSING" => PaymentResult.Pending(receiptToken, amount),
-                    "ACTION_REQUIRED" => new PaymentResult
-                    {
-                        Success = false,
-                        TransactionId = receiptToken,
-                        Amount = amount,
-                        Status = PaymentResultStatus.RequiresAction,
-                        ErrorMessage = statusErrorMessage ?? "Additional customer action is required to complete Shop Pay payment.",
-                        ErrorCode = statusErrorCode ?? "ACTION_REQUIRED",
-                        ActionRequired = new PaymentActionRequired
-                        {
-                            Type = "shop_pay_action_required",
-                            ClientSecret = receiptToken
-                        }
-                    },
-                    "FAILED" => PaymentResult.Failed(
-                        statusErrorMessage ?? "Shop Pay payment failed.",
-                        statusErrorCode ?? "PAYMENT_FAILED"),
-                    _ => PaymentResult.Failed(
+                    // "ready" is only queued: Shopify has not authorised the payment yet. "action required" means
+                    // the Shop Pay window runs 3D Secure itself once the submission has been accepted.
+                    "READY" or "PENDING" or "PROCESSING" or "ACTION_REQUIRED" =>
+                        PaymentResult.Pending(receiptToken, amount),
+                    "FAILED" => PaymentResult.Declined("Shop Pay payment failed.", "PAYMENT_FAILED"),
+                    _ => PaymentResult.TransientFailure(
                         $"Unexpected Shop Pay receipt status: {processingStatusState ?? "unknown"}")
                 };
             }
@@ -665,12 +678,12 @@ public partial class ShopPayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error submitting Shop Pay session {Token}", token);
-            return PaymentResult.Failed($"Network error communicating with Shopify: {ex.Message}");
+            return PaymentResult.TransientFailure($"Network error communicating with Shopify: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing Shop Pay payment for session {Token}", token);
-            return PaymentResult.Failed(ex.Message);
+            return PaymentResult.TransientFailure(ex.Message);
         }
     }
 
@@ -686,20 +699,21 @@ public partial class ShopPayPaymentProvider(
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("Shop Pay is not configured.");
+            return RefundResult.Refused("Shop Pay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            return RefundResult.Failure(
+            return RefundResult.Refused(
                 "Shop Pay Admin API access token is required to process refunds.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
+        var isSent = false;
         try
         {
             var adminUrl = BuildAdminGraphQlUrl(config);
@@ -735,7 +749,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (!orderOk || orderDoc is null)
                 {
-                    return RefundResult.Failure(orderError ?? "Failed to look up Shop Pay order.", orderErrorCode);
+                    return RefundResult.Refused(orderError ?? "Failed to look up Shop Pay order.", orderErrorCode);
                 }
 
                 using (orderDoc)
@@ -743,7 +757,7 @@ public partial class ShopPayPaymentProvider(
                     if (!TryGetObjectProperty(orderDoc.RootElement, "data", out var dataElement) ||
                         !TryGetObjectProperty(dataElement, "order", out var orderElement))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             $"No Shopify order found for Shop Pay order ID '{request.TransactionId}'.");
                     }
 
@@ -775,7 +789,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (!receiptOk || receiptDoc is null)
                 {
-                    return RefundResult.Failure(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
+                    return RefundResult.Refused(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
                 }
 
                 using (receiptDoc)
@@ -835,7 +849,7 @@ public partial class ShopPayPaymentProvider(
 
                     if (string.IsNullOrWhiteSpace(orderId))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             $"No Shopify order found for Shop Pay receipt '{request.TransactionId}'.");
                     }
                 }
@@ -843,13 +857,13 @@ public partial class ShopPayPaymentProvider(
 
             if (string.IsNullOrWhiteSpace(orderId))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"Shop Pay receipt '{request.TransactionId}' does not have an associated Shopify order ID.");
             }
 
             if (string.IsNullOrWhiteSpace(parentTransactionId))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"No successful CAPTURE or SALE parent transaction found for Shopify order '{orderId}'.");
             }
 
@@ -861,13 +875,13 @@ public partial class ShopPayPaymentProvider(
 
             if (string.IsNullOrWhiteSpace(refundCurrency))
             {
-                return RefundResult.Failure("Currency code could not be resolved for Shop Pay refund.");
+                return RefundResult.Refused("Currency code could not be resolved for Shop Pay refund.");
             }
 
             var refundAmount = request.Amount ?? request.OriginalAmount ?? parentAmount;
             if (!refundAmount.HasValue || refundAmount.Value <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             // 2. Create refund via Shopify Admin GraphQL refundCreate
@@ -894,10 +908,14 @@ public partial class ShopPayPaymentProvider(
                 Query = RefundCreateMutation,
                 Variables = new Dictionary<string, object?>
                 {
-                    ["input"] = refundInput
+                    ["input"] = refundInput,
+                    ["idempotencyKey"] = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                        ? Guid.NewGuid().ToString()
+                        : request.IdempotencyKey.Trim()
                 }
             };
 
+            isSent = true;
             var (refundOk, refundDoc, refundError, refundErrorCode) = await SendGraphQlAsync(
                 endpointUrl: adminUrl,
                 accessTokenHeaderName: "X-Shopify-Access-Token",
@@ -908,7 +926,11 @@ public partial class ShopPayPaymentProvider(
 
             if (!refundOk || refundDoc is null)
             {
-                return RefundResult.Failure(refundError ?? "Failed to create Shop Pay refund.", refundErrorCode);
+                // The code is the HTTP status when Shopify refused the request itself
+                return RefundFailure.FromStatus(
+                    int.TryParse(refundErrorCode, out var refundHttpStatus) ? refundHttpStatus : 0,
+                    refundError ?? "Failed to create Shop Pay refund.",
+                    refundErrorCode);
             }
 
             using (refundDoc)
@@ -921,7 +943,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (TryExtractUserError(refundPayload, out var userErrorMsg, out var userErrorCode))
                 {
-                    return RefundResult.Failure(userErrorMsg, userErrorCode);
+                    return RefundResult.Refused(userErrorMsg, userErrorCode);
                 }
 
                 if (!TryGetObjectProperty(refundPayload, "refund", out var refundElement))
@@ -930,7 +952,15 @@ public partial class ShopPayPaymentProvider(
                 }
 
                 var refundId = GetStringProperty(refundElement, "id") ?? $"{request.TransactionId}-refund";
-                var refundedAmount = ExtractRefundedAmount(refundElement) ?? refundAmount.Value;
+                if (IsRefundDeclined(refundElement))
+                {
+                    return RefundResult.Refused($"Shopify could not process refund '{refundId}'.", "REFUND_FAILED");
+                }
+
+                // A refund that is still pending may not be counted in the total yet
+                var refundedAmount = ExtractRefundedAmount(refundElement) is { } reported && reported > 0m
+                    ? reported
+                    : refundAmount.Value;
 
                 return RefundResult.Successful(refundId, refundedAmount);
             }
@@ -938,12 +968,55 @@ public partial class ShopPayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error refunding Shop Pay receipt {TransactionId}", request.TransactionId);
-            return RefundResult.Failure($"Network error communicating with Shopify: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with Shopify: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Shop Pay receipt {TransactionId}", request.TransactionId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
+        }
+    }
+
+    /// <summary>
+    /// The Shopify order of a charge. The webhook names it too, so that both are known to be about the same payment. The
+    /// shopper has paid already, so a lookup that fails or takes long must not change that.
+    /// </summary>
+    private async Task<string?> FindOrderIdAsync(ShopPayConfig config, string receiptToken, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(config.AdminAccessToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(OrderLookupTimeout);
+            var (_, document, _, _) = await SendGraphQlAsync(
+                endpointUrl: BuildAdminGraphQlUrl(config),
+                accessTokenHeaderName: "X-Shopify-Access-Token",
+                accessToken: config.AdminAccessToken,
+                graphQlRequest: new ShopPayGraphQlRequest
+                {
+                    Query = ReceiptLookupQuery,
+                    Variables = new Dictionary<string, object?> { ["token"] = receiptToken }
+                },
+                idempotencyKey: null,
+                cancellationToken: timeout.Token);
+            using (document)
+            {
+                return document != null &&
+                       TryGetObjectProperty(document.RootElement, "data", out var data) &&
+                       TryGetObjectProperty(data, "shopPayPaymentRequestReceipt", out var receipt) &&
+                       TryGetObjectProperty(receipt, "order", out var order)
+                    ? GetStringProperty(order, "id")
+                    : null;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not look up the Shopify order of Shop Pay payment {ReceiptToken}.", receiptToken);
+            return null;
         }
     }
 
@@ -1022,6 +1095,7 @@ public partial class ShopPayPaymentProvider(
 
         TryGetHeader(headers, "X-Shopify-Topic", out var topicHeader);
         TryGetHeader(headers, "X-Shopify-Webhook-Id", out var webhookIdHeader);
+        TryGetHeader(headers, "X-Shopify-Triggered-At", out var triggeredAtHeader);
 
         var topic = topicHeader.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(topic))
@@ -1041,7 +1115,9 @@ public partial class ShopPayPaymentProvider(
                 "orders/cancelled" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCancelled, topic, webhookId, isTestMode),
                 "refunds/create" => await ProcessRefundWebhookAsync(payload, topic, webhookId, config, cancellationToken),
                 "disputes/create" => await ProcessDisputeWebhookAsync(payload, isUpdate: false, topic, webhookId, config, cancellationToken),
-                "disputes/update" => await ProcessDisputeWebhookAsync(payload, isUpdate: true, topic, webhookId, config, cancellationToken),
+                "disputes/update" => WithTime(
+                    await ProcessDisputeWebhookAsync(payload, isUpdate: true, topic, webhookId, config, cancellationToken),
+                    triggeredAtHeader),
                 _ => WebhookProcessingResult.Successful(
                     eventType: WebhookEventType.Unknown,
                     transactionId: webhookId ?? "unknown",
@@ -1268,13 +1344,29 @@ public partial class ShopPayPaymentProvider(
             ? webhookId
             : $"{topic}:{transactionId}";
 
-        return WebhookProcessingResult.Successful(
-            eventType: eventType,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency);
+        var shopifyOrderId = (order.AdminGraphqlApiId ?? ExtractJsonIdString(order.Id)) is { Length: > 0 } orderId
+            ? NormalizeShopifyGid(orderId, "Order")
+            : null;
+        var sessionSourceRef = IsSessionSourceIdentifier(order.SourceIdentifier, invoiceId)
+            ? order.SourceIdentifier!.Trim()
+            : null;
+        var primaryGatewayReference = shopifyOrderId ?? sessionSourceRef;
+        var additionalGatewayReferences = shopifyOrderId != null && sessionSourceRef != null
+            ? new[] { sessionSourceRef }
+            : null;
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = eventType,
+            EventId = eventId,
+            TransactionId = transactionId,
+            GatewayReference = primaryGatewayReference,
+            AdditionalGatewayReferences = additionalGatewayReferences,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency
+        };
     }
 
     private static (decimal? Amount, string? Currency) ResolveOrderWebhookMoney(ShopPayWebhookOrder order)
@@ -1351,18 +1443,16 @@ public partial class ShopPayPaymentProvider(
                     ?? Guid.NewGuid().ToString("N");
 
         // Enrich missing InvoiceId / OriginalTransactionId via Shopify Admin GraphQL when AdminAccessToken is configured
+        string? lookupError = null;
         if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(originalTransactionId)) &&
             !string.IsNullOrWhiteSpace(rawOrderId) &&
             config is { IsConfigured: true } &&
             !string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            var (resolvedInvoiceId, resolvedOriginalTxId) = await LookupOrderForReconciliationAsync(
-                config,
-                rawOrderId,
-                cancellationToken);
-
-            invoiceId ??= resolvedInvoiceId;
-            originalTransactionId ??= resolvedOriginalTxId;
+            var lookup = await LookupOrderForReconciliationAsync(config, rawOrderId, cancellationToken);
+            invoiceId ??= lookup.InvoiceId;
+            originalTransactionId ??= lookup.OriginalTransactionId;
+            lookupError = lookup.Error;
         }
 
         decimal? amount = null;
@@ -1417,14 +1507,32 @@ public partial class ShopPayPaymentProvider(
                 originalTransactionId: originalTransactionId);
         }
 
-        return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.RefundCompleted,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency,
-            originalTransactionId: originalTransactionId);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.RefundCompleted,
+            EventId = eventId,
+            TransactionId = transactionId,
+            OriginalTransactionId = originalTransactionId,
+            GatewayReference = ToOrderReference(rawOrderId),
+            OrderLookupError = lookupError,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency
+        };
+    }
+
+    /// <summary>
+    /// Shopify may deliver messages in another order than they happened.
+    /// </summary>
+    private static WebhookProcessingResult WithTime(WebhookProcessingResult result, string? triggeredAt)
+    {
+        if (DateTimeOffset.TryParse(triggeredAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time))
+        {
+            result.OccurredAtUtc = time.UtcDateTime;
+        }
+
+        return result;
     }
 
     private async Task<WebhookProcessingResult> ProcessDisputeWebhookAsync(
@@ -1452,23 +1560,19 @@ public partial class ShopPayPaymentProvider(
             ? dispute.CheckoutToken.Trim()
             : null;
 
+        string? lookupError = null;
         if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(originalTransactionId)) &&
             !string.IsNullOrWhiteSpace(rawOrderId) &&
             config is { IsConfigured: true } &&
             !string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            var (resolvedInvoiceId, resolvedOriginalTxId) = await LookupOrderForReconciliationAsync(
-                config,
-                rawOrderId,
-                cancellationToken);
-
-            invoiceId ??= resolvedInvoiceId;
-            originalTransactionId ??= resolvedOriginalTxId;
+            var lookup = await LookupOrderForReconciliationAsync(config, rawOrderId, cancellationToken);
+            invoiceId ??= lookup.InvoiceId;
+            originalTransactionId ??= lookup.OriginalTransactionId;
+            lookupError = lookup.Error;
         }
 
-        originalTransactionId ??= !string.IsNullOrWhiteSpace(rawOrderId)
-            ? NormalizeShopifyGid(rawOrderId, "Order")
-            : null;
+        originalTransactionId ??= ToOrderReference(rawOrderId);
 
         decimal? amount = decimal.TryParse(dispute.Amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount)
             ? parsedAmount
@@ -1485,8 +1589,15 @@ public partial class ShopPayPaymentProvider(
         {
             eventType = WebhookEventType.DisputeOpened;
         }
-        else if (normalizedStatus is "won" or "lost")
+        else if (normalizedStatus is "won" or "lost" or "accepted")
         {
+            // An accepted dispute is one that the merchant does not contest, so the money is gone
+            eventType = WebhookEventType.DisputeResolved;
+            disputeOutcome = normalizedStatus == "won" ? "won" : "lost";
+        }
+        else if (normalizedStatus == "charge_refunded")
+        {
+            // The inquiry ended because the money was refunded. The refund has a webhook of its own.
             eventType = WebhookEventType.DisputeResolved;
             disputeOutcome = normalizedStatus;
         }
@@ -1499,19 +1610,34 @@ public partial class ShopPayPaymentProvider(
             ? webhookId
             : $"{topic}:{transactionId}";
 
-        return WebhookProcessingResult.Successful(
-            eventType: eventType,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency,
-            originalTransactionId: originalTransactionId,
-            reason: dispute.Reason,
-            disputeOutcome: disputeOutcome);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = eventType,
+            EventId = eventId,
+            TransactionId = transactionId,
+            OriginalTransactionId = originalTransactionId,
+            GatewayReference = ToOrderReference(rawOrderId),
+            OrderLookupError = lookupError,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency,
+            Reason = dispute.Reason,
+            DisputeOutcome = disputeOutcome
+        };
     }
 
-    private async Task<(Guid? InvoiceId, string? OriginalTransactionId)> LookupOrderForReconciliationAsync(
+    /// <summary>
+    /// The reference that a payment gets from its <c>orders/paid</c> webhook.
+    /// </summary>
+    private static string? ToOrderReference(string? rawOrderId) =>
+        string.IsNullOrWhiteSpace(rawOrderId) ? null : NormalizeShopifyGid(rawOrderId, "Order");
+
+    /// <summary>
+    /// Asks Shopify which invoice and payment an order is about. An error means that Shopify did not say, not that there is none,
+    /// and that the webhook must come again.
+    /// </summary>
+    private async Task<(Guid? InvoiceId, string? OriginalTransactionId, string? Error)> LookupOrderForReconciliationAsync(
         ShopPayConfig config,
         string rawOrderId,
         CancellationToken cancellationToken)
@@ -1528,7 +1654,7 @@ public partial class ShopPayPaymentProvider(
                 }
             };
 
-            var (ok, doc, errorMsg, _) = await SendGraphQlAsync(
+            var (ok, doc, errorMsg, errorCode) = await SendGraphQlAsync(
                 endpointUrl: BuildAdminGraphQlUrl(config),
                 accessTokenHeaderName: "X-Shopify-Access-Token",
                 accessToken: config.AdminAccessToken!,
@@ -1538,29 +1664,32 @@ public partial class ShopPayPaymentProvider(
 
             if (!ok || doc is null)
             {
-                logger.LogWarning(
-                    "Shop Pay Admin GraphQL order lookup failed during webhook reconciliation for order '{OrderId}': {Error}",
+                var isRefused = IsAccessRefused(errorCode);
+                logger.Log(
+                    isRefused ? LogLevel.Error : LogLevel.Warning,
+                    "Shop Pay Admin GraphQL order lookup failed during webhook reconciliation for order '{OrderId}': {Error} {Advice}",
                     orderGid,
-                    errorMsg);
-                return (null, null);
+                    errorMsg,
+                    isRefused ? AccessRefusedMessage : "Shopify is expected to send the webhook again.");
+
+                // Another copy of the webhook would be refused too, and Shopify removes a webhook after eight failures. The health
+                // check shows a refused token to staff
+                return (null, null, isRefused ? null : NoAnswerMessage);
             }
 
             using (doc)
             {
-                if (!TryGetObjectProperty(doc.RootElement, "data", out var dataElement) ||
-                    !TryGetObjectProperty(dataElement, "order", out var orderElement))
+                if (!TryGetObjectProperty(doc.RootElement, "data", out var dataElement))
                 {
-                    return (null, null);
+                    return (null, null, NoAnswerMessage);
                 }
 
-                Guid? resolvedInvoiceId = null;
-                var sourceIdentifier = GetStringProperty(orderElement, "sourceIdentifier");
-                if (!string.IsNullOrWhiteSpace(sourceIdentifier) &&
-                    Guid.TryParse(sourceIdentifier.Trim(), out var parsedSourceGuid))
+                if (!TryGetObjectProperty(dataElement, "order", out var orderElement))
                 {
-                    resolvedInvoiceId = parsedSourceGuid;
+                    return (null, null, null);
                 }
 
+                var resolvedInvoiceId = ReadSourceIdentifier(GetStringProperty(orderElement, "sourceIdentifier"));
                 if (!resolvedInvoiceId.HasValue &&
                     orderElement.TryGetProperty("customAttributes", out var attrsElement) &&
                     attrsElement.ValueKind == JsonValueKind.Array)
@@ -1597,17 +1726,45 @@ public partial class ShopPayPaymentProvider(
                     }
                 }
 
-                return (resolvedInvoiceId, resolvedOriginalTxId);
+                return (resolvedInvoiceId, resolvedOriginalTxId, null);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(
                 ex,
                 "Failed to query Shopify Admin GraphQL for order '{OrderId}' during webhook reconciliation.",
                 rawOrderId);
-            return (null, null);
+            return (null, null, NoAnswerMessage);
         }
+    }
+
+    /// <summary>
+    /// Whether Shopify turned the Admin API token down. Asking again does not help then.
+    /// </summary>
+    private static bool IsAccessRefused(string? errorCode) => errorCode is "401" or "403" or "ACCESS_DENIED";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Checkout works without a valid Admin API token, so nothing else tells staff that refunds and disputes made in Shopify
+    /// are no longer recorded.
+    /// </remarks>
+    public override async Task<string?> FindSettingsProblemAsync(CancellationToken cancellationToken = default)
+    {
+        if (_config is not { IsConfigured: true, AdminAccessToken: { Length: > 0 } adminAccessToken } config)
+        {
+            return null;
+        }
+
+        var (ok, doc, _, errorCode) = await SendGraphQlAsync(
+            endpointUrl: BuildAdminGraphQlUrl(config),
+            accessTokenHeaderName: "X-Shopify-Access-Token",
+            accessToken: adminAccessToken,
+            graphQlRequest: new ShopPayGraphQlRequest { Query = "query { orders(first: 1) { nodes { id } } }" },
+            idempotencyKey: null,
+            cancellationToken: cancellationToken);
+        doc?.Dispose();
+        return !ok && IsAccessRefused(errorCode) ? AccessRefusedMessage : null;
     }
 
     private static (decimal Total, bool HasAny, string? Currency) SumRefundTransactionsByStatus(
@@ -1662,6 +1819,45 @@ public partial class ShopPayPaymentProvider(
             : $"{prefix}{trimmed}";
     }
 
+    /// <summary>
+    /// The invoice ID and a random part, because Shopify wants another identifier for each session, also when the shopper
+    /// tries to pay the same invoice again.
+    /// </summary>
+    private static string BuildSourceIdentifier(Guid invoiceId) =>
+        invoiceId == Guid.Empty ? Guid.NewGuid().ToString() : $"{invoiceId}-{Guid.NewGuid().ToString("N")[..12]}";
+
+    /// <summary>
+    /// True when <paramref name="sourceIdentifier"/> carries a per-session random suffix (<c>{invoiceId}-{12 hex}</c>)
+    /// rather than a legacy bare invoice GUID, making it unique to a single Shop Pay payment attempt (and matching
+    /// <paramref name="expectedInvoiceId"/> when supplied).
+    /// </summary>
+    private static bool IsSessionSourceIdentifier(string? sourceIdentifier, Guid? expectedInvoiceId = null)
+    {
+        const int guidLength = 36;
+        var value = sourceIdentifier?.Trim() ?? string.Empty;
+        return value.Length > guidLength + 1 &&
+               value[guidLength] == '-' &&
+               Guid.TryParseExact(value[..guidLength], "D", out var parsedInvoiceId) &&
+               (!expectedInvoiceId.HasValue || expectedInvoiceId.Value == Guid.Empty || parsedInvoiceId == expectedInvoiceId.Value);
+    }
+
+    /// <summary>
+    /// The invoice of a source identifier. Earlier versions sent only the invoice ID.
+    /// </summary>
+    private static Guid? ReadSourceIdentifier(string? sourceIdentifier)
+    {
+        const int guidLength = 36;
+        var value = sourceIdentifier?.Trim() ?? string.Empty;
+        if (Guid.TryParse(value, out var invoiceId))
+        {
+            return invoiceId;
+        }
+
+        return value.Length > guidLength && value[guidLength] == '-' && Guid.TryParseExact(value[..guidLength], "D", out invoiceId)
+            ? invoiceId
+            : null;
+    }
+
     private static Guid? ExtractInvoiceId(
         List<ShopPayNoteAttribute>? noteAttributes,
         string? sourceIdentifier,
@@ -1681,17 +1877,16 @@ public partial class ShopPayPaymentProvider(
                      string.Equals(normalizedName, "invoice_id", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(normalizedName, "source_identifier", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(normalizedName, "merchello_invoice_id", StringComparison.OrdinalIgnoreCase)) &&
-                    Guid.TryParse(attr.Value.Trim(), out var parsedNoteGuid))
+                    ReadSourceIdentifier(attr.Value) is { } noteInvoiceId)
                 {
-                    return parsedNoteGuid;
+                    return noteInvoiceId;
                 }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(sourceIdentifier) &&
-            Guid.TryParse(sourceIdentifier.Trim(), out var parsedSourceGuid))
+        if (ReadSourceIdentifier(sourceIdentifier) is { } sourceInvoiceId)
         {
-            return parsedSourceGuid;
+            return sourceInvoiceId;
         }
 
         if (!string.IsNullOrWhiteSpace(checkoutToken) &&
@@ -1754,7 +1949,7 @@ public partial class ShopPayPaymentProvider(
         catch (JsonException ex)
         {
             logger.LogWarning(ex, "Invalid JSON returned by Shopify GraphQL API.");
-            return (false, null, "Invalid JSON returned by Shopify API.", null);
+            return (false, null, "Invalid JSON returned by Shopify API.", InvalidResponseCode);
         }
 
         if (doc.RootElement.ValueKind == JsonValueKind.Object &&
@@ -1781,11 +1976,14 @@ public partial class ShopPayPaymentProvider(
         string formattedAmount,
         string currency,
         string label,
-        string locale) =>
+        string locale,
+        string? paymentMethod) =>
         new
         {
             locale = NormalizeLocale(locale),
             presentmentCurrency = currency,
+            // One-time token from the paymentconfirmationrequested event
+            paymentMethod = string.IsNullOrWhiteSpace(paymentMethod) ? null : paymentMethod.Trim(),
             subtotal = new { amount = formattedAmount, currencyCode = currency },
             total = new { amount = formattedAmount, currencyCode = currency },
             lineItems = new[]
@@ -1898,6 +2096,26 @@ public partial class ShopPayPaymentProvider(
         }
 
         return (parentId, gateway, amount, currency);
+    }
+
+    /// <summary>
+    /// Whether a failed payment submission may still have reached Shopify.
+    /// </summary>
+    private static bool IsUnknownOutcome(string? errorCode) =>
+        errorCode is InvalidResponseCode or "INTERNAL_SERVER_ERROR" or "408" ||
+        (int.TryParse(errorCode, NumberStyles.None, CultureInfo.InvariantCulture, out var status) && status >= 500);
+
+    private static bool IsRefundDeclined(JsonElement refundElement)
+    {
+        if (!TryGetObjectProperty(refundElement, "transactions", out var transactions) ||
+            !transactions.TryGetProperty("nodes", out var nodes) ||
+            nodes.ValueKind != JsonValueKind.Array ||
+            nodes.GetArrayLength() == 0)
+        {
+            return false;
+        }
+
+        return nodes.EnumerateArray().All(node => GetStringProperty(node, "status") is "FAILURE" or "ERROR");
     }
 
     private static decimal? ExtractRefundedAmount(JsonElement refundElement)

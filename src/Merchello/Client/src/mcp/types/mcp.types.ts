@@ -145,12 +145,19 @@ export interface McpOAuthConsentDecisionResultDto {
   approved: boolean;
 }
 
+export interface McpProposalAlertDto {
+  code: string;
+  detail?: string | null;
+}
+
 export interface McpProposalChangeItemDto {
   entity: string;
   field: string;
   oldValue?: string | null;
   newValue?: string | null;
   operation: string;
+  note?: string | null;
+  alerts?: McpProposalAlertDto[];
 }
 
 export interface McpProviderHandoffSensitiveFieldDto {
@@ -158,10 +165,13 @@ export interface McpProviderHandoffSensitiveFieldDto {
   label: string;
   description?: string | null;
   isRequired: boolean;
+  /** False for a setting that is no secret, which a store needs for a set of its own and the assistant did not send. */
+  isSensitive: boolean;
   fieldType: string;
 }
 
 export interface McpProposalPreviewDto {
+  formatVersion?: number;
   changes: McpProposalChangeItemDto[];
   warnings: string[];
   skipped: string[];
@@ -197,6 +207,7 @@ export interface McpProposalDetailDto extends McpProposalListItemDto {
   storeKey?: string | null;
   storeDisplayName?: string | null;
   preview?: McpProposalPreviewDto | null;
+  requiresRestaging?: boolean;
   targetIds: string[];
   requiredPermissions: string[];
   resultJson?: string | null;

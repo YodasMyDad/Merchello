@@ -61,6 +61,10 @@ public class PostPurchaseUpsellController(
         var result = await postPurchaseService.GetAvailableUpsellsAsync(invoiceId, ct);
         if (result == null) return NotFound();
 
+        // Only the account holder can be charged, and only they may see the card
+        if (result.SavedPaymentMethod != null && await memberManager.GetCurrentMemberAsync() == null)
+            return NotFound();
+
         ResolveProductImageUrls(result.Suggestions);
         return Ok(result);
     }
@@ -121,9 +125,15 @@ public class PostPurchaseUpsellController(
                 SavedPaymentMethodId = request.SavedPaymentMethodId,
                 IdempotencyKey = request.IdempotencyKey,
                 Addons = request.Addons,
+                ShownTotal = request.ShownTotal,
             }, ct);
 
-        return result.Success ? Ok(result.Data) : BadRequest(result.ErrorMessage);
+        if (!result.Success)
+            return BadRequest(result.ErrorMessage);
+
+        // Payment still being processed: not added yet, but not a failure either. 409 rather than a 2xx,
+        // because storefronts report any 2xx from this endpoint as "added".
+        return result.Data?.Success == true ? Ok(result.Data) : Conflict(result.Data);
     }
 
     /// <summary>

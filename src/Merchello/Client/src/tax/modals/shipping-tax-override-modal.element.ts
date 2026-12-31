@@ -10,6 +10,7 @@ import type {
   ShippingTaxOverrideModalData,
   ShippingTaxOverrideModalValue,
 } from "@tax/modals/shipping-tax-override-modal.token.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -29,6 +30,9 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
+  @state() private _regionsLoadError: string | null = null;
+  @state() private _taxGroupsLoadError: string | null = null;
   @state() private _isLoadingRegions = false;
   @state() private _isLoadingTaxGroups = true;
   @state() private _countryCode = "";
@@ -67,7 +71,8 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
   private async _loadCountries(): Promise<void> {
     this._isLoadingCountries = true;
 
-    const { data } = await MerchelloApi.getLocalityCountries();
+    const { data, error } = await MerchelloApi.getLocalityCountries();
+    this._countriesLoadError = error?.message ?? null;
     if (data) {
       this._countries = data.map((c) => ({ code: c.code, name: c.name }));
     }
@@ -78,8 +83,10 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
   private async _loadRegions(countryCode: string): Promise<void> {
     this._isLoadingRegions = true;
     this._regions = [];
+    this._regionsLoadError = null;
 
-    const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+    const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+    this._regionsLoadError = error?.message ?? null;
     if (data) {
       this._regions = data.map((r) => ({ regionCode: r.regionCode, name: r.name }));
     }
@@ -90,7 +97,8 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
   private async _loadTaxGroups(): Promise<void> {
     this._isLoadingTaxGroups = true;
 
-    const { data } = await MerchelloApi.getTaxGroups();
+    const { data, error } = await MerchelloApi.getTaxGroups();
+    this._taxGroupsLoadError = error?.message ?? null;
     if (data) {
       this._taxGroups = data;
     }
@@ -103,6 +111,7 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
     this._countryCode = value;
     this._regionCode = "";
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (value) {
       this._loadRegions(value);
@@ -176,7 +185,21 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
     return options;
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError ?? this._regionsLoadError ?? this._taxGroupsLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+      this._regionsLoadError !== null ? this._loadRegions(this._countryCode) : undefined,
+      this._taxGroupsLoadError !== null ? this._loadTaxGroups() : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -281,6 +304,10 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
     return html`
       <umb-body-layout headline=${headline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <!-- Info section -->
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
@@ -420,7 +447,7 @@ export class MerchelloShippingTaxOverrideModalElement extends UmbModalBaseElemen
             look="primary"
             color="positive"
             label=${submitLabel}
-            ?disabled=${this._isSaving || !this._countryCode}
+            ?disabled=${this._isSaving || this._loadError !== null || !this._countryCode}
             @click=${this._save}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}

@@ -107,6 +107,24 @@ public static class StartupStepGuard
         return false;
     }
 
+    /// <summary>
+    /// The same for a missing column: the tables are of an older version, and the migrations have not run yet.
+    /// </summary>
+    internal static bool IsMissingColumnException(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: 207 } ||
+                (current is SqliteException { SqliteErrorCode: 1 } &&
+                 current.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void CancelAndObserveAbandonedTask(CancellationTokenSource stepCts, Task? workTask)
     {
         try

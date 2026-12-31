@@ -19,6 +19,9 @@ public class GoogleShoppingCategoryService(
     ILogger<GoogleShoppingCategoryService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null) : IGoogleShoppingCategoryService
 {
+    /// <summary>The client that gets the list of categories. It gives up quickly, because staff wait for it on the product page.</summary>
+    internal const string HttpClientName = "GoogleShoppingTaxonomy";
+
     private const int DefaultLimit = 25;
     private const int MaxLimit = 100;
     private const string TaxonomyPrefix = "https://www.google.com/basepages/producttype/taxonomy.en-";
@@ -74,7 +77,7 @@ public class GoogleShoppingCategoryService(
     {
         try
         {
-            var client = httpClientFactory.CreateClient();
+            var client = httpClientFactory.CreateClient(HttpClientName);
             using var response = await client.GetAsync(sourceUrl, cancellationToken);
             response.EnsureSuccessStatusCode();
 

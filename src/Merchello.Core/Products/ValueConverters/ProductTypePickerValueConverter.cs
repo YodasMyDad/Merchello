@@ -33,7 +33,7 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
         => typeof(IEnumerable<ProductType>);
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
-        => PropertyCacheLevel.Element;
+        => PropertyCacheLevel.None; // The page does not change when the shop does. See PickedItems.
 
     public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.None;
@@ -97,31 +97,13 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
         }).ToList();
     }
 
-    private static List<ProductType> LoadOrderedProductTypes(IServiceProvider serviceProvider, List<Guid> ids)
-    {
-        var productTypeService = serviceProvider.GetRequiredService<IProductTypeService>();
-
-        // Fetch product types using batch method to avoid N+1 queries
-        // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
-        List<ProductType> productTypes;
-        using (System.Threading.ExecutionContext.SuppressFlow())
-        {
-            productTypes = Task.Run(() => productTypeService.GetProductTypesByIds(ids)).GetAwaiter().GetResult();
-        }
-
-        // Preserve the original order from the stored value
-        List<ProductType> orderedProductTypes = new(ids.Count);
-        foreach (var id in ids)
-        {
-            var productType = productTypes.Find(t => t.Id == id);
-            if (productType != null)
-            {
-                orderedProductTypes.Add(productType);
-            }
-        }
-
-        return orderedProductTypes;
-    }
+    private static List<ProductType> LoadOrderedProductTypes(IServiceProvider serviceProvider, List<Guid> ids) =>
+        PickedItems.Load(
+            serviceProvider,
+            "product-type",
+            ids,
+            item => item.Id,
+            ct => serviceProvider.GetRequiredService<IProductTypeService>().GetProductTypesByIds(ids, ct));
 
     private static List<Guid> ParseProductTypeIds(string? value)
     {

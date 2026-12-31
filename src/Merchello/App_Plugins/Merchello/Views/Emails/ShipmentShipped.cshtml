@@ -42,7 +42,7 @@
     <mj-text>
       @if (isLocalPickup)
       {
-        <text>Your order <strong>#@orderNumber</strong> is ready for collection@if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> }.</text>
+        <text>Your order <strong>#@orderNumber</strong> is ready for collection@{ if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> } }.</text>
       }
       else
       {
@@ -100,8 +100,8 @@
   <mj-column>
     @Html.Mjml().Heading(isLocalPickup ? "Items Ready for Pickup" : "Items in This Shipment", level: 2)
     @(mjml != null
-        ? mjml.LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, isGift, invoice?.Culture)
-        : Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
+        ? mjml.InvoiceLineItemsTable(shipment.LineItems, invoice, isGift, invoice?.Culture)
+        : Html.Mjml().InvoiceLineItemsTable(shipment.LineItems, invoice))
   </mj-column>
 </mj-section>
 }
@@ -164,7 +164,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about your @(isLocalPickup ? "pickup" : "delivery"), contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions about your @(isLocalPickup ? "pickup" : "delivery"), contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

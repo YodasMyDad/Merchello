@@ -768,7 +768,9 @@ public class AgentAuthenticationMiddleware(
         {
             try
             {
+#pragma warning disable MERCH048 // Nobody gets in when the list of allowed agents cannot be read.
                 var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+#pragma warning restore MERCH048
                 if (runtimeSettings.Ucp.AllowedAgents != null)
                 {
                     return runtimeSettings.Ucp.AllowedAgents;

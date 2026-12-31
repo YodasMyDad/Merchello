@@ -20,6 +20,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
         Description = "Built-in provider for gift card and store credit redemptions, split-tender payments, and refunds.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsPartialPayments = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = false,
@@ -118,7 +119,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
     {
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Gift card transaction ID is required for refund.");
+            return RefundResult.Refused("Gift card transaction ID is required for refund.");
         }
 
         // TransactionId format: gc:{giftCardId:N}:{txId:N}
@@ -128,13 +129,13 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
             !Guid.TryParse(parts[1], out var giftCardId) ||
             giftCardId == Guid.Empty)
         {
-            return RefundResult.Failure("Unable to resolve gift card from transaction reference.");
+            return RefundResult.Refused("Unable to resolve gift card from transaction reference.");
         }
 
         var amount = request.Amount ?? request.OriginalAmount ?? 0m;
         if (amount <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var refundReference = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
@@ -152,7 +153,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
 
         if (!refundResult.Success)
         {
-            return RefundResult.Failure(refundResult.Messages.FirstOrDefault()?.Message ?? "Gift card refund failed.");
+            return RefundResult.Refused(refundResult.Messages.FirstOrDefault()?.Message ?? "Gift card refund failed.");
         }
 
         return RefundResult.Successful(

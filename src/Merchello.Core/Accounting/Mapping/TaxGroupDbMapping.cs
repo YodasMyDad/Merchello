@@ -12,6 +12,6 @@ public class TaxGroupDbMapping : IEntityTypeConfiguration<TaxGroup>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
         builder.Property(x => x.Name).HasMaxLength(300);
-        builder.Property(x => x.TaxPercentage).HasPrecision(5, 2);
+        builder.Property(x => x.TaxPercentage).HasPrecision(7, 4);
     }
 }

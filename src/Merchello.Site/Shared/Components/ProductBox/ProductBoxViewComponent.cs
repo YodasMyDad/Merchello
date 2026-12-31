@@ -6,7 +6,6 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Site.Shared.Helpers;
-using Merchello.Site.Shared.Services;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.PublishedCache;
 using Umbraco.Extensions;
@@ -47,13 +46,6 @@ public class ProductBoxViewComponent(
             {
                 imageUrl = media.GetCropUrl(width: 600, height: 600);
             }
-        }
-
-        if (string.IsNullOrEmpty(imageUrl))
-        {
-            imageUrl = StarterProductImageCatalog.GetProductImagePath(
-                product.ProductRoot?.RootName ?? product.Name,
-                product.ProductRoot?.ProductType?.Name);
         }
 
         var displayPrice = await product.GetDisplayPriceAsync(resolvedDisplayContext, taxService, currencyService);

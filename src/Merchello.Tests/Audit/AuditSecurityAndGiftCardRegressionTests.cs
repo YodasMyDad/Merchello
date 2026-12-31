@@ -268,13 +268,13 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
         // Concurrent overspend storm (5 parallel 40 USD redemptions on a 50 USD card)
         // Total debited across all concurrent callers MUST NEVER exceed initial balance (50 USD)
         var concurrentTasks = Enumerable.Range(1, 5)
-            .Select(i => giftCardService.RedeemAsync(new RedeemGiftCardParameters
+            .Select(i => Task.Run(() => giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {
                 Code = card.Code,
                 Amount = 40m,
                 CurrencyCode = "USD",
                 TransactionReference = $"race-{i}-{Guid.NewGuid():N}"
-            }))
+            })))
             .ToArray();
         var results = await Task.WhenAll(concurrentTasks);
 
@@ -332,12 +332,12 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
             "ERP-42");
         publicWrite.Success.ShouldBeTrue();
         publicWrite.ResultObject.ShouldNotBeNull();
-        publicWrite.ResultObject["erpSyncRef"].UnwrapJsonElement()?.ToString().ShouldBe("ERP-42");
+        publicWrite.ResultObject["erpSyncRef"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("ERP-42");
 
         _fixture.DbContext.ChangeTracker.Clear();
         var persisted = await _fixture.DbContext.Invoices.Include(i => i.Orders).FirstAsync(i => i.Id == invoice.Id);
-        persisted.Orders!.Single().GetProtectedExtendedData()["InternalFraudScore"].UnwrapJsonElement()?.ToString().ShouldBe("99");
-        persisted.ExtendedData["erpSyncRef"].UnwrapJsonElement()?.ToString().ShouldBe("ERP-42");
+        persisted.Orders!.Single().GetProtectedExtendedData()["InternalFraudScore"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("99");
+        persisted.ExtendedData["erpSyncRef"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("ERP-42");
     }
 
     [Fact]
@@ -441,9 +441,12 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
             var jsonFile = exportSummary.WrittenFiles.Single(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
             // Tamper with exported JSON -> import/report must fail SHA-256 check
-            await File.AppendAllTextAsync(jsonFile, "\n ");
-            await Should.ThrowAsync<InvalidOperationException>(() =>
+            var exportedJson = await File.ReadAllTextAsync(jsonFile);
+            exportedJson.ShouldContain("\"lowStockThreshold\": 5,");
+            await File.WriteAllTextAsync(jsonFile, exportedJson.Replace("\"lowStockThreshold\": 5,", "\"lowStockThreshold\": 6,"));
+            var refused = await Should.ThrowAsync<InvalidOperationException>(() =>
                 uSyncService.ReportFromFolderAsync("uSync/v17/Merchello"));
+            refused.Message.ShouldContain("was changed or damaged after it was exported");
         }
         finally
         {

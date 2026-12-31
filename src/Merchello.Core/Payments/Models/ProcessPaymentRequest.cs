@@ -144,7 +144,8 @@ public class ProcessPaymentRequest
     // =====================================================
 
     /// <summary>
-    /// The customer ID for this payment. Required for vaulting operations.
+    /// The customer ID for this payment. Required for vaulting operations. It is the invoice ID when the payment method is
+    /// saved for this order only, because the buyer is not the holder of the customer's account.
     /// </summary>
     public Guid? CustomerId { get; init; }
 
@@ -191,6 +192,12 @@ public class ProcessPaymentRequest
     public Guid? SavedPaymentMethodId { get; init; }
 
     /// <summary>
+    /// Whether the shopper has already paid at the gateway, or in the browser, so this only finds out how the payment
+    /// ended and records it. It is then never refused because another payment of the order is unfinished.
+    /// </summary>
+    public bool IsConfirmation { get; init; }
+
+    /// <summary>
     /// Optional total tax amount included in <see cref="Amount"/> (in invoice presentment currency).
     /// </summary>
     public decimal? TaxAmount { get; set; }
@@ -199,4 +206,10 @@ public class ProcessPaymentRequest
     /// Optional itemized order lines for gateways that require line-level payloads when authorizing/placing orders (e.g., Klarna).
     /// </summary>
     public IReadOnlyList<PaymentRequestLineItem>? OrderLines { get; set; }
+
+    /// <summary>
+    /// Set by the provider when the gateway did not accept the idempotency key, so it cannot recognise a repeated request.
+    /// Staff then get a note on the order.
+    /// </summary>
+    internal bool WasSentWithoutKey { get; set; }
 }

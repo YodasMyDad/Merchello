@@ -14,6 +14,8 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -53,7 +55,9 @@ public class BuildExpressConfigFromBasketTests
         _service = CreateService(new Mock<ICheckoutService>().Object);
     }
 
-    private CheckoutPaymentsOrchestrationService CreateService(ICheckoutService checkoutService)
+    private CheckoutPaymentsOrchestrationService CreateService(
+        ICheckoutService checkoutService,
+        IMerchelloStoreSettingsService? storeSettingsService = null)
     {
         var paymentService = new Mock<IPaymentService>().Object;
         var savedPaymentMethodService = new Mock<ISavedPaymentMethodService>().Object;
@@ -94,7 +98,8 @@ public class BuildExpressConfigFromBasketTests
             guardService,
             _settings,
             httpContextAccessor,
-            new Mock<ILogger<CheckoutExpressPaymentService>>().Object);
+            new Mock<ILogger<CheckoutExpressPaymentService>>().Object,
+            storeSettingsService: storeSettingsService);
 
         var savedService = new CheckoutSavedPaymentService(
             _providerManager.Object,
@@ -189,6 +194,7 @@ public class BuildExpressConfigFromBasketTests
         result.Tax.ShouldBe(10m);
         result.Currency.ShouldBe("GBP");
         result.DecimalPlaces.ShouldBe(2);
+        result.Layout.ShouldBe("Auto");
         result.Methods.Count.ShouldBe(1);
         result.Methods[0].ProviderAlias.ShouldBe("stripe");
         result.Methods[0].MethodAlias.ShouldBe("applepay");
@@ -263,6 +269,64 @@ public class BuildExpressConfigFromBasketTests
         checkoutServiceMock.Verify(
             x => x.GetBasket(It.IsAny<GetBasketParameters>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task BuildExpressConfigFromBasketAsync_ProjectsConfiguredExpressCheckoutLayout()
+    {
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    StoreCurrencyCode = "GBP"
+                },
+                Checkout = new CheckoutSettings
+                {
+                    ExpressCheckoutLayout = ExpressCheckoutLayout.SingleColumn
+                }
+            });
+
+        var service = CreateService(new Mock<ICheckoutService>().Object, storeSettingsMock.Object);
+
+        _providerManager
+            .Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new PaymentMethodDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    DisplayName = "Apple Pay",
+                    MethodType = "ApplePay"
+                }
+            });
+
+        var mockProvider = new Mock<IPaymentProvider>();
+        mockProvider
+            .Setup(p => p.GetExpressCheckoutClientConfigAsync(
+                "applepay", It.IsAny<decimal>(), "GBP", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ExpressCheckoutClientConfig
+            {
+                ProviderAlias = "stripe",
+                MethodAlias = "applepay",
+                IsAvailable = true,
+                MethodType = "ApplePay",
+                SdkUrl = "https://js.stripe.com/v3/"
+            });
+
+        _providerManager
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(mockProvider.Object, null));
+
+        var basket = CreateBasket(total: 50m, subTotal: 45m, shipping: 5m, tax: 0m);
+
+        var result = await service.BuildExpressConfigFromBasketAsync(basket);
+
+        result.Layout.ShouldBe("SingleColumn");
+        result.Methods.Count.ShouldBe(1);
     }
 
     private static Basket CreateBasket(decimal total, decimal subTotal, decimal shipping, decimal tax)

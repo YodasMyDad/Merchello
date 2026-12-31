@@ -171,6 +171,8 @@
     "openOrdersWarning": "Faturas: %0%. Limpar os detalhes de entrega antes da conclusão do atendimento pode impedir a entrega.",
     "acknowledgeOpenOrdersLabel": "Reconhecer pedidos em aberto e prosseguir com a exclusão",
     "acknowledgeOpenOrdersText": "Entendo que há pedidos em aberto em andamento e autorizo explicitamente a exclusão dos PII agora",
+    "unansweredPaymentsWarning": "Faturas: %0%. O provedor de pagamento não informou o que aconteceu com um pagamento, uma captura ou um reembolso. Resolva isso primeiro: após a exclusão, não será possível ver de quem era.",
+    "acknowledgeUnansweredPayments": "Entendo e autorizo a exclusão dos dados pessoais agora",
     "deleteLinkedMemberLabel": "Também excluir permanentemente a conta de membro do Umbraco vinculada",
     "deleteLinkedMemberText": "Também excluir permanentemente a conta de membro do Umbraco vinculada (%0%)",
     "deleteLinkedMemberHint": "Deixe desmarcado se o membro do Umbraco for compartilhado com áreas não comerciais do site. O vínculo MemberKey do cliente sempre é removido.",

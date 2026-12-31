@@ -366,13 +366,14 @@ public class DiscountMultiNodeUsageHardeningTests : IClassFixture<ServiceTestFix
             await stageDb1.SaveChangesAsync();
         }
 
-        // Verify the parent Discount row was locked/touched by ExecuteUpdateAsync
+        // The usage locks the parent Discount row without changing it: the date tells an open form that somebody edited
+        // the discount, and an order is no edit. TryStageUsageInDbContextAsync_HoldsTheParentDiscountRow proves the lock.
         await using (var checkDiscountDb = _fixture.CreateDbContext())
         {
             var refreshed = await checkDiscountDb.Discounts
                 .AsNoTracking()
                 .FirstAsync(d => d.Id == discount.Id);
-            refreshed.DateUpdated.ShouldBeGreaterThan(pastTimestamp);
+            refreshed.DateUpdated.ShouldBe(pastTimestamp);
         }
 
         // Second invoice rejected by TotalUsageLimit = 1

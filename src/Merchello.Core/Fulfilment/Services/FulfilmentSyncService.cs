@@ -3,6 +3,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
@@ -15,6 +16,9 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -32,11 +36,13 @@ public class FulfilmentSyncService(
     IOptions<FulfilmentSettings> settings,
     ILogger<FulfilmentSyncService> logger,
     InventoryMovementFactory? inventoryMovementFactory = null,
-    IStoreContext? storeContext = null) : IFulfilmentSyncService
+    IStoreContext? storeContext = null,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IFulfilmentSyncService
 {
     private const int MaxInventoryRetryAttempts = 5;
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
+    private readonly IProviderSettingsProtector _settingsProtector = providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
 
     /// <inheritdoc />
     public async Task<FulfilmentSyncLog> SyncProductsAsync(Guid providerConfigId, CancellationToken cancellationToken = default)
@@ -214,6 +220,9 @@ public class FulfilmentSyncService(
                 return syncLog;
             }
 
+            // Which orders the provider certainly knows is only clear before its list is read.
+            var providerReservations = await StartReservationsAsync(providerConfigId, registeredProvider, cancellationToken);
+
             // Get inventory levels from provider
             logger.LogInformation("Fetching inventory levels from provider {ProviderKey}", registeredProvider.Metadata.Key);
 
@@ -256,37 +265,6 @@ public class FulfilmentSyncService(
             {
                 await readScope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    // When syncing a secondary-store override, shared/inherited warehouses still reference the Global
-                    // FulfilmentProviderConfiguration.Id for the same ProviderKey. Include both IDs and intersect
-                    // with the store's warehouse allow-list when scoped to a store.
-                    var matchingConfigIds = new List<Guid> { providerConfigId };
-                    if (config?.StoreId.HasValue == true && !string.IsNullOrWhiteSpace(config.ProviderKey))
-                    {
-                        var globalConfigIds = await db.ProviderConfigurations
-                            .OfType<FulfilmentProviderConfiguration>()
-                            .AsNoTracking()
-                            .Where(c => c.StoreId == null && c.ProviderKey == config.ProviderKey)
-                            .Select(c => c.Id)
-                            .ToListAsync(cancellationToken);
-
-                        foreach (var globalId in globalConfigIds)
-                        {
-                            if (!matchingConfigIds.Contains(globalId))
-                            {
-                                matchingConfigIds.Add(globalId);
-                            }
-                        }
-                    }
-
-                    var linkedWarehouseQuery = db.Warehouses
-                        .AsNoTracking()
-                        .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
-                                     matchingConfigIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
-                                    (w.FulfilmentProviderConfigurationId == null &&
-                                     w.Supplier != null &&
-                                     w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
-                                     matchingConfigIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)));
-
                     Guid? scopedStoreId = config?.StoreId;
                     if (!scopedStoreId.HasValue &&
                         storeContext != null &&
@@ -296,6 +274,7 @@ public class FulfilmentSyncService(
                         scopedStoreId = storeContext.CurrentStoreId;
                     }
 
+                    List<Guid>? allowedIds = null;
                     if (scopedStoreId.HasValue)
                     {
                         var restrictWarehouses = await db.MerchelloStores
@@ -306,18 +285,15 @@ public class FulfilmentSyncService(
 
                         if (restrictWarehouses)
                         {
-                            var allowedIds = await db.MerchelloStoreWarehouses
+                            allowedIds = await db.MerchelloStoreWarehouses
                                 .AsNoTracking()
                                 .Where(sw => sw.StoreId == scopedStoreId.Value)
                                 .Select(sw => sw.WarehouseId)
                                 .ToListAsync(cancellationToken);
-                            linkedWarehouseQuery = linkedWarehouseQuery.Where(w => allowedIds.Contains(w.Id));
                         }
                     }
 
-                    var linkedWarehouseIds = await linkedWarehouseQuery
-                        .Select(w => w.Id)
-                        .ToListAsync(cancellationToken);
+                    var linkedWarehouseIds = await FindLinkedWarehousesAsync(db, providerConfigId, config, allowedIds, cancellationToken);
 
                     if (linkedWarehouseIds.Count == 0)
                     {
@@ -388,6 +364,8 @@ public class FulfilmentSyncService(
             // Apply each SKU update under InventoryService's striped StockLock with per-row optimistic concurrency retry
             if (hasLinkedWarehouses)
             {
+                var reservedStock = await LoadReservedStockAsync(
+                    providerReservations, productWarehousesByProductId.Keys, onlyProductId: null, cancellationToken);
                 foreach (var level in inventoryLevels)
                 {
                     try
@@ -409,6 +387,8 @@ public class FulfilmentSyncService(
                             level,
                             syncMode,
                             syncLog.Id,
+                            providerReservations,
+                            reservedStock,
                             providerKey,
                             cancellationToken);
 
@@ -652,51 +632,15 @@ public class FulfilmentSyncService(
                 }
             }
 
-            // Resolve warehouses linked to this provider (including Global config for the same ProviderKey on store overrides)
-            var matchingConfigIds = new List<Guid> { providerConfigId };
-            if (effectiveConfig?.StoreId.HasValue == true && !string.IsNullOrWhiteSpace(effectiveConfig.ProviderKey))
+            var targetWarehouseIds = (await FindLinkedWarehousesAsync(db, providerConfigId, effectiveConfig, allowedWarehouseIds, cancellationToken)).ToHashSet();
+            if (targetWarehouseIds.Count == 0)
             {
-                var globalConfigIds = await db.ProviderConfigurations
-                    .OfType<FulfilmentProviderConfiguration>()
-                    .AsNoTracking()
-                    .Where(c => c.StoreId == null && c.ProviderKey == effectiveConfig.ProviderKey)
-                    .Select(c => c.Id)
-                    .ToListAsync(cancellationToken);
-
-                foreach (var globalId in globalConfigIds)
-                {
-                    if (!matchingConfigIds.Contains(globalId))
-                    {
-                        matchingConfigIds.Add(globalId);
-                    }
-                }
-            }
-
-            var linkedWarehouseIds = await db.Warehouses
-                .AsNoTracking()
-                .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
-                             matchingConfigIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
-                            (w.FulfilmentProviderConfigurationId == null &&
-                             w.Supplier != null &&
-                             w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
-                             matchingConfigIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)))
-                .Select(w => w.Id)
-                .ToListAsync(cancellationToken);
-
-            HashSet<Guid>? targetWarehouseIds = null;
-            if (linkedWarehouseIds.Count > 0)
-            {
-                targetWarehouseIds = allowedWarehouseIds != null
-                    ? linkedWarehouseIds.Where(id => allowedWarehouseIds.Contains(id)).ToHashSet()
-                    : linkedWarehouseIds.ToHashSet();
-
-                if (targetWarehouseIds.Count == 0)
+                if (allowedWarehouseIds != null &&
+                    (await FindLinkedWarehousesAsync(db, providerConfigId, effectiveConfig, allowedIds: null, cancellationToken)).Count > 0)
                 {
                     return new List<Product>();
                 }
-            }
-            else if (allowedWarehouseIds != null)
-            {
+
                 targetWarehouseIds = allowedWarehouseIds;
             }
 
@@ -724,6 +668,55 @@ public class FulfilmentSyncService(
         });
         scope.Complete();
         return products;
+    }
+
+    /// <summary>
+    /// The warehouses, or those of suppliers, that are linked to this account or to the global one. A link means the provider,
+    /// not one account, and older versions saved the account of the store that was selected then. So without a warehouse
+    /// of its own, the account answers for those that are linked to the account of another store. See FulfilmentProviderLink.
+    /// </summary>
+    private static async Task<List<Guid>> FindLinkedWarehousesAsync(
+        MerchelloDbContext db,
+        Guid providerConfigId,
+        FulfilmentProviderConfiguration? config,
+        IReadOnlyCollection<Guid>? allowedIds,
+        CancellationToken cancellationToken)
+    {
+        var accounts = string.IsNullOrWhiteSpace(config?.ProviderKey)
+            ? []
+            : await db.ProviderConfigurations
+                .OfType<FulfilmentProviderConfiguration>()
+                .AsNoTracking()
+                .Where(c => c.ProviderKey == config.ProviderKey)
+                .Select(c => new { c.Id, IsGlobal = c.StoreId == null })
+                .ToListAsync(cancellationToken);
+
+        List<Guid> ownIds = [providerConfigId, .. accounts.Where(a => a.IsGlobal && a.Id != providerConfigId).Select(a => a.Id)];
+        var linked = await FindAsync(ownIds);
+        return linked.Count > 0 ? linked : await FindAsync([.. accounts.Select(a => a.Id).Except(ownIds)]);
+
+        async Task<List<Guid>> FindAsync(List<Guid> configurationIds)
+        {
+            if (configurationIds.Count == 0)
+            {
+                return [];
+            }
+
+            var warehouses = db.Warehouses
+                .AsNoTracking()
+                .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
+                             configurationIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
+                            (w.FulfilmentProviderConfigurationId == null &&
+                             w.Supplier != null &&
+                             w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
+                             configurationIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)));
+            if (allowedIds != null)
+            {
+                warehouses = warehouses.Where(w => allowedIds.Contains(w.Id));
+            }
+
+            return await warehouses.Select(w => w.Id).ToListAsync(cancellationToken);
+        }
     }
 
     /// <summary>
@@ -794,12 +787,52 @@ public class FulfilmentSyncService(
         return null;
     }
 
+    private async Task<ProviderReservations> StartReservationsAsync(
+        Guid providerConfigId,
+        RegisteredFulfilmentProvider registeredProvider,
+        CancellationToken cancellationToken)
+    {
+        var provider = registeredProvider.Provider;
+        var providerKey = registeredProvider.Configuration?.ProviderKey ?? registeredProvider.Metadata.Key;
+        var rowWriter = await ProviderRowWriter.CreateAsync(
+            Guid.Empty,
+            () => Task.FromResult<IEnumerable<(string, bool, Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)>>(
+                [(providerKey, ProviderCredentialResolver.IsBuiltIn(provider), provider.GetConfigurationFieldsAsync)]),
+            _settingsProtector.Protect,
+            json => _settingsProtector.IsProtected(json) ? _settingsProtector.Unprotect(json) : json,
+            cancellationToken);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var reservations = await scope.ExecuteWithContextAsync(async db =>
+            await ProviderReservations.StartAsync(
+                db,
+                await ProviderReservations.GetConfigurationIdsAsync(db, providerConfigId, providerKey, rowWriter, cancellationToken),
+                cancellationToken));
+        scope.Complete();
+        return reservations;
+    }
+
+    private async Task<ProviderReservedStock> LoadReservedStockAsync(
+        ProviderReservations providerReservations,
+        IReadOnlyCollection<Guid> productIds,
+        Guid? onlyProductId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var reservedStock = await scope.ExecuteWithContextAsync(db =>
+            providerReservations.LoadAsync(db, productIds, onlyProductId, cancellationToken));
+        scope.Complete();
+        return reservedStock;
+    }
+
     private async Task<bool> ApplySingleInventoryLevelWithRetryAsync(
         Guid productId,
         Guid warehouseId,
         FulfilmentInventoryLevel level,
         InventorySyncMode syncMode,
         Guid syncLogId,
+        ProviderReservations providerReservations,
+        ProviderReservedStock reservedStock,
         string providerKey,
         CancellationToken cancellationToken)
     {
@@ -816,6 +849,12 @@ public class FulfilmentSyncService(
             for (var attempt = 1; attempt <= MaxInventoryRetryAttempts; attempt++)
             {
                 stockAdjusted = false;
+                var mayReadAgain = attempt < MaxInventoryRetryAttempts;
+                if (attempt > 1)
+                {
+                    reservedStock = await LoadReservedStockAsync(providerReservations, [productId], productId, cancellationToken);
+                }
+
                 try
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
@@ -839,64 +878,26 @@ public class FulfilmentSyncService(
                                 return true;
                             }
 
-                            // Apply update based on sync mode.
-                            // Providers report absolute available quantities. Only preserve local in-flight
-                            // reservations that are backed by physical stock and NOT on unsubmitted AwaitingStock
-                            // backorders; never add unbacked backorder deficits onto Stock or floor Stock at ReservedStock.
-                            var awaitingOrderLines = await db.LineItems
-                                .AsNoTracking()
-                                .Where(li =>
-                                    li.LineItemType == LineItemType.Product &&
-                                    li.ProductId.HasValue &&
-                                    li.Quantity > 0 &&
-                                    li.Order != null &&
-                                    li.Order.WarehouseId == warehouseId &&
-                                    li.Order.Status == OrderStatus.AwaitingStock &&
-                                    li.Order.Invoice != null &&
-                                    !li.Order.Invoice.IsCancelled &&
-                                    !li.Order.Invoice.IsDeleted)
-                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
-                                .ToListAsync(cancellationToken);
-
-                            var awaitingReserved = 0;
-                            Dictionary<Guid, List<ProductBundleComponent>>? bundleCache = null;
-                            foreach (var line in awaitingOrderLines)
+                            if (mayReadAgain && !reservedStock.IsCurrent(productWarehouse))
                             {
-                                if (line.ProductId == productId)
-                                {
-                                    awaitingReserved += line.Quantity;
-                                }
-                                else
-                                {
-                                    bundleCache ??= [];
-                                    if (!bundleCache.TryGetValue(line.ProductId, out var comps))
-                                    {
-                                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
-                                        bundleCache[line.ProductId] = comps;
-                                    }
-
-                                    foreach (var comp in comps)
-                                    {
-                                        if (comp.ComponentProductId == productId)
-                                        {
-                                            awaitingReserved += comp.Quantity * line.Quantity;
-                                        }
-                                    }
-                                }
+                                throw new DbUpdateConcurrencyException("The stock changed after the reservations were read.");
                             }
 
+                            // Apply update based on sync mode.
+                            // The provider reports what is available after the orders it knows. Only what those have reserved
+                            // is added back, and only as far as it is really there: an order that waits for stock, or that the
+                            // provider never got, is not in its number.
                             var stockBefore = productWarehouse.Stock;
                             var reportedAvailable = Math.Max(0, level.AvailableQuantity);
-                            var nonAwaitingReserved = Math.Max(0, productWarehouse.ReservedStock - awaitingReserved);
-                            var physicalInFlightReserved = Math.Min(Math.Max(0, stockBefore), nonAwaitingReserved);
+                            var physicalInFlightReserved = reservedStock.GetLeftOut(productWarehouse, reportedAvailable);
 
                             switch (syncMode)
                             {
                                 case InventorySyncMode.Full:
                                     productWarehouse.Stock = Math.Max(0, reportedAvailable + physicalInFlightReserved);
                                     logger.LogDebug(
-                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, physicalReserved {PhysicalReserved}, awaitingReserved {AwaitingReserved}, totalReserved {Reserved})",
-                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, awaitingReserved, productWarehouse.ReservedStock);
+                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, reserved at the provider {PhysicalReserved}, totalReserved {Reserved})",
+                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, productWarehouse.ReservedStock);
                                     break;
 
                                 case InventorySyncMode.Delta:
@@ -969,14 +970,22 @@ public class FulfilmentSyncService(
 
         if (handled && stockAdjusted)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(
-                    productId,
-                    warehouseId,
-                    stockBeforeAdjustment,
-                    stockAfterAdjustment,
-                    $"Fulfilment {syncMode} inventory sync ({providerKey})"),
-                cancellationToken);
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new StockAdjustedNotification(
+                        productId,
+                        warehouseId,
+                        stockBeforeAdjustment,
+                        stockAfterAdjustment,
+                        $"Fulfilment {syncMode} inventory sync ({providerKey})"),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // The stock is saved, so the sync must not count it as failed
+                logger.LogError(ex, "The stock of product {ProductId} was synchronized, but announcing it failed.", productId);
+            }
         }
 
         return handled;

@@ -58,6 +58,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<CustomerCreatedNotification>,
@@ -106,7 +107,14 @@ public class EmailNotificationHandler(
         => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderCreated, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+    {
+        if (notification.SuppressCustomerMessages)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+    }
 
     public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
     {
@@ -141,7 +149,14 @@ public class EmailNotificationHandler(
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.InvoiceDeleted, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
 
     public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken ct)
-        => ProcessEmailsForStoreAsync(Constants.EmailTopics.OrderCancelled, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
+    {
+        if (notification.SuppressCustomerMessages)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsForStoreAsync(Constants.EmailTopics.OrderCancelled, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
+    }
 
     public Task HandleAsync(InvoiceReminderNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.InvoiceReminder, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
@@ -200,21 +215,27 @@ public class EmailNotificationHandler(
         }
     }
 
-    public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => SendInvoicePaidAsync(notification, notification.Payment, ct);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => SendInvoicePaidAsync(notification, notification.WasPaidBefore ? null : notification.Payment, ct);
+
+    private async Task SendInvoicePaidAsync(MerchelloNotification notification, Accounting.Models.Payment? payment, CancellationToken ct)
     {
         try
         {
-            if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+            if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
             {
                 return;
             }
 
-            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.Payment, ct);
+            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(payment, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             if (paymentService != null)
             {
-                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
+                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
                 if (paymentStatus != InvoicePaymentStatus.Paid)
                 {
                     return;
@@ -223,13 +244,13 @@ public class EmailNotificationHandler(
 
             // Reuse PaymentCreatedNotification shape so existing invoice.paid email templates and token resolvers work unchanged,
             // and carry forward notification.State (e.g., UpsellSuggestions enriched at priority 2050).
-            var paymentNotification = new PaymentCreatedNotification(notification.Payment);
+            var paymentNotification = new PaymentCreatedNotification(payment);
             foreach (var (key, value) in notification.State)
             {
                 paymentNotification.State[key] = value;
             }
 
-            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, payment.InvoiceId, "Invoice", ct);
 
             if (paymentNotification.State.TryGetValue(EmailsQueuedStateKey, out var emailsQueued))
             {
@@ -245,8 +266,9 @@ public class EmailNotificationHandler(
         {
             logger.LogError(
                 ex,
-                "Failed to handle PaymentCapturedNotification for invoice {InvoiceId}",
-                notification.Payment.InvoiceId);
+                "Failed to handle {Notification} for invoice {InvoiceId}",
+                notification.GetType().Name,
+                payment?.InvoiceId);
         }
     }
 
@@ -348,6 +370,11 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
+        if (notification.SuppressCustomerMessages)
+        {
+            return;
+        }
+
         try
         {
             var storeScopeTarget = await ResolveShipmentStoreScopeTargetAsync(notification.Shipment, ct);
@@ -373,6 +400,11 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
     {
+        if (notification.SuppressCustomerMessages)
+        {
+            return;
+        }
+
         // Route to appropriate topic based on new status
         var topic = notification.NewStatus switch
         {
@@ -887,6 +919,11 @@ public class EmailNotificationHandler(
 
             foreach (var config in configurations)
             {
+                if (RepeatedNotifications.IsStored(OutboundDeliveryType.Email, config.Id, topic, entityId))
+                {
+                    continue;
+                }
+
                 try
                 {
                     var delivery = await emailService.QueueDeliveryAsync(config, notification, entityId, entityType, ct);

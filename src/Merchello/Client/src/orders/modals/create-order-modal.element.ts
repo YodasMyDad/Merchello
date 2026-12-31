@@ -1,10 +1,12 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import type { CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type {
@@ -90,6 +92,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   // Validation
   @state() private _validationErrors: Record<string, string> = {};
 
+  #missingChoices = new MerchelloMissingChoicesController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #customerSearchDebounceTimer?: ReturnType<typeof setTimeout>;
@@ -156,6 +159,9 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     this._countries = countriesResult.data ?? [];
     this._addressLookupConfig = lookupConfigResult.data ?? null;
+    this.#missingChoices.report("lists", countriesResult.error ?? lookupConfigResult.error, () =>
+      this._loadReferenceData(),
+    );
 
     this._isLoading = false;
   }
@@ -173,12 +179,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       this._shippingRegions = [];
     }
 
-    const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+    const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
 
     const latestRequestId = prefix === "billing"
       ? this.#billingRegionsRequestId
       : this.#shippingRegionsRequestId;
     if (!this.isConnected || requestId !== latestRequestId) return;
+    this.#missingChoices.report(`${prefix} regions`, error, () => this._loadRegions(prefix, countryCode));
 
     if (prefix === "billing") {
       this._billingRegions = data ?? [];
@@ -615,6 +622,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
               } else {
                 this._shippingRegions = [];
               }
+              this.#missingChoices.clear(`${prefix} regions`);
               if (select.value) {
                 this._loadRegions(prefix, select.value);
               }
@@ -979,6 +987,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             )}>
             <div slot="editor" class="search-input-wrapper">
               <uui-input
+                ${umbFocus()}
                 type="text"
                 label=${searchCustomerLabel}
                 placeholder=${localizeTerm(
@@ -1138,6 +1147,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${createOrderHeadline}>
         <div id="main">
+          ${this.#missingChoices.render()}
+
           <!-- Info banner -->
           <div class="info-banner">
             <uui-icon name="icon-info"></uui-icon>

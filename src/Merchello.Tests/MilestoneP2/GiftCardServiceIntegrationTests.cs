@@ -139,12 +139,12 @@ public class GiftCardServiceIntegrationTests : IClassFixture<ServiceTestFixture>
 
         // Fire 10 parallel $20 redemptions against a $50 card (only 2 full $20 + 1 partial $10 = $50 max total)
         var tasks = Enumerable.Range(0, 10)
-            .Select(i => giftCardService.RedeemAsync(new RedeemGiftCardParameters
+            .Select(i => Task.Run(() => giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {
                 Code = code,
                 Amount = 20m,
                 TransactionReference = $"conc-{i}-{Guid.NewGuid():N}"
-            }))
+            })))
             .ToArray();
 
         var results = await Task.WhenAll(tasks);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  getExpectedReturnCondition,
   isConditionResellable,
   ReturnLineItemCondition,
   ReturnStatus,
@@ -22,6 +23,15 @@ describe("Returns (RMA) frontend contracts and helpers", () => {
     expect(isConditionResellable(ReturnLineItemCondition.Damaged)).toBe(false);
     expect(isConditionResellable(ReturnLineItemCondition.Defective)).toBe(false);
     expect(isConditionResellable(ReturnLineItemCondition.Unknown)).toBe(false);
+  });
+
+  it.each([
+    ["Defective or faulty", ReturnLineItemCondition.Defective],
+    ["Item damaged in transit", ReturnLineItemCondition.Damaged],
+    ["Wrong size or fit", ReturnLineItemCondition.New],
+    [undefined, ReturnLineItemCondition.New],
+  ])("expects the condition that belongs to the reason %s", (reason, condition) => {
+    expect(getExpectedReturnCondition(reason)).toBe(condition);
   });
 
   it("registers the returns workspace, list view, and all 6 workflow modals including partial restock", () => {

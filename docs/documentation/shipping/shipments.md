@@ -19,7 +19,7 @@ Shipments track physical fulfilment of an order: picking, packing, carrier hando
 | `PickedUp` | `25` | Pickup | *(terminal)* | Collected in store; sets `PickedUpDate`, `ActualDeliveryDate`, optional `PickedUpBy` (scrubbed on GDPR erasure), and `PickupConfirmedByUser`; fires `shipment.picked_up` email and completes the order |
 | `Cancelled` | `30` | Parcel & Pickup | *(terminal)* | Shipment cancelled |
 
-You cannot jump directly from `Preparing` to `Delivered` or `PickedUp`, parcel shipments cannot transition to pickup states (and vice versa), and terminal states (`Delivered`, `PickedUp`, `Cancelled`) cannot transition further. On `CreateShipmentParameters`, setting `MarkAsShipped = true` creates parcel shipments directly in `Shipped` (or pickup shipments directly in `ReadyForPickup`), while `MarkAsReadyForPickup = true` creates pickup shipments directly in `ReadyForPickup`; both strip carrier/tracking fields for local pickup orders and publish `ShipmentStatusChangedNotification` immediately.
+While the order is `OnHold` or `AwaitingStock`, a shipment cannot move to `Shipped`, `ReadyForPickup`, or `PickedUp`; it can still be cancelled, and `Delivered` can be recorded for a parcel that had already left. You cannot jump directly from `Preparing` to `Delivered` or `PickedUp`, parcel shipments cannot transition to pickup states (and vice versa), and terminal states (`Delivered`, `PickedUp`, `Cancelled`) cannot transition further. On `CreateShipmentParameters`, setting `MarkAsShipped = true` creates parcel shipments directly in `Shipped` (or pickup shipments directly in `ReadyForPickup`), while `MarkAsReadyForPickup = true` creates pickup shipments directly in `ReadyForPickup`; both strip carrier/tracking fields for local pickup orders and publish `ShipmentStatusChangedNotification` immediately.
 
 ## Creating Shipments
 
@@ -70,7 +70,7 @@ Shipments start in `Preparing` status (unless created with `MarkAsShipped = true
 | Partial shipment marked `Shipped` (some shippable items still unshipped) | `PartiallyShipped` |
 | All shippable quantities in `Shipped` or `Delivered` shipments | `Shipped` (sets `Order.ShippedDate`) |
 | All shippable quantities `Delivered` or `PickedUp` (or all parcel shipments have `ActualDeliveryDate` while order is `Shipped`) | `Completed` (sets `Order.CompletedDate`; for pickup orders, sets `PickedUpDate` & `ActualDeliveryDate` and fires `shipment.picked_up` email) |
-| Shipment cancelled or deleted | Recalculates to `Shipped`, `PartiallyShipped`, `Processing` (if `Preparing` or `ReadyForPickup` shipments remain), or `ReadyToFulfill` (clears `ShippedDate`/`CompletedDate`) |
+| Shipment cancelled or deleted | Recalculates to `Shipped`, `PartiallyShipped`, `Processing` (if `Preparing` or `ReadyForPickup` shipments remain), or `ReadyToFulfill` (clears `ShippedDate`/`CompletedDate`). An `OnHold` or `AwaitingStock` order keeps its status |
 
 For partial fulfilment (e.g., shipping 3 of 5 units now), create a shipment for 3 units (order enters `Processing`), then mark it `Shipped` (order enters `PartiallyShipped`). Once the remaining 2 units are shipped, the order moves to `Shipped`.
 

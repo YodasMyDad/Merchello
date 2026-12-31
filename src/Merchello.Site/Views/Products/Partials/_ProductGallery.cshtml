@@ -1,16 +1,6 @@
 @model MerchelloProductViewModel
 @{
     var productName = !string.IsNullOrWhiteSpace(Model.LocalizedRootName) ? Model.LocalizedRootName : "Product";
-    var productTypeName = Model.ProductRoot.ProductType?.Name;
-    var initials = string.Concat(
-        productName
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Take(2)
-            .Select(w => char.ToUpperInvariant(w[0])));
-    if (string.IsNullOrEmpty(initials))
-    {
-        initials = "M";
-    }
 }
 
 <div class="col-lg-6">
@@ -60,12 +50,8 @@
         </template>
 
         <template x-if="images.length === 0">
-            <div class="product-gallery-placeholder" role="img" aria-label="@productName preview">
-                <span class="product-gallery-placeholder-monogram" aria-hidden="true">@initials</span>
-                @if (!string.IsNullOrEmpty(productTypeName))
-                {
-                    <span class="product-gallery-placeholder-type" aria-hidden="true">@productTypeName</span>
-                }
+            <div class="product-gallery-placeholder" role="img" aria-label="No picture available">
+                @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
             </div>
         </template>
     </div>

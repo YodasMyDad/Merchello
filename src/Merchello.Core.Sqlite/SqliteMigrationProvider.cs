@@ -5,9 +5,11 @@ using System.Globalization;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Data.Interfaces;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SQLitePCL;
 using Umbraco.Cms.Core.Configuration.Models;
 
 namespace Merchello.Core.Sqlite;
@@ -21,10 +23,12 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
 {
     internal const string MigrationsLockTableName = "__EFMigrationsLock";
 
-    private static readonly TimeSpan DefaultStaleLockAge = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan DefaultRecentLockGracePeriod = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefaultLockPollInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan DefaultMigrationTimeout = TimeSpan.FromMinutes(5);
+
+    // No migration may run longer than its limit, so an older lock has no owner any more.
+    private static readonly TimeSpan DefaultStaleLockAge = DefaultMigrationTimeout + TimeSpan.FromMinutes(1);
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ProcessMigrationLocks =
         new(StringComparer.OrdinalIgnoreCase);
@@ -121,14 +125,25 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
                 using var migrationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 migrationCts.CancelAfter(_migrationTimeout);
 
+                // On SQLite this is how long a command or BEGIN waits for another writer. The default is 30 seconds.
+                // This connection object is only used here, so the time limit of ordinary queries does not change.
+                var connection = (SqliteConnection)context.Database.GetDbConnection();
+                var ordinaryTimeout = connection.DefaultTimeout;
+                connection.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(_migrationTimeout.TotalSeconds));
+
                 try
                 {
                     await context.Database.MigrateAsync(migrationCts.Token);
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (Exception ex) when (migrationCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
                     throw new TimeoutException(
-                        $"Merchello SQLite database migration timed out after {_migrationTimeout.TotalSeconds:F0} seconds.");
+                        $"Merchello SQLite database migration timed out after {_migrationTimeout.TotalSeconds:F0} seconds.",
+                        ex);
+                }
+                finally
+                {
+                    connection.DefaultTimeout = ordinaryTimeout;
                 }
             }
             else
@@ -164,7 +179,9 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
     /// session-scoped lock. If a process crashes or is forcefully terminated mid-migration, the row remains
     /// forever and causes EF Core's <c>AcquireDatabaseLockAsync</c> to loop indefinitely without logging.
     /// This check clears immediately stale rows (older than <see cref="_staleLockAge"/> or unparseable) and
-    /// gives recent rows a short grace period before conditionally clearing them if untouched.
+    /// gives recent rows a grace period before conditionally clearing them. Any sign that another process still migrates
+    /// starts the grace period again: a changed row, or a write lock on the database. A migration runs in a transaction, so
+    /// its process holds that write lock nearly all the time, and it is gone at once when the process dies.
     /// </summary>
     private async Task ClearAbandonedMigrationLockIfPresentAsync(
         MerchelloDbContext context,
@@ -226,12 +243,11 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
             }
 
             // A recent lock may belong to either an active migrator or a process killed moments ago.
-            // Wait briefly for an active migrator to release it; if unchanged after the grace period,
-            // conditionally clear it (SQLite's file-level write lock still serializes active DDL transactions).
+            // Wait for an active migrator to release it, and only clear the row after a whole grace period without a sign of life.
             var initialSnapshot = remainingRecent.ToDictionary(r => r.Id, r => r.Timestamp);
             var waited = TimeSpan.Zero;
             var graceDeadlineUtc = DateTimeOffset.UtcNow.Add(_recentLockGracePeriod);
-            var hardDeadlineUtc = DateTimeOffset.UtcNow.Add(_recentLockGracePeriod + _recentLockGracePeriod);
+            var hardDeadlineUtc = DateTimeOffset.UtcNow.Add(_staleLockAge);
 
             while (DateTimeOffset.UtcNow < graceDeadlineUtc && DateTimeOffset.UtcNow < hardDeadlineUtc)
             {
@@ -253,8 +269,8 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
                     return;
                 }
 
-                // If another active process replaced the lock row with a newer timestamp, extend once up to hardDeadlineUtc.
-                var changed = false;
+                // Any writer counts, so a busy site can delay this. It ends at hardDeadlineUtc.
+                var changed = IsWriteLocked((SqliteConnection)connection);
                 foreach (var current in currentRows)
                 {
                     if (!initialSnapshot.TryGetValue(current.Id, out var seenTs) ||
@@ -294,6 +310,21 @@ public class SqliteMigrationProvider : IMerchelloMigrationProvider
                 await context.Database.CloseConnectionAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Tries to take the write lock and gives it back at once. A command of Microsoft.Data.Sqlite would wait for the lock,
+    /// and then get it between two migrations of the other process.
+    /// </summary>
+    private static bool IsWriteLocked(SqliteConnection connection)
+    {
+        var result = raw.sqlite3_exec(connection.Handle, "BEGIN IMMEDIATE;");
+        if (result == raw.SQLITE_OK)
+        {
+            raw.sqlite3_exec(connection.Handle, "ROLLBACK;");
+        }
+
+        return result == raw.SQLITE_BUSY;
     }
 
     private bool IsImmediatelyStale(string? rawTimestamp, DateTimeOffset nowUtc, out TimeSpan? age)

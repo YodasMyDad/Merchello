@@ -14,7 +14,7 @@ namespace Merchello.Tests.Webhooks.Services;
 /// <summary>
 /// Integration tests for WebhookService - manages webhook subscriptions and deliveries.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class WebhookServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

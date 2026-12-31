@@ -32,7 +32,7 @@ public static class SupplierDirectProviderDefaults
 
         ### Delivery Methods (Per Supplier)
 
-        1. **Email** - Sends order details to that supplier's email address using a configurable email template
+        1. **Email** - Sends order details to that supplier's email address using a configurable email template, with optional CSV attachment and minimal plain-text body mode for automated email-to-CSV parsers
         2. **FTP** - Uploads order CSV file to that supplier's FTP server
         3. **SFTP** - Uploads order CSV file to that supplier's SFTP server (more secure, recommended)
 
@@ -46,11 +46,10 @@ public static class SupplierDirectProviderDefaults
         ### Per-Supplier Settings
 
         Each supplier can have their own delivery configuration stored in their profile:
-        - Custom email recipient address
-        - Optional email CC addresses
-        - Custom FTP/SFTP host and credentials
-        - Custom remote upload path
-        - Custom CSV column mapping and static columns (FTP/SFTP)
+        - Custom email recipient address, CC addresses, and subject template (supports `{OrderNumber}`, `{SupplierName}`, `{Date}`, `{Date:yyyy-MM-dd}`)
+        - Optional order CSV attachment on Email deliveries, with optional empty plain-text body mode for machine parsers
+        - Custom FTP/SFTP host, credentials, and remote upload path
+        - Custom CSV column mapping, static columns, custom filename template, quote-all-fields, UTF-8 BOM, and formula-sanitization toggles (Email with CSV, FTP, and SFTP)
 
         Supplier Direct requires a supplier profile. Orders fail fast when a supplier has not been configured.
         The provider settings panel is intentionally minimal and does not hold supplier delivery config.
@@ -58,7 +57,7 @@ public static class SupplierDirectProviderDefaults
 
     /// <summary>
     /// Default email subject template.
-    /// Supports placeholders: {OrderNumber}, {SupplierName}
+    /// Supports placeholders: {OrderNumber}, {SupplierName}, {OrderId}, {Date}, and {Date:&lt;format&gt;}.
     /// </summary>
     public const string DefaultEmailSubjectTemplate = "New Order: {OrderNumber}";
 

@@ -736,6 +736,22 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
         record.DateRecovered.ShouldNotBeNull();
     }
 
+    [Theory]
+    [InlineData(AbandonedCheckoutStatus.Converted)]
+    [InlineData(AbandonedCheckoutStatus.Expired)]
+    public async Task MarkAsRecovered_FinishedCheckout_StaysAsItIs(AbandonedCheckoutStatus status)
+    {
+        var checkout = new AbandonedCheckout { BasketId = SeedBasket(), Email = "customer@test.com", Status = status };
+        _fixture.DbContext.AbandonedCheckouts.Add(checkout);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await _service.MarkAsRecoveredAsync(checkout.Id);
+
+        var record = await _service.GetByIdAsync(checkout.Id);
+        record!.Status.ShouldBe(status);
+        record.DateRecovered.ShouldBeNull();
+    }
+
     [Fact]
     public async Task MarkAsConverted_UpdatesStatusAndInvoiceId()
     {

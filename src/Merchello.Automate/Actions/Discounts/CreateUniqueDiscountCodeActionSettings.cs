@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -32,10 +33,12 @@ public sealed class CreateUniqueDiscountCodeActionSettings
     [Required]
     [Field(
         Label = "Discount Value",
-        Description = "Discount percentage (1-100) or fixed amount in store currency.",
+        Description = "Discount percentage (up to 100) or fixed amount in store currency, for example 10 or 12.50 (supports ${...} bindings).",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 4)]
-    public decimal Value { get; set; } = 10m;
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string Value { get; set; } = "10";
 
     [Field(
         Label = "Expires In Hours",

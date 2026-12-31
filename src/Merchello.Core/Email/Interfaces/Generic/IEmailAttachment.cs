@@ -15,6 +15,7 @@ public interface IEmailAttachment<TNotification> : IEmailAttachment
     /// <summary>
     /// Generates the attachment using the email model data.
     /// Return null to skip the attachment (for conditional attachments).
+    /// Throw when it cannot be created: the email is still sent, and the delivery says that the attachment is missing.
     /// </summary>
     /// <param name="model">The email model containing notification data and store context.</param>
     /// <param name="ct">Cancellation token.</param>

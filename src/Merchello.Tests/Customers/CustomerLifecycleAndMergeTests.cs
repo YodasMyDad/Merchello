@@ -14,6 +14,7 @@ using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Subscriptions.Models;
@@ -505,5 +506,74 @@ public class CustomerLifecycleAndMergeTests : IClassFixture<ServiceTestFixture>
         updatedAbandoned.CustomerId.ShouldBe(target.Id);
         updatedAbandoned.Status.ShouldBe(AbandonedCheckoutStatus.Expired);
         updatedAbandoned.RecoveryToken.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task MergeAsync_ForUserLimitedToSomeStores_IsRefusedAndChangesNothing()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var source = builder.CreateCustomer("source@example.com");
+        var target = builder.CreateCustomer("target@example.com");
+        var invoice = builder.CreateInvoice(customerEmail: source.Email, customer: source);
+        var delivery = AddEmailDelivery(source.Email);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var limited = new StoreContext();
+        limited.SetStore(Guid.Empty, "all", isDefaultStore: false, isMultiStoreActive: true, isAllStoresScope: true);
+        limited.SetAllowedStores([Guid.NewGuid()], includesDefaultStore: false);
+        var result = await new CustomerMergeService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            _fixture.GetService<DownloadLinkFactory>(),
+            _fixture.GetService<AuditTrailEntryFactory>(),
+            _fixture.GetService<IMerchelloNotificationPublisher>(),
+            _fixture.GetService<ILogger<CustomerMergeService>>(),
+            storeContext: limited).MergeAsync(new MergeCustomersParameters { SourceCustomerId = source.Id, TargetCustomerId = target.Id });
+
+        result.Success.ShouldBeFalse();
+        result.ResultObject.ShouldBeNull();
+        result.Messages.ShouldContain(x => x.Message!.Contains("access to all active stores"));
+        await using var db = _fixture.CreateDbContext();
+        (await db.Customers.CountAsync(x => x.Id == source.Id || x.Id == target.Id)).ShouldBe(2);
+        (await db.Invoices.SingleAsync(x => x.Id == invoice.Id)).CustomerId.ShouldBe(source.Id);
+        (await db.OutboundDeliveries.SingleAsync(x => x.Id == delivery)).EntityId.ShouldBeNull();
+        (await db.AuditTrailEntries.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task MergeAsync_LinksDeliveriesToTheExactAddressOnly()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var source = builder.CreateCustomer("bob@x.com");
+        var target = builder.CreateCustomer("robert@x.com");
+        var exact = AddEmailDelivery("shop@x.com, Bob@x.com");
+        var longerStart = AddEmailDelivery("notbob@x.com");
+        var longerEnd = AddEmailDelivery("bob@x.com.au");
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var result = await _fixture.GetService<ICustomerMergeService>().MergeAsync(
+            new MergeCustomersParameters { SourceCustomerId = source.Id, TargetCustomerId = target.Id });
+
+        result.Success.ShouldBeTrue();
+        await using var db = _fixture.CreateDbContext();
+        var linkedTo = await db.OutboundDeliveries.ToDictionaryAsync(x => x.Id, x => x.EntityId);
+        linkedTo[exact].ShouldBe(target.Id);
+        linkedTo[longerStart].ShouldBeNull();
+        linkedTo[longerEnd].ShouldBeNull();
+    }
+
+    private Guid AddEmailDelivery(string recipients)
+    {
+        var delivery = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            Status = OutboundDeliveryStatus.Succeeded,
+            Topic = "custom.contact",
+            EmailRecipients = recipients
+        };
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        return delivery.Id;
     }
 }

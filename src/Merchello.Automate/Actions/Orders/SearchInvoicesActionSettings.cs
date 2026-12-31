@@ -9,6 +9,7 @@ public sealed class SearchInvoicesActionSettings
         Label = "Search Text",
         Description = "Optional search filter matching invoice number, billing/shipping name, postal code, or email (supports ${...} bindings).",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 1)]
     public string? Search { get; set; }
 

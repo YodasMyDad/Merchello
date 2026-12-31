@@ -38,18 +38,18 @@ public class LocationsService(
                 ? "empty"
                 : string.Join(",", orderedIds.Select(id => id.ToString("N")));
             cacheKey = $"merchello:AvailableCountries:subset:{subsetSegment}";
-            tags = ["locations", .. orderedIds.Select(StoreCacheKeyHelper.BuildStoreTag)];
+            tags = [Constants.CacheTags.Locations, .. orderedIds.Select(StoreCacheKeyHelper.BuildStoreTag)];
         }
         else if (filter is { IsAllStores: false } && filter.Value.StoreId != Guid.Empty)
         {
             var storeId = filter.Value.StoreId;
             cacheKey = StoreCacheKeyHelper.BuildKey(storeId, "locations", "AvailableCountries");
-            tags = ["locations", StoreCacheKeyHelper.BuildStoreTag(storeId)];
+            tags = [Constants.CacheTags.Locations, StoreCacheKeyHelper.BuildStoreTag(storeId)];
         }
         else
         {
             cacheKey = "merchello:AvailableCountries";
-            tags = ["locations"];
+            tags = [Constants.CacheTags.Locations];
         }
 
         return await cacheService.GetOrCreateAsync(
@@ -103,7 +103,7 @@ public class LocationsService(
 
         // Union across warehouses: a country is available if ANY warehouse can serve it
         var available = candidateCodes
-            .Where(code => warehouses.Any(w => CanWarehouseServeCountry(w, code)))
+            .Where(code => warehouses.Any(w => w.CanServeCountry(code)))
             .OrderBy(c => countryMap.TryGetValue(c, out var nm) ? nm : c, StringComparer.OrdinalIgnoreCase)
             .Select(code => new CountryAvailability(
                 code.ToUpperInvariant(),
@@ -201,7 +201,7 @@ public class LocationsService(
         }
 
         var result = candidateCodes
-            .Where(code => CanWarehouseServeCountry(warehouse, code))
+            .Where(code => warehouse.CanServeCountry(code))
             .OrderBy(c => countryMap.TryGetValue(c, out var nm) ? nm : c, StringComparer.OrdinalIgnoreCase)
             .Select(code => new CountryAvailability(
                 code.ToUpperInvariant(),
@@ -250,21 +250,6 @@ public class LocationsService(
             .ToList();
 
         return result;
-    }
-
-    private static bool CanWarehouseServeCountry(Warehouse warehouse, string countryCode)
-    {
-        if (warehouse.CanServeRegion(countryCode))
-        {
-            return true;
-        }
-
-        // Also treat a country as available if the warehouse serves at least one specific state/region in that country
-        return warehouse.ServiceRegions.Any(r =>
-            string.Equals(r.CountryCode?.Trim(), countryCode, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(r.RegionCode) &&
-            !r.IsExcluded &&
-            warehouse.CanServeRegion(countryCode, r.RegionCode));
     }
 }
 

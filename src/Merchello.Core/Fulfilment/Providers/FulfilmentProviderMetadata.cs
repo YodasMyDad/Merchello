@@ -43,9 +43,23 @@ public record FulfilmentProviderMetadata
     public bool SupportsOrderSubmission { get; init; }
 
     /// <summary>
+    /// Whether the same order can be sent to this provider again without the risk that it ships twice, because the 3PL
+    /// recognises it or <see cref="Interfaces.IFulfilmentProvider.SubmitOrderAsync"/> checks for it (see
+    /// <see cref="Models.FulfilmentOrderRequest.MayHaveArrivedBefore"/>). When false, an order whose submission was
+    /// interrupted is not sent again until a person confirms that the 3PL does not have it.
+    /// </summary>
+    public bool RecognisesRepeatedOrders { get; init; }
+
+    /// <summary>
     /// Whether this provider supports cancelling orders at the 3PL.
     /// </summary>
     public bool SupportsOrderCancellation { get; init; }
+
+    /// <summary>
+    /// Keys of the settings that say which account of the merchant is used, without secrets. Merchello refuses to change
+    /// them while open orders are at that account.
+    /// </summary>
+    public IReadOnlyList<string> AccountSettingKeys { get; init; } = [];
 
     /// <summary>
     /// Whether this provider supports receiving webhook notifications.

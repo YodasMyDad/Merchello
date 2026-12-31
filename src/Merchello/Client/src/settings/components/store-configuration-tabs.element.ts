@@ -55,6 +55,8 @@ import {
   parseIntegerInRange,
   resolveSettingsTabParam,
 } from "@settings/utils/store-configuration-validation.js";
+import { acceptLiveSettings, buildSettingChanges, describeConflict } from "@settings/utils/setting-changes.js";
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT } from "@settings/contexts/store-settings-area-workspace.context-token.js";
 import type { MerchelloSettingsAreaWorkspaceContextBase } from "@settings/contexts/store-settings-area-workspaces.js";
 import "@umbraco-cms/backoffice/tiptap";
@@ -76,6 +78,7 @@ import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import {
   ALL_STORES_TOKEN,
+  areAccessibleStoresLoaded,
   getAccessibleStores,
   getActiveStoreId,
   setActiveStore,
@@ -89,7 +92,6 @@ type UcpToggleField =
   | "capabilityCheckout"
   | "capabilityOrder"
   | "capabilityCart"
-  | "capabilityIdentityLinking"
   | "capabilityCatalogSearch"
   | "capabilityCatalogLookup"
   | "extensionDiscount"
@@ -101,7 +103,6 @@ const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
   capabilityCheckout: true,
   capabilityOrder: true,
   capabilityCart: false,
-  capabilityIdentityLinking: false,
   capabilityCatalogSearch: false,
   capabilityCatalogLookup: false,
   extensionDiscount: true,
@@ -118,6 +119,7 @@ type NumericFieldKey =
   | "backInStockNotificationBatchSize"
   | "backInStockMaxNotificationsPerRun"
   | "backInStockExpireAfterDays"
+  | "backInStockFinishedRetentionDays"
   | "returnsWindowDays"
   | "returnsRestockingFeePercentage"
   | "reviewsMaxPhotosPerReview"
@@ -148,6 +150,7 @@ const DEFAULT_BACK_IN_STOCK_CONFIG: StoreConfigurationBackInStockDto = {
   notificationBatchSize: 100,
   maxNotificationsPerRun: 500,
   expireAfterDays: 90,
+  finishedRetentionDays: 90,
 };
 
 @customElement("merchello-store-configuration-tabs")
@@ -238,6 +241,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #loadRequestId = 0;
   #invoicePreviewRequestId = 0;
   #loadedDataTypeKey: string | null = null;
+  #loadedConfiguration: StoreConfigurationDto | null = null;
 
   constructor() {
     super();
@@ -295,6 +299,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = session.configuration;
+    this.#loadedConfiguration = session.loadedConfiguration;
     this._countries = session.countries;
     this._currencies = session.currencies;
     this._smtpStatus = session.smtpStatus;
@@ -317,6 +322,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this.#areaWorkspaceContext.setDraftSession({
       storeId: getActiveStoreId(),
       configuration: this._configuration,
+      loadedConfiguration: this.#loadedConfiguration,
       countries: this._countries,
       currencies: this._currencies,
       smtpStatus: this._smtpStatus,
@@ -467,6 +473,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         const err = this._numericErrors[key];
         if (err) return { tab: "store", message: err };
       }
+    }
+    if (this._numericErrors.backInStockFinishedRetentionDays) {
+      return { tab: "store", message: this._numericErrors.backInStockFinishedRetentionDays };
     }
 
     if (returns.enableCustomerSelfServiceReturns) {
@@ -712,6 +721,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private async _loadConfiguration(): Promise<void> {
     const requestId = ++this.#loadRequestId;
+    this._isLoading = true;
+
+    if (!areAccessibleStoresLoaded()) {
+      // A new browser tab learns its store from this list, so the store is not known before
+      this.#dispatchSaveState();
+      await getAccessibleStores();
+      if (!this.isConnected || requestId !== this.#loadRequestId) return;
+    }
     const loadStoreId = getActiveStoreId();
 
     if (this._isAllStoresSelectedInMultiStore()) {
@@ -725,7 +742,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    this._isLoading = true;
     this._errorMessage = null;
     this._clearInvoiceNumberPreview();
     this.#dispatchSaveState();
@@ -737,7 +753,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getCurrencies(),
       MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+    if (!this.isConnected || requestId !== this.#loadRequestId) {
+      return;
+    }
+    if (getActiveStoreId() !== loadStoreId) {
+      // These are the settings of another store
+      await this._loadConfiguration();
       return;
     }
 
@@ -769,6 +790,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = configurationResult.data;
+    this.#loadedConfiguration = configurationResult.data;
     this._isDirty = false;
     this._resetDraftValidationState();
 
@@ -872,11 +894,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const saveLoadRequestId = this.#loadRequestId;
     const saveActiveStoreId = getActiveStoreId();
     const saveStoreKey = this._configuration.storeKey;
-    const payload = this._configuration;
+    const changes = buildSettingChanges(this.#loadedConfiguration ?? {}, this._configuration);
 
     this._isSaving = true;
     this.#dispatchSaveState();
-    const { data, error } = await MerchelloApi.saveStoreConfiguration(payload);
+    const { data, error } =
+      changes.length > 0
+        ? await MerchelloApi.changeStoreConfiguration({ storeKey: saveStoreKey, changes })
+        : await MerchelloApi.getStoreConfiguration();
     if (!this.isConnected) return;
 
     // Discard stale responses if the active store switched or a newer load started while saving.
@@ -891,6 +916,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     if (error || !data) {
+      if (error instanceof SettingConflictError && this.#loadedConfiguration) {
+        this.#loadedConfiguration = acceptLiveSettings(this.#loadedConfiguration, error);
+        this.#syncDraftSession();
+      }
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(
@@ -899,7 +928,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "Failed to save settings",
           ),
           message:
-            error?.message ??
+            (error instanceof SettingConflictError
+              ? localizeTerm(
+                  this,
+                  "merchelloSettings_settingsConflict",
+                  "Somebody else changed these settings while you were editing: %0%. Nothing was saved. Save again to use your values instead.",
+                  error.settingConflicts.map(describeConflict).join(", "),
+                )
+              : error?.message) ??
             localizeTerm(
               this,
               "merchelloSettings_failedToSaveSettingsUnknown",
@@ -913,6 +949,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = data;
+    this.#loadedConfiguration = data;
     this._isDirty = false;
     this._resetDraftValidationState();
     this._errorMessage = null;
@@ -1202,6 +1239,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           {
             name: localizeTerm(this, "merchelloSettings_logoPositionRight", "Right"),
             value: "Right",
+          },
+        ],
+      },
+    ];
+  }
+
+  private _getExpressCheckoutLayoutConfig(): UmbPropertyEditorConfig {
+    return [
+      {
+        alias: "items",
+        value: [
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutAuto",
+              "Auto (Full width for 1 button, 2 columns for multiple)",
+            ),
+            value: "Auto",
+          },
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutSingleColumn",
+              "Single Column (Stacked full width)",
+            ),
+            value: "SingleColumn",
+          },
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutTwoColumns",
+              "Two Columns (Collapses to full width for 1 button)",
+            ),
+            value: "TwoColumns",
           },
         ],
       },
@@ -1803,6 +1874,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       },
       { alias: "logoPosition", value: [configuration.checkout.logoPosition] },
       { alias: "logoMaxWidth", value: configuration.checkout.logoMaxWidth },
+      { alias: "expressCheckoutLayout", value: [configuration.checkout.expressCheckoutLayout ?? "Auto"] },
       { alias: "headingFontFamily", value: [configuration.checkout.headingFontFamily] },
       { alias: "bodyFontFamily", value: [configuration.checkout.bodyFontFamily] },
       { alias: "guestCheckoutPolicy", value: [configuration.checkout.guestCheckoutPolicy ?? "AllowGuest"] },
@@ -1834,6 +1906,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const logoPosition = has("logoPosition")
       ? this._getFirstDropdownValue(values.logoPosition) || current.logoPosition
       : current.logoPosition;
+    const expressCheckoutLayout = has("expressCheckoutLayout")
+      ? this._getFirstDropdownValue(values.expressCheckoutLayout) || current.expressCheckoutLayout || "Auto"
+      : current.expressCheckoutLayout || "Auto";
     const headingFontFamily = has("headingFontFamily")
       ? this._getFirstDropdownValue(values.headingFontFamily) || current.headingFontFamily
       : current.headingFontFamily;
@@ -1859,6 +1934,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMaxWidth: has("logoMaxWidth")
           ? this._getNumberFromPropertyValue(values.logoMaxWidth, current.logoMaxWidth)
           : current.logoMaxWidth,
+        expressCheckoutLayout,
         headingFontFamily,
         bodyFontFamily,
         guestCheckoutPolicy,
@@ -1939,6 +2015,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "reminderEmailDelayHours", value: configuration.abandonedCheckout.reminderEmailDelayHours },
       { alias: "finalEmailDelayHours", value: configuration.abandonedCheckout.finalEmailDelayHours },
       { alias: "maxRecoveryEmails", value: configuration.abandonedCheckout.maxRecoveryEmails },
+      { alias: "finishedRetentionDays", value: configuration.abandonedCheckout.finishedRetentionDays },
     ];
   }
 
@@ -1951,6 +2028,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const rawMaxEmails = this._getNumberFromPropertyValue(
       values.maxRecoveryEmails,
       this._configuration.abandonedCheckout.maxRecoveryEmails,
+    );
+
+    const rawRetentionDays = this._getNumberFromPropertyValue(
+      values.finishedRetentionDays,
+      this._configuration.abandonedCheckout.finishedRetentionDays,
     );
 
     this._configuration = {
@@ -1990,6 +2072,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           this._configuration.abandonedCheckout.finalEmailDelayHours,
         ),
         maxRecoveryEmails: Math.max(0, Math.min(3, Math.trunc(rawMaxEmails))),
+        finishedRetentionDays: Math.max(0, Math.min(3650, Math.trunc(rawRetentionDays))),
       },
     };
     this._markDirty();
@@ -2047,7 +2130,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? UCP_TOGGLE_DEFAULTS.capabilityCheckout },
       { alias: "capabilityOrder", value: ucp.capabilityOrder ?? UCP_TOGGLE_DEFAULTS.capabilityOrder },
       { alias: "capabilityCart", value: ucp.capabilityCart ?? UCP_TOGGLE_DEFAULTS.capabilityCart },
-      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? UCP_TOGGLE_DEFAULTS.capabilityIdentityLinking },
       { alias: "capabilityCatalogSearch", value: ucp.capabilityCatalogSearch ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogSearch },
       { alias: "capabilityCatalogLookup", value: ucp.capabilityCatalogLookup ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogLookup },
       { alias: "extensionDiscount", value: ucp.extensionDiscount ?? UCP_TOGGLE_DEFAULTS.extensionDiscount },
@@ -2079,7 +2161,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         capabilityCheckout: this._getNullableBoolFromPropertyValue(values.capabilityCheckout),
         capabilityOrder: this._getNullableBoolFromPropertyValue(values.capabilityOrder),
         capabilityCart: this._getNullableBoolFromPropertyValue(values.capabilityCart),
-        capabilityIdentityLinking: this._getNullableBoolFromPropertyValue(values.capabilityIdentityLinking),
         capabilityCatalogSearch: this._getNullableBoolFromPropertyValue(values.capabilityCatalogSearch),
         capabilityCatalogLookup: this._getNullableBoolFromPropertyValue(values.capabilityCatalogLookup),
         extensionDiscount: this._getNullableBoolFromPropertyValue(values.extensionDiscount),
@@ -2710,6 +2791,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "merchelloSettings_backInStockExpireDaysLabel",
       "Expire Subscriptions After (Days)",
     );
+    const finishedRetentionDaysLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockFinishedRetentionDaysLabel",
+      "Delete Finished Records After (Days)",
+    );
 
     const manageWaitlistLabel = localizeTerm(
       this,
@@ -2897,6 +2983,42 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               </umb-property-layout>
             `
           : nothing}
+
+        <umb-property-layout
+          label=${finishedRetentionDaysLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_backInStockFinishedRetentionDaysDescription",
+            "Automatically delete notified, unsubscribed, and expired waitlist entries after this many days (0 = keep forever).",
+          )}>
+          <div slot="editor">
+            <uui-input
+              label=${finishedRetentionDaysLabel}
+              type="number"
+              min="0"
+              max="3650"
+              ?disabled=${!canWriteSettings}
+              ?error=${Boolean(this._numericErrors.backInStockFinishedRetentionDays)}
+              .value=${this._numericDrafts.backInStockFinishedRetentionDays ?? String(bis.finishedRetentionDays)}
+              @input=${(e: Event) =>
+                this._handleIntegerDraftInput(
+                  "backInStockFinishedRetentionDays",
+                  (e.target as HTMLInputElement).value,
+                  0,
+                  3650,
+                  localizeTerm(
+                    this,
+                    "merchelloSettings_rangeErrorMin0Max3650",
+                    "Enter a whole number between 0 and 3,650.",
+                  ),
+                  (val) => this._updateBackInStockConfig({ finishedRetentionDays: val }),
+                )}
+            ></uui-input>
+            ${this._numericErrors.backInStockFinishedRetentionDays
+              ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockFinishedRetentionDays}</div>`
+              : nothing}
+          </div>
+        </umb-property-layout>
       </uui-box>
     `;
   }
@@ -3522,6 +3644,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "headerBackgroundImageMediaKey",
             "logoPosition",
             "logoMaxWidth",
+            "expressCheckoutLayout",
             "headingFontFamily",
             "bodyFontFamily",
           ])}
@@ -3668,6 +3791,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             ?readonly=${!canWriteSettings}
             .config=${this._getFontFamilyConfig()}>
+          </umb-property>
+          <umb-property
+            alias="expressCheckoutLayout"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutLabel",
+              "Express Checkout Layout",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutDescription",
+              "Control how express checkout wallet buttons (Apple Pay, Google Pay, PayPal, Link) are arranged on the checkout page.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
+            .config=${this._getExpressCheckoutLayoutConfig()}>
           </umb-property>
         </umb-property-dataset>
       </uui-box>
@@ -4313,6 +4452,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   : nothing}
               `
             : nothing}
+          <umb-property
+            alias="finishedRetentionDays"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_abandonedFinishedRetentionDaysLabel",
+              "Delete Finished Records After (Days)",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_abandonedFinishedRetentionDaysDescription",
+              "Automatically delete expired and converted abandoned checkouts after this many days (0 = keep forever).",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+            .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3650 }]}>
+          </umb-property>
         </umb-property-dataset>
       </uui-box>
     `;
@@ -4848,21 +5003,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_ucpCapabilityCartDesc",
               "Allow agents to create and manage shopping carts prior to checkout.",
-            )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
-            ?readonly=${!canWriteSettings}>
-          </umb-property>
-          <umb-property
-            alias="capabilityIdentityLinking"
-            label=${localizeTerm(
-              this,
-              "merchelloSettings_ucpCapabilityIdentityLabel",
-              "Identity Linking",
-            )}
-            description=${localizeTerm(
-              this,
-              "merchelloSettings_ucpCapabilityIdentityDesc",
-              "Allow agents to link external buyer identities via OAuth 2.0.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
             ?readonly=${!canWriteSettings}>
@@ -6187,7 +6327,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     "Sample tax rate percent",
                   )}
                   type="number"
-                  step="0.5"
+                  step="0.0001"
                   .value=${String(this._vatPreviewRate)}
                   @input=${(e: Event) => {
                     const n = Number((e.target as HTMLInputElement).value);

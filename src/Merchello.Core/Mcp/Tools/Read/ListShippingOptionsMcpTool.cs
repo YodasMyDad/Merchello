@@ -26,6 +26,11 @@ public class ListShippingOptionsMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var warehouseId = McpToolJsonHelper.GetOptionalGuid(arguments, "warehouseId");
         var list = await shippingOptionService.GetAllAsync(ct);
         var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);

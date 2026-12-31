@@ -417,6 +417,8 @@ export interface CustomerPrivacySummaryDto {
   invoiceCount: number;
   openOrderCount: number;
   openOrderInvoiceNumbers: string[];
+  /** Invoices with a payment, capture or refund that the payment provider gave no clear answer about */
+  unansweredPaymentInvoiceNumbers?: string[];
   addressCount: number;
   savedPaymentMethodCount: number;
   segmentMembershipCount: number;
@@ -452,6 +454,11 @@ export interface ExternalProcessorChecklistItemDto {
   provider: string;
   externalReference: string;
   actionRequired: string;
+}
+
+/** Only sent when a customer was deleted and staff still have to do something. */
+export interface CustomerDeleteResultDto {
+  warnings: string[];
 }
 
 export interface CustomerErasureResultDto {

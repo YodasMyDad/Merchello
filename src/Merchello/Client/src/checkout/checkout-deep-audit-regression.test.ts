@@ -656,6 +656,32 @@ describe("Checkout deep audit regression suite (Waves 1-3)", () => {
     }
   });
 
+  it("keeps waiting instead of reporting a failed payment when only the status check fails", async () => {
+    vi.useFakeTimers();
+    const checkReturn = vi.spyOn(CheckoutApiClient.prototype, "checkPaymentReturn");
+    try {
+      checkReturn.mockRejectedValueOnce(new Error("offline"));
+      checkReturn.mockResolvedValue({ success: false, isAmbiguousFailure: true });
+      const element = document.createElement("merchello-payment-return") as MerchelloPaymentReturnElement;
+      document.body.appendChild(element);
+      for (let i = 0; i < 12; i++) {
+        await vi.advanceTimersByTimeAsync(3100);
+        expect(element.textContent).not.toContain("Payment Failed");
+      }
+      await element.updateComplete;
+      expect(element.textContent).toContain("Payment Confirmation Delayed");
+
+      checkReturn.mockResolvedValue({ success: false, message: "Declined" });
+      const declined = document.createElement("merchello-payment-return") as MerchelloPaymentReturnElement;
+      document.body.appendChild(declined);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(declined.textContent).toContain("Payment Failed");
+    } finally {
+      checkReturn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("H31/M26/M23/H33/H34: modal focus/scroll trap, combobox ARIA & wildcard, PaymentHost tel/email, custom style, locale formatting", async () => {
     const payload = createPayload({
       addressLookup: {

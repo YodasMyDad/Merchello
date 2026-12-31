@@ -1237,11 +1237,21 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
         : localizeTerm(this, "merchelloCommon_save", "Save");
 
     return html`
-      <umb-workspace-editor
-        headline=${headline}
-        .enforceNoFooter=${!showBody}
-        back-path=${getCollectionsListHref()}
-      >
+      <umb-body-layout header-fit-height main-no-padding>
+        <uui-button
+          slot="header"
+          compact
+          href=${getCollectionsListHref()}
+          label=${localizeTerm(this, "merchelloCollections_backToCollections", "Back to collections")}
+          class="back-button"
+        >
+          <uui-icon name="icon-arrow-left"></uui-icon>
+        </uui-button>
+        <div id="header" slot="header">
+          <umb-icon name="icon-tag"></umb-icon>
+          <h3 class="headline">${headline}</h3>
+        </div>
+
         ${this._isLoading
           ? html`<div class="loading-page"><uui-loader></uui-loader></div>`
           : nothing}
@@ -1622,52 +1632,58 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
           </div>
         </div>
 
-        ${showBody && !this._isNew && this._canDelete
+        ${showBody && (this._canWrite || (!this._isNew && this._canDelete))
           ? html`
-              <uui-button
-                slot="actions"
-                look="secondary"
-                color="danger"
-                label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                ?disabled=${this._isDeleting || this._isSaving}
-                @click=${() => void this._handleDelete()}
-              >
-                ${this._isDeleting
-                  ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
-                  : localizeTerm(this, "merchelloCommon_delete", "Delete")}
-              </uui-button>
-            `
-          : nothing}
+              <umb-footer-layout slot="footer">
+                ${!this._isNew && this._canDelete
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        color="danger"
+                        label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                        ?disabled=${this._isDeleting || this._isSaving}
+                        @click=${() => void this._handleDelete()}
+                      >
+                        ${this._isDeleting
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                      </uui-button>
+                    `
+                  : nothing}
 
-        ${showBody && !this._isNew && this._isDirty && this._canWrite
-          ? html`
-              <uui-button
-                slot="actions"
-                look="secondary"
-                label=${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
-                ?disabled=${this._isSaving}
-                @click=${this._handleDiscardChanges}
-              >
-                ${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
-              </uui-button>
-            `
-          : nothing}
+                ${!this._isNew && this._isDirty && this._canWrite
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
+                        ?disabled=${this._isSaving}
+                        @click=${this._handleDiscardChanges}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
+                      </uui-button>
+                    `
+                  : nothing}
 
-        ${showBody && this._canWrite
-          ? html`
-              <uui-button
-                slot="actions"
-                look="primary"
-                color="positive"
-                label=${saveLabel}
-                ?disabled=${this._isSaving || (!this._isNew && !this._isDirty)}
-                @click=${() => void this._handleSave()}
-              >
-                ${saveLabel}
-              </uui-button>
+                ${this._canWrite
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="primary"
+                        color="positive"
+                        label=${saveLabel}
+                        ?disabled=${this._isSaving || (!this._isNew && !this._isDirty)}
+                        @click=${() => void this._handleSave()}
+                      >
+                        ${saveLabel}
+                      </uui-button>
+                    `
+                  : nothing}
+              </umb-footer-layout>
             `
           : nothing}
-      </umb-workspace-editor>
+      </umb-body-layout>
     `;
   }
 
@@ -1676,6 +1692,32 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
       display: block;
       width: 100%;
       height: 100%;
+    }
+
+    .back-button {
+      margin-inline-end: var(--uui-size-space-2);
+    }
+
+    #header {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex: 1;
+      min-width: 0;
+      padding: var(--uui-size-space-4) 0;
+    }
+
+    #header umb-icon {
+      font-size: 24px;
+      color: var(--uui-color-text-alt);
+    }
+
+    .headline {
+      margin: 0;
+      font-size: var(--uui-type-h4-size);
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .loading-page,

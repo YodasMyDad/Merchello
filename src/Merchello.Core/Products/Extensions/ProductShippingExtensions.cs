@@ -25,8 +25,8 @@ public static class ProductShippingExtensions
             // Fall back to warehouse shipping options
             // Check ProductWarehouses first (variant-level), then ProductRootWarehouses (root-level)
             var variantWarehouseOptions = product.ProductWarehouses
-                .Where(pw => pw.Warehouse.ShippingOptions.Count > 0)
-                .SelectMany(pw => pw.Warehouse.ShippingOptions)
+                .Where(pw => pw.Warehouse?.ShippingOptions is { Count: > 0 })
+                .SelectMany(pw => pw.Warehouse!.ShippingOptions)
                 .Distinct()
                 .ToList();
 

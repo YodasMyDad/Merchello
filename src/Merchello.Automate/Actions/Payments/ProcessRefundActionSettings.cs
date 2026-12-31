@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -17,15 +18,18 @@ public sealed class ProcessRefundActionSettings
 
     [Field(
         Label = "Amount (Optional)",
-        Description = "Refund amount in the payment's currency. Leave blank for a full refund (for manual refunds, an explicit amount or full remaining balance is used).",
+        Description = "Refund amount in the payment's currency, for example 12.50 or ${trigger.amount}. Leave blank for a full refund (for manual refunds, the full remaining balance is used). A binding without a value fails the step instead of refunding everything.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Decimal,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
-    public decimal? Amount { get; set; }
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string? Amount { get; set; }
 
     [Required]
     [Field(
         Label = "Reason",
-        Description = "Mandatory audit reason for issuing the refund (supports ${...} bindings).",
+        Description = "Mandatory audit reason for issuing the refund. The customer can receive this text by email. Supports ${...} bindings.",
         SupportsBindings = true,
         SortOrder = 3)]
     public string Reason { get; set; } = string.Empty;
@@ -38,9 +42,10 @@ public sealed class ProcessRefundActionSettings
 
     [Field(
         Label = "Idempotency Key (Optional)",
-        Description = "Optional explicit idempotency key. When omitted, a deterministic key derived from the automation run and step ID is used.",
+        Description = "Leave blank to refund once for each run and each loop round, however often the step is retried. If you enter a key inside a loop, bind a different value for each round: a refund with a key that was used before does not happen again.",
         Group = "Advanced",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 10)]
     public string? IdempotencyKey { get; set; }
 }

@@ -3,10 +3,14 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -21,8 +25,8 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.DigitalProducts.Handlers;
 
 /// <summary>
-/// Handles payment notifications for digital products.
-/// Creates download links and auto-completes digital-only orders.
+/// Creates download links and auto-completes digital-only orders once the invoice is paid. An order on hold is left
+/// alone and handled when its hold ends. When staff change the lines of an order, its links change with them.
 /// Runs after payment is recorded but before external sync handlers.
 /// </summary>
 [NotificationHandlerPriority(1500)]
@@ -36,7 +40,10 @@ public class DigitalProductPaymentHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
+      INotificationAsyncHandler<InvoiceAggregateChangedNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
@@ -44,19 +51,57 @@ public class DigitalProductPaymentHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
 
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => HandlePaidInvoiceAsync(notification.Invoice.Id, notification.Invoice.StoreId, ct);
+
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+        => HandleHoldEndedAsync(notification, ct);
+
+    public async Task HandleAsync(InvoiceAggregateChangedNotification notification, CancellationToken ct)
+    {
+        if (notification is
+            {
+                ChangeType: AggregateChangeType.Updated,
+                Source: AggregateChangeSource.Invoice,
+                Invoice: { IsCancelled: false, IsDeleted: false } invoice
+            })
+        {
+            await HandlePaidInvoiceAsync(invoice.Id, invoice.StoreId, ct, notification.AddedLineItemIds);
+        }
+    }
+
     private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
     {
         // Only process successful payment transactions (ignore failed payments and refunds)
-        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment)
         {
-            return;
+            await HandlePaidInvoiceAsync(payment.InvoiceId, payment.Invoice?.StoreId, ct);
         }
+    }
 
+    private async Task HandleHoldEndedAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+    {
+        if (notification.OldStatus == OrderStatus.OnHold &&
+            notification.NewStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled))
+        {
+            await HandlePaidInvoiceAsync(notification.Order.InvoiceId, notification.Order.StoreId, ct);
+        }
+    }
+
+    /// <param name="addedLineItemIds">
+    /// The lines that staff added when they changed the order, or null when it was not changed but paid. Only these lines get
+    /// links, because the customer can have the rest from elsewhere: an imported order was paid and delivered by another
+    /// shop. The order is not completed either: it could not be edited any more.
+    /// </param>
+    private async Task HandlePaidInvoiceAsync(
+        Guid invoiceId,
+        Guid? invoiceStoreId,
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? addedLineItemIds = null)
+    {
+        var isEdit = addedLineItemIds != null;
         try
         {
-            var invoiceId = payment.InvoiceId;
-
-            var invoiceStoreId = payment.Invoice?.StoreId;
             if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
             {
                 var preloadedInvoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
@@ -65,6 +110,16 @@ public class DigitalProductPaymentHandler(
 
             var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            if (isEdit)
+            {
+                // Also when the order is not paid in full any more
+                await digitalProductService.DeleteLinksOfRemovedLinesAsync(invoiceId, ct);
+                if (addedLineItemIds is { Count: 0 })
+                {
+                    return;
+                }
+            }
 
             // Only process when invoice is fully paid
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);
@@ -75,7 +130,7 @@ public class DigitalProductPaymentHandler(
 
             // Create download links for digital products and distinguish new vs existing links
             var result = await digitalProductService.CreateDownloadLinksWithStatusAsync(
-                new CreateDownloadLinksParameters { InvoiceId = invoiceId },
+                new CreateDownloadLinksParameters { InvoiceId = invoiceId, LineItemIds = addedLineItemIds },
                 ct);
 
             if (!result.Success || result.ResultObject == null)
@@ -95,6 +150,11 @@ public class DigitalProductPaymentHandler(
             }
 
             var createdNewLinks = result.ResultObject.CreatedNewLinks;
+            if (isEdit && !createdNewLinks)
+            {
+                return;
+            }
+
             if (createdNewLinks)
             {
                 logger.LogInformation(
@@ -111,7 +171,7 @@ public class DigitalProductPaymentHandler(
             }
 
             // Check if this is a digital-only invoice
-            var isDigitalOnly = await digitalProductService.IsDigitalOnlyInvoiceAsync(invoiceId, ct);
+            var isDigitalOnly = !isEdit && await digitalProductService.IsDigitalOnlyInvoiceAsync(invoiceId, ct);
 
             if (isDigitalOnly)
             {
@@ -119,8 +179,9 @@ public class DigitalProductPaymentHandler(
                 await AutoCompleteOrdersAsync(invoice, ct);
             }
 
-            // Only publish delivery notification when links were newly created (avoids duplicates on subsequent payments)
-            if (createdNewLinks && await ShouldSendDeliveryNotificationAsync(invoice, ct))
+            // Publish delivery notification when links were newly created, or when replaying an interrupted
+            // payment so an email/webhook missed before a crash is queued (RepeatedNotifications deduplicates stored deliveries).
+            if ((createdNewLinks || RepeatedNotifications.IsRunning) && await ShouldSendDeliveryNotificationAsync(invoice, ct))
             {
                 await notificationPublisher.PublishAsync(
                     new DigitalProductDeliveredNotification(invoice, downloadLinks),
@@ -129,10 +190,10 @@ public class DigitalProductPaymentHandler(
         }
         catch (Exception ex)
         {
-            // Don't let digital product handling break the payment flow
+            // Don't let digital product handling break the payment or the release of a hold
             logger.LogError(ex,
-                "Error handling digital products for payment {PaymentId}",
-                payment.Id);
+                "Error handling digital products for invoice {InvoiceId}",
+                invoiceId);
         }
     }
 
@@ -142,7 +203,7 @@ public class DigitalProductPaymentHandler(
     private async Task AutoCompleteOrdersAsync(Invoice invoice, CancellationToken ct)
     {
         var orders = invoice.Orders?
-            .Where(o => o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled)
+            .Where(o => o.Status is not (OrderStatus.Completed or OrderStatus.Cancelled or OrderStatus.OnHold))
             .ToList() ?? [];
 
         var completedCount = 0;
@@ -152,10 +213,11 @@ public class DigitalProductPaymentHandler(
             {
                 OrderId = order.Id,
                 NewStatus = OrderStatus.Completed,
-                Reason = "Digital-only order auto-completed upon payment"
+                ExpectedCurrentStatus = order.Status,
+                InternalReason = "Digital-only order auto-completed upon payment"
             }, ct);
 
-            if (updateResult.Success)
+            if (updateResult.Success && updateResult.ResultObject)
             {
                 completedCount++;
             }
@@ -184,7 +246,10 @@ public class DigitalProductPaymentHandler(
     private async Task<bool> ShouldSendDeliveryNotificationAsync(Invoice invoice, CancellationToken ct)
     {
         // Check if any digital product has files
-        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? [];
+        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []).ToList() ?? [];
+        if (lineItems.Any(li => BundleDigitalParts.GetRecordedIds(li) is { Count: > 0 }))
+            return true;
+
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -195,14 +260,14 @@ public class DigitalProductPaymentHandler(
             return false;
 
         // Load products (variants) with their ProductRoot - EFCore scopes are not thread-safe
-        var productRoots = new List<ProductRoot?>();
+        var products = new List<Product?>();
         foreach (var id in productIds)
         {
-            var product = await productService.GetProduct(
-                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct);
-            productRoots.Add(product?.ProductRoot);
+            products.Add(await productService.GetProduct(
+                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct));
         }
 
-        return productRoots.Any(p => p != null && p.IsDigitalProduct && p.HasDigitalFiles());
+        // New links on an order with a bundle can be those of its digital parts
+        return products.Any(p => p != null && (p.IsBundle || p.ProductRoot is { IsDigitalProduct: true } root && root.HasDigitalFiles()));
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Merchello.Core.Mcp.Tools;
@@ -26,17 +27,21 @@ public static class McpToolJsonHelper
             return defaultValue;
         }
 
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var val))
-        {
-            return Math.Clamp(val, min, max);
-        }
+        return ReadWholeNumber(prop) is { } number ? Math.Clamp(number, min, max) : defaultValue;
+    }
 
-        if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out var parsed))
+    /// <summary>
+    /// Reads a whole number. Many clients send it as <c>5.0</c>, which JSON does not tell apart from <c>5</c>.
+    /// </summary>
+    public static int? ReadWholeNumber(JsonElement value)
+    {
+        var number = value.ValueKind switch
         {
-            return Math.Clamp(parsed, min, max);
-        }
-
-        return defaultValue;
+            JsonValueKind.Number when value.TryGetDecimal(out var parsed) => parsed,
+            JsonValueKind.String when decimal.TryParse(value.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0.5m
+        };
+        return number == decimal.Truncate(number) && number is >= int.MinValue and <= int.MaxValue ? (int)number : null;
     }
 
     public static decimal? GetOptionalDecimal(JsonElement args, string name)
@@ -51,7 +56,7 @@ public static class McpToolJsonHelper
             return val;
         }
 
-        if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), out var parsed))
+        if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
         }
@@ -81,26 +86,15 @@ public static class McpToolJsonHelper
         return Guid.TryParse(str, out var guid) ? guid : null;
     }
 
-    public static DateTime? GetOptionalDateTimeUtc(JsonElement args, string name)
-    {
-        var str = GetOptionalString(args, name);
-        if (string.IsNullOrWhiteSpace(str))
-        {
-            return null;
-        }
-
-        if (DateTimeOffset.TryParse(str, out var dto))
-        {
-            return dto.UtcDateTime;
-        }
-
-        if (DateTime.TryParse(str, out var dt))
-        {
-            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-        }
-
-        return null;
-    }
+    /// <summary>Reads a date. One without a time zone is in UTC, as the names of the arguments say.</summary>
+    public static DateTime? GetOptionalDateTimeUtc(JsonElement args, string name) =>
+        DateTimeOffset.TryParse(
+            GetOptionalString(args, name),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var date)
+            ? date.UtcDateTime
+            : null;
 
     public static List<string> GetStringList(JsonElement args, string name)
     {

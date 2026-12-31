@@ -1,3 +1,4 @@
+using Merchello.Controllers;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -8,9 +9,26 @@ using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.DraftOrders.Dtos;
+using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Caching.Models;
+using Merchello.Core.Caching.Services;
+using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Factories;
+using Merchello.Core.Locality.Services;
+using Merchello.Core.Warehouses.Services;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.Cache;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Dtos;
@@ -58,7 +76,7 @@ namespace Merchello.Tests.Checkout;
 /// and FE-02 (DirectForm idempotency key forwarding).
 /// </summary>
 [Collection("Integration Tests")]
-public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFixture>
+public partial class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;
     private readonly ICheckoutService _checkoutService;
@@ -1473,6 +1491,118 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         }
     }
 
+    [Theory]
+    [InlineData("USD")]
+    [InlineData("EUR")]
+    public async Task ExpressWallet_ChargesTheQuotedTotal_ForADraftOrder(string quoteCurrency)
+    {
+        const string storeCurrency = "USD";
+        const decimal eurToUsdRate = 1.25m;
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = storeCurrency;
+                s.PricesIncludeTax = false;
+                s.ShippingPricesIncludeTax = false;
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate("EUR", storeCurrency, eurToUsdRate);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.NotTaxed());
+                var data = _fixture.CreateDataBuilder();
+                var warehouse = data.CreateWarehouse("Quotes", "GB");
+                data.AddServiceRegion(warehouse, "GB");
+                data.CreateShippingOption("Standard", warehouse, fixedCost: 5m); // The quote says 12.34
+                var taxGroup = data.CreateTaxGroup("Standard", 20m);
+                var root = data.CreateProductRoot("Machine", taxGroup);
+                var product = data.CreateProduct("Machine", root, price: 1500m);
+                data.AddWarehouseToProductRoot(root, warehouse);
+                data.CreateProductWarehouse(product, warehouse, stock: 20);
+                await data.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                (await _fixture.GetService<IDiscountService>().CreateAsync(new CreateDiscountParameters
+                {
+                    Name = "Automatic 10%", Category = DiscountCategory.AmountOffOrder, Method = DiscountMethod.Automatic,
+                    ValueType = DiscountValueType.Percentage, Value = 10m, StartsAt = DateTime.UtcNow.AddDays(-1)
+                })).Success.ShouldBeTrue();
+
+                var drafts = _fixture.GetService<IDraftOrderService>();
+                var address = data.CreateTestAddress("quote@example.com", "GB", "Quote", "Tester");
+                var draft = (await drafts.CreateAsync(new CreateDraftOrderDto
+                {
+                    CustomerEmail = address.Email,
+                    CurrencyCode = quoteCurrency,
+                    BillingAddress = new AddressDto
+                    {
+                        Name = address.Name, AddressOne = address.AddressOne, TownCity = address.TownCity, PostalCode = address.PostalCode,
+                        CountryCode = "GB", Email = address.Email
+                    },
+                    ShippingAmount = 12.34m,
+                    DiscountAmount = 100m,
+                    LineItems =
+                    [
+                        new CreateDraftOrderLineItemDto
+                        {
+                            ProductId = product.Id, WarehouseId = warehouse.Id, Name = "Machine", Quantity = 1, UnitPrice = 1000.05m, TaxGroupId = taxGroup.Id
+                        }
+                    ]
+                })).ResultObject.ShouldNotBeNull();
+                var link = await drafts.GeneratePaymentLinkAsync(new GenerateDraftPaymentLinkParameters { DraftOrderId = draft.Id, BaseOriginUrl = "https://store.example.test" });
+                var controller = new DraftOrderCheckoutController(
+                    drafts, _checkoutService, _checkoutSessionService, _fixture.GetService<LineItemFactory>(), _currencyService,
+                    Options.Create(new MerchelloSettings { StoreCurrencyCode = storeCurrency, EnableCheckout = true }),
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    invoiceService: _invoiceService)
+                {
+                    ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                };
+                (await controller.StartDraftCheckout(link.ResultObject!.Token)).ShouldBeOfType<OkObjectResult>();
+                _fixture.DbContext.ChangeTracker.Clear();
+                var basket = await _fixture.DbContext.Baskets.AsNoTracking().SingleAsync();
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+                await _checkoutSessionService.SaveQuoteTotalShownAsync(basket.Id, draft.Total); // The page with the wallet button
+
+                var charged = -1m;
+                CreateStripeExpressParityProviderMock(quoteCurrency, "pi_quote", amount => charged = amount, () => charged);
+                var expressService = CreateExpressService(
+                    storefrontContext: CreateMultiCurrencyStorefrontContextMock(
+                        storeCurrency, quoteCurrency, "¤", quoteCurrency == storeCurrency ? 1m : eurToUsdRate, "GB", isShippingTaxable: false, shippingTaxRate: 0m).Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: storeCurrency,
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var intent = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe", MethodAlias = "applepay", CountryCode = "GB"
+                });
+                var processed = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = "pi_quote",
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = address.Email!, FullName = address.Name, ShippingAddress = MapToExpressAddress(address), BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+
+                intent.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>().Success.ShouldBeTrue();
+                charged.ShouldBe(draft.Total);
+                var answer = processed.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+                answer.Success.ShouldBeTrue(answer.ErrorMessage);
+                _fixture.DbContext.ChangeTracker.Clear();
+                (await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == answer.InvoiceId!.Value)).Total.ShouldBe(draft.Total);
+            });
+    }
+
     private static Mock<IStorefrontContextService> CreateMultiCurrencyStorefrontContextMock(
         string storeCurrency,
         string presentmentCurrency,
@@ -1595,7 +1725,8 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         IMerchelloStoreSettingsService? storeSettingsService = null,
         ITaxService? taxService = null,
         ITaxOrchestrationService? taxOrchestrationService = null,
-        IMemberManager? memberManager = null)
+        IMemberManager? memberManager = null,
+        ICheckoutService? checkoutService = null)
     {
         var guardService = CreateGuardService(memberManager);
         return new CheckoutExpressPaymentService(
@@ -1603,7 +1734,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
             _paymentService,
             _savedPaymentMethodService,
             invoiceService ?? _invoiceService,
-            _checkoutService,
+            checkoutService ?? _checkoutService,
             _checkoutSessionService,
             basketCalculationService ?? _fixture.GetService<IBasketCalculationService>(),
             _customerService,
@@ -1754,6 +1885,52 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         await _checkoutSessionService.SetCurrentStepAsync(basket.Id, CheckoutStep.Payment);
 
         _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+    }
+
+    [Fact]
+    public async Task ExpressCheckout_BasketIsPaidWhileItStarts_AnswersWithThatOrder()
+    {
+        var provider = new Mock<IPaymentProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata { Alias = "stripe", DisplayName = "Stripe" });
+        provider.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition { Alias = "applepay", DisplayName = "Apple Pay", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true }
+        ]);
+        _fixture.PaymentProviderManagerMock.Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(
+                provider.Object, new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true }));
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-PAID", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+        var data = _fixture.CreateDataBuilder();
+        var paidInvoice = data.CreateInvoiceWithOrders(1, 1, 40m);
+        paidInvoice.BasketId = basket.Id;
+        data.CreatePayment(paidInvoice);
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var attribution = new Mock<IOrderAttributionService>(); // Runs just before the basket is saved
+        attribution.Setup(x => x.ApplyToBasket(It.IsAny<Basket>())).Callback(() => _fixture.DbContext.Baskets.ExecuteDelete());
+        var checkout = ActivatorUtilities.CreateInstance<CheckoutService>(_fixture.GetService<IServiceProvider>(), attribution.Object);
+
+        var result = await CreateExpressService(checkoutService: checkout).ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "pi_paid_meanwhile",
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+
+        attribution.Verify(x => x.ApplyToBasket(It.IsAny<Basket>()), Times.AtLeastOnce);
+        var answer = result.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        answer.Success.ShouldBeTrue(answer.ErrorMessage);
+        answer.InvoiceId.ShouldBe(paidInvoice.Id);
+        provider.Verify(x => x.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await _fixture.DbContext.Baskets.CountAsync()).ShouldBe(0, "the paid basket came back");
     }
 
     [Fact]
@@ -1933,7 +2110,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         {
             ProviderAlias = "stripe",
             MethodAlias = "applepay",
-            CountryCode = "US",
+            CountryCode = "GB",
             AcceptedTerms = true
         });
         intentResult.StatusCode.ShouldBe(200);
@@ -1946,6 +2123,123 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         var savedSession = await _checkoutSessionService.GetSessionAsync(basket.Id);
         savedSession.ActiveExpressOrderId.ShouldBe("pi_bound_123");
         savedSession.ActiveExpressOrderProvider.ShouldBe("stripe");
+    }
+
+    [Fact]
+    public async Task ExpressCheckout_ExposesAllowedShippingCountries_AndRejectsUnserviceableDestination()
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe"
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PaymentMethodDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    DisplayName = "Apple Pay",
+                    MethodType = "ApplePay",
+                    IsExpressCheckout = true
+                }
+            ]);
+
+        // SeedCheckoutBasketAsync creates a GB-only warehouse
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-UNSERV", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var cacheService = new CacheService(
+            new AppCaches(
+                new ObjectCacheAppCache(),
+                NoAppCache.Instance,
+                new IsolatedCaches(_ => new ObjectCacheAppCache())),
+            Options.Create(new CacheOptions { DefaultTtlSeconds = 300 }));
+        var realLocationsService = new LocationsService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            new DefaultLocalityCatalog(cacheService),
+            cacheService);
+        using var scope = _fixture.CreateScope();
+        var realCheckoutService = ActivatorUtilities.CreateInstance<CheckoutService>(scope.ServiceProvider, realLocationsService);
+
+        var storefrontContextMock = new Mock<IStorefrontContextService>();
+        storefrontContextMock
+            .Setup(x => x.GetDisplayContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontDisplayContext(
+                CurrencyCode: "USD",
+                CurrencySymbol: "$",
+                DecimalPlaces: 2,
+                ExchangeRate: 1m,
+                StoreCurrencyCode: "USD",
+                DisplayPricesIncTax: false,
+                TaxCountryCode: "GB",
+                TaxRegionCode: null));
+        storefrontContextMock
+            .Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontCurrencyContext("USD", "$", 2, 1m, "USD"));
+
+        var expressService = CreateExpressService(
+            storefrontContext: storefrontContextMock.Object,
+            checkoutService: realCheckoutService);
+
+        // 1. Config exposes AllowedShippingCountries = ["GB"]
+        var config = await expressService.GetExpressCheckoutConfigAsync();
+        config.AllowedShippingCountries.ShouldBe(["GB"]);
+
+        // 2. CreateExpressPaymentIntentAsync MUST reject unserviceable JP address with 400
+        var jpIntent = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            CountryCode = "JP",
+            AcceptedTerms = true
+        });
+        jpIntent.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        jpIntent.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>().Success.ShouldBeFalse();
+
+        // 3. ProcessExpressCheckoutAsync MUST reject unserviceable JP wallet address with 400
+        var jpProcess = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "pi_unserviceable_1",
+            AcceptedTerms = true,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = "buyer@example.com",
+                FullName = "Test Buyer",
+                ShippingAddress = new ExpressCheckoutAddressDto
+                {
+                    AddressOne = "1 Shibuya",
+                    TownCity = "Tokyo",
+                    PostalCode = "150-0001",
+                    CountryCode = "JP"
+                }
+            }
+        });
+        jpProcess.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        jpProcess.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
     }
 
     [Fact]
@@ -2034,6 +2328,127 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
             .Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
             .Sum(p => Math.Abs(p.Amount));
         totalRefunded.ShouldBe(50m);
+    }
+
+    [Fact]
+    public async Task QuoteExpressCheckoutAsync_MultiOptionShipping_OrdersSelectedFirst_HonorsPreselectedSession_AndSwitchesCleanly()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Zero Tax", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main WH", "US");
+        dataBuilder.AddServiceRegion(warehouse, "US");
+        dataBuilder.AddServiceRegion(warehouse, "GB");
+
+        // Deliberately register the more expensive Express option FIRST so ordering bug would surface
+        var expressOpt = dataBuilder.CreateShippingOption("Express Shipping", warehouse, fixedCost: 12.99m);
+        var standardOpt = dataBuilder.CreateShippingOption("Standard Shipping", warehouse, fixedCost: 4.99m);
+
+        var productRoot = dataBuilder.CreateProductRoot("Test Belt", taxGroup);
+        var product = dataBuilder.CreateProduct("Test Belt", productRoot, price: 30.00m);
+        product.Sku = "SKU-EXP-SHIP-1";
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 20);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = _checkoutService.CreateBasket("USD");
+        var lineItem = _checkoutService.CreateLineItem(product, 1);
+        await _checkoutService.AddToBasketAsync(basket, lineItem, "US");
+
+        _fixture.DbContext.Baskets.Add(basket);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+        _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+
+        var storefrontContextMock = new Mock<IStorefrontContextService>();
+        storefrontContextMock
+            .Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontCurrencyContext("USD", "$", 2, 1m, "USD"));
+
+        var expressService = CreateExpressService(
+            storefrontContext: storefrontContextMock.Object,
+            storeCurrencyCode: "USD");
+
+        var expressKey = $"so:{expressOpt.Id}";
+        var standardKey = $"so:{standardOpt.Id}";
+
+        // 1. Zero data entered on checkout page: auto-selects cheapest (Standard $4.99) AND puts it FIRST (index 0)
+        var zeroDataResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            ProviderAlias = "stripe"
+        });
+        var zeroDataDto = zeroDataResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        zeroDataDto.Success.ShouldBeTrue();
+        zeroDataDto.IsShippable.ShouldBeTrue();
+        zeroDataDto.Shipping.ShouldBe(4.99m);
+        zeroDataDto.Total.ShouldBe(34.99m);
+        zeroDataDto.SelectedSelectionKey.ShouldBe(standardKey);
+        zeroDataDto.ShippingOptions.Count.ShouldBe(2);
+        zeroDataDto.ShippingOptions[0].SelectionKey.ShouldBe(standardKey);
+        zeroDataDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+        zeroDataDto.ShippingOptions[1].SelectionKey.ShouldBe(expressKey);
+        zeroDataDto.ShippingOptions[1].IsSelected.ShouldBeFalse();
+
+        // 2. Shopper switches shipping inside wallet to Express ($12.99): Express moves to index 0 with recalculated total
+        var switchedResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            SelectedSelectionKey = expressKey,
+            ProviderAlias = "paypal"
+        });
+        var switchedDto = switchedResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        switchedDto.Success.ShouldBeTrue();
+        switchedDto.Shipping.ShouldBe(12.99m);
+        switchedDto.Total.ShouldBe(42.99m);
+        switchedDto.SelectedSelectionKey.ShouldBe(expressKey);
+        switchedDto.ShippingOptions[0].SelectionKey.ShouldBe(expressKey);
+        switchedDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+
+        // 3. Shopper ALREADY selected Express ($12.99) on checkout page before clicking Express wallet:
+        // wallet opens with no explicit SelectedSelectionKey -> honors pre-selected Express option!
+        var groupId = zeroDataDto.ShippingOptions[0].GroupId;
+        await _checkoutSessionService.SaveShippingSelectionsAsync(new SaveSessionShippingSelectionsParameters
+        {
+            BasketId = basket.Id,
+            Selections = new Dictionary<Guid, string> { [groupId] = expressKey }
+        });
+
+        var preselectedResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            ProviderAlias = "stripe"
+        });
+        var preselectedDto = preselectedResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        preselectedDto.Success.ShouldBeTrue();
+        preselectedDto.Shipping.ShouldBe(12.99m);
+        preselectedDto.Total.ShouldBe(42.99m);
+        preselectedDto.SelectedSelectionKey.ShouldBe(expressKey);
+        preselectedDto.ShippingOptions[0].SelectionKey.ShouldBe(expressKey);
+        preselectedDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+
+        // 4. Unshippable destination (AQ) fails cleanly without mutating session
+        var unshippableResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "AQ",
+            TownCity = "McMurdo",
+            ProviderAlias = "paypal"
+        });
+        var unshippableDto = unshippableResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        unshippableDto.Success.ShouldBeFalse();
+        unshippableDto.IsShippable.ShouldBeFalse();
+        unshippableDto.ErrorCode.ShouldBe("INVALID_SHIPPING_ADDRESS");
     }
 
     private static ExpressCheckoutAddressDto MapToExpressAddress(Merchello.Core.Locality.Models.Address address) => new()

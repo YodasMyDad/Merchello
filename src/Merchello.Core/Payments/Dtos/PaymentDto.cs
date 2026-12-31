@@ -55,6 +55,12 @@ public class PaymentDto
     public decimal RefundableAmount { get; set; }
 
     /// <summary>
+    /// A refund of this payment got no clear answer from the payment gateway, and staff have to answer it in the refund
+    /// window. It can be there when nothing is left to refund.
+    /// </summary>
+    public bool HasUnconfirmedRefund { get; set; }
+
+    /// <summary>
     /// Total amount already refunded on this payment (excludes lost chargebacks).
     /// </summary>
     public decimal RefundedAmount { get; set; }

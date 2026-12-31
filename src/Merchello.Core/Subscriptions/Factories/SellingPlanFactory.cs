@@ -48,7 +48,8 @@ public class SellingPlanFactory
         string? payPalPlanId = null,
         string? braintreePlanId = null,
         bool isActive = true,
-        int sortOrder = 0)
+        int sortOrder = 0,
+        bool freeRenewalShipping = false)
     {
         var now = DateTime.UtcNow;
         var effectiveTrialDays = trialDays is > 0 ? trialDays.Value : (int?)null;
@@ -67,6 +68,7 @@ public class SellingPlanFactory
             StripePriceId = NormalizeOptionalString(stripePriceId, 200),
             PayPalPlanId = NormalizeOptionalString(payPalPlanId, 200),
             BraintreePlanId = NormalizeOptionalString(braintreePlanId, 200),
+            FreeRenewalShipping = freeRenewalShipping,
             IsActive = isActive,
             SortOrder = sortOrder,
             DateCreated = now,

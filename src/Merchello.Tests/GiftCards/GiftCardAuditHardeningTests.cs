@@ -213,14 +213,14 @@ public class GiftCardAuditHardeningTests : IClassFixture<ServiceTestFixture>
 
         // Fire 8 parallel $30 redemptions against $100 card -> must serialize and cap at exactly $100
         var concurrentTasks = Enumerable.Range(0, 8)
-            .Select(i => giftCardService.RedeemAsync(new RedeemGiftCardParameters
+            .Select(i => Task.Run(() => giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {
                 Code = card.Code,
                 Pin = issuedPin,
                 Amount = 30m,
                 CurrencyCode = "USD",
                 TransactionReference = $"mem07-{i}-{Guid.NewGuid():N}"
-            }))
+            })))
             .ToArray();
 
         var results = await Task.WhenAll(concurrentTasks);

@@ -7,6 +7,7 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
   ReturnLineItemCondition,
+  getExpectedReturnCondition,
   isConditionResellable,
 } from "@returns/types/return.types.js";
 import type {
@@ -44,7 +45,7 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
       const defaultCondition =
         li.condition !== ReturnLineItemCondition.Unknown
           ? li.condition
-          : ReturnLineItemCondition.New;
+          : getExpectedReturnCondition(li.returnReasonName);
       const resellable = isConditionResellable(defaultCondition);
       const initialQty = li.quantityReceived > 0 ? li.quantityReceived : li.quantityRequested;
       next[li.id] = {

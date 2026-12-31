@@ -27,8 +27,8 @@ public static class ShippingOptionExclusionExtensions
             return false;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedRegion = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
 
         // Match country-specific and wildcard-country exclusions.
         var countryMatches = exclusions

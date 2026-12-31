@@ -24,7 +24,6 @@ const COUNTRIES_WITH_SUBDIVISIONS = new Set([
     'CO', // Colombia
     'EG', // Egypt
     'GT', // Guatemala
-    'HK', // Hong Kong
     'IN', // India
     'ID', // Indonesia
     'IE', // Ireland
@@ -56,7 +55,12 @@ const US_ADDITIONS = {
     'GU': 'Guam',
     'MP': 'Northern Mariana Islands',
     'PR': 'Puerto Rico',
-    'VI': 'Virgin Islands'
+    'VI': 'U.S. Virgin Islands'
+};
+
+// Stray Autonomous Community codes shipped alongside provinces by upstream country-region-data for Spain
+const EXCLUDED_SUBDIVISIONS = {
+    'ES': new Set(['AN', 'AR', 'CN'])
 };
 
 // Crown Dependencies (separate countries)
@@ -95,12 +99,17 @@ function generateCSharp(data) {
         // Process regions
         if (country.regions && country.regions.length > 0) {
             const regions = {};
+            const excludedForCountry = EXCLUDED_SUBDIVISIONS[countryCode];
             for (const region of country.regions) {
                 if (region.shortCode) {
                     // Remove country prefix if present (e.g., "US-CA" -> "CA")
                     let code = region.shortCode;
                     if (code.includes('-')) {
                         code = code.split('-').pop();
+                    }
+                    code = code.toUpperCase();
+                    if (excludedForCountry && excludedForCountry.has(code)) {
+                        continue;
                     }
                     regions[code] = region.name;
                 }

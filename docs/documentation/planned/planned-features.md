@@ -41,7 +41,7 @@ Merchello ships across `2.x` (Umbraco 17 LTS, `.NET 10`), `3.x` (Umbraco 18, `.N
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers & Scheduled Price Sales)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
 | **Headless Catalog API, Pluggable Search (`Lucene`/`Database`/`Umbraco.Community.Merchello.Search`) & Backoffice Global Search** | **Shipped** | [Headless Catalog & Search](../products/product-search.md) |
 | **Agency DevOps (`uSync`, `Deploy`, JSON Config Sync, `Testing`)** | **Shipped** | [Config Sync & DevOps](../extending/config-sync-and-devops.md) · [Testing](../extending/automated-testing.md) |
-| **17 Payment Gateways (incl. Buckaroo, Nets Easy, Opayo, Kustom, Klarna)** | **Shipped** | [Payment Providers](../payments/payment-providers.md) |
+| **18 Payment Gateways (incl. Buckaroo, Nets Easy, Opayo, Kustom, Klarna)** | **Shipped** | [Payment Providers](../payments/payment-providers.md) |
 
 ---
 

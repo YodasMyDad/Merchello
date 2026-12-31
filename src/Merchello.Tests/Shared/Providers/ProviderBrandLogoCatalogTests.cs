@@ -26,6 +26,8 @@ public class ProviderBrandLogoCatalogTests
             .ShouldBe(ProviderBrandLogoCatalog.ShopPay);
         ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("revolut")
             .ShouldBe(ProviderBrandLogoCatalog.Revolut);
+        ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("truelayer")
+            .ShouldBe(ProviderBrandLogoCatalog.TrueLayer);
     }
 
     [Fact]
@@ -42,6 +44,10 @@ public class ProviderBrandLogoCatalogTests
 
         ProviderBrandLogoCatalog.GetPaymentMethodIconHtml("unknown", "stripe", PaymentMethodTypes.GooglePay)
             .ShouldBe(ProviderBrandLogoCatalog.GooglePay);
+        ProviderBrandLogoCatalog.GetPaymentMethodIconHtml("paybybank", "stripe", PaymentMethodTypes.BankTransfer)
+            .ShouldBe(ProviderBrandLogoCatalog.PayByBank);
+        ProviderBrandLogoCatalog.GetPaymentMethodIconHtml("pay-by-bank", "truelayer", PaymentMethodTypes.BankTransfer)
+            .ShouldBe(ProviderBrandLogoCatalog.PayByBank);
         ProviderBrandLogoCatalog.GetPaymentMethodIconHtml("unknown", "paypal", null)
             .ShouldBe(ProviderBrandLogoCatalog.PayPal);
 

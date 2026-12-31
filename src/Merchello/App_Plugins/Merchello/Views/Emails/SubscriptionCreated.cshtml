@@ -15,7 +15,7 @@
     var currencyCode = !string.IsNullOrWhiteSpace(sub.CurrencyCode) ? sub.CurrencyCode.ToUpperInvariant() : string.Empty;
     var currencySymbol = !string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetCurrency(currencyCode).Symbol : "$";
     var decimals = !string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetDecimalPlaces(currencyCode) : 2;
-    var amountDisplay = CurrencyService.FormatWithSymbol(sub.Amount * Math.Max(1, sub.Quantity), currencySymbol, decimals) +
+    var amountDisplay = CurrencyService.FormatWithSymbol(sub.GetRenewalTotal(), currencySymbol, decimals) +
                         (!string.IsNullOrWhiteSpace(currencyCode) ? $" {currencyCode}" : string.Empty);
 }
 

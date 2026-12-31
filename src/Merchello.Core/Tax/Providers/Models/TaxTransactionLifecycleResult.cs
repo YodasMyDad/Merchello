@@ -27,11 +27,30 @@ public class TaxTransactionLifecycleResult : IResult
     /// </summary>
     public string? ErrorMessage { get; init; }
 
+    /// <summary>
+    /// True when the provider certainly recorded nothing, for example because it answered that the request is not valid.
+    /// Leave it false after a timeout or a server error: Merchello then sends exactly the same request again.
+    /// </summary>
+    public bool IsRefused { get; init; }
+
+    /// <summary>
+    /// The tax that the provider itself works out for a recorded sale, when it knows. Staff get a note on the invoice when
+    /// that is not what the customer paid.
+    /// </summary>
+    public decimal? ProviderTax { get; init; }
+
     public static TaxTransactionLifecycleResult Succeeded(string? transactionId = null) => new()
     {
         Success = true,
         Skipped = false,
         TransactionId = transactionId
+    };
+
+    public static TaxTransactionLifecycleResult Succeeded(string? transactionId, decimal? providerTax) => new()
+    {
+        Success = true,
+        TransactionId = transactionId,
+        ProviderTax = providerTax
     };
 
     public static TaxTransactionLifecycleResult NotApplicable() => new()
@@ -45,5 +64,11 @@ public class TaxTransactionLifecycleResult : IResult
         Success = false,
         Skipped = false,
         ErrorMessage = errorMessage
+    };
+
+    public static TaxTransactionLifecycleResult Refused(string errorMessage) => new()
+    {
+        ErrorMessage = errorMessage,
+        IsRefused = true
     };
 }

@@ -205,9 +205,7 @@
                                                  loading="lazy" />
                                         </template>
                                         <template x-if="!getItemImage(item.sku)">
-                                            <div class="basket-item-placeholder" aria-hidden="true">
-                                                <span x-text="(item.productRootName || item.name || 'M').slice(0, 2).toUpperCase()"></span>
-                                            </div>
+                                            @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                         </template>
                                     </div>
 
@@ -228,6 +226,9 @@
                                                     <template x-if="item.isAutoAdded">
                                                         <span class="basket-auto-badge">Optional add-on</span>
                                                     </template>
+                                                    <template x-if="item.autoAddedForProductName">
+                                                        <span class="small text-muted" x-text="'1 added automatically with ' + item.autoAddedForProductName"></span>
+                                                    </template>
                                                     <template x-if="item.isSubscription">
                                                         <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
                                                             <span x-text="item.sellingPlanName
@@ -240,6 +241,10 @@
                                                     <template x-if="item.isSubscription && item.subscriptionTrialDays && item.subscriptionTrialDays > 0">
                                                         <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"
                                                               x-text="item.subscriptionTrialDays + '-day free trial'"></span>
+                                                    </template>
+                                                    <template x-if="item.renewalShipping === 'Free' || item.renewalShipping === 'Charged'">
+                                                        <span class="small text-muted"
+                                                              x-text="item.renewalShipping === 'Free' ? 'Free shipping on renewals' : 'Plus shipping on each renewal'"></span>
                                                     </template>
                                                     <template x-if="isItemAvailable(item.id) && getBackorderLabel(item)">
                                                         <span class="badge"
@@ -373,9 +378,7 @@
                                                                     <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                                                 </template>
                                                                 <template x-if="!product.imageUrl">
-                                                                    <div class="product-card-placeholder" aria-hidden="true">
-                                                                        <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
-                                                                    </div>
+                                                                    @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                                                 </template>
                                                             </div>
                                                             <div class="upsell-product-body">
@@ -396,9 +399,7 @@
                                                                     <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                                                 </template>
                                                                 <template x-if="!product.imageUrl">
-                                                                    <div class="product-card-placeholder" aria-hidden="true">
-                                                                        <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
-                                                                    </div>
+                                                                    @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                                                 </template>
                                                             </div>
                                                             <div class="upsell-product-body">

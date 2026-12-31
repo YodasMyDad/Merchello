@@ -42,6 +42,10 @@ public class StorefrontCatalogPaginationTests : IClassFixture<ServiceTestFixture
         var bravoRoot = data.CreateProductRoot("bravo Gloves", productType: apparel);
         var bravoVar = data.CreateProduct("bravo Gloves L", bravoRoot, price: 25m);
         data.CreateProductWarehouse(bravoVar, warehouse, stock: 8, trackStock: true);
+        foreach (var root in new[] { deltaRoot, alphaRoot, charlieRoot, bravoRoot })
+        {
+            data.AddWarehouseToProductRoot(root, warehouse);
+        }
 
         var echoRoot = data.CreateProductRoot("Echo Ebook", productType: apparel);
         echoRoot.IsDigitalProduct = true;

@@ -56,7 +56,7 @@ public class OrderListItemDto
     public DateTime? DueDate { get; set; }
 
     /// <summary>
-    /// Whether the invoice is overdue (DueDate has passed and balance is outstanding).
+    /// Whether the invoice is overdue (DueDate has passed and money is still asked for).
     /// Computed at mapping time.
     /// </summary>
     public bool IsOverdue { get; set; }

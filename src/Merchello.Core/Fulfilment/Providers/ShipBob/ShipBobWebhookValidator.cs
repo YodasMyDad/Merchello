@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Http;
 
 namespace Merchello.Core.Fulfilment.Providers.ShipBob;
@@ -11,7 +10,7 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob;
 public sealed class ShipBobWebhookValidator
 {
     /// <summary>
-    /// Header containing the signature (format: v1,{base64-signature}, space-separated during key rotation).
+    /// Header containing the base64 signatures, separated by spaces (format: v1,{base64-signature}).
     /// </summary>
     public const string SignatureHeader = "webhook-signature";
 
@@ -26,7 +25,8 @@ public sealed class ShipBobWebhookValidator
     public const string MessageIdHeader = "webhook-id";
 
     /// <summary>
-    /// Maximum age/skew of timestamp in seconds before rejection (5 minutes).
+    /// Maximum age/skew of timestamp in seconds before rejection (5 minutes). ShipBob documents no limit. This is the
+    /// usual one for the Standard Webhooks format it uses, where every retry gets a new timestamp.
     /// </summary>
     public const int MaxTimestampAgeSeconds = 300;
 
@@ -117,37 +117,36 @@ public sealed class ShipBobWebhookValidator
             return ShipBobWebhookValidationResult.Failure($"Timestamp expired (age: {age}s, max: {MaxTimestampAgeSeconds}s)");
         }
 
-        // Compute expected signature once: {messageId}.{timestamp}.{body}
-        var signedPayload = $"{messageId}.{timestamp}.{body}";
-        var expectedSignature = ComputeHmacSha256(signedPayload, webhookSecret);
+        var expectedSignatures = ShipBobWebhookSignature.GetKeys(webhookSecret)
+            .Select(key => ShipBobWebhookSignature.Compute(messageId, timestampHeader.Trim(), body, key))
+            .ToList();
 
-        // Support space-separated multi-signatures during key rotation (e.g. "v1,<sig1> v1,<sig2>")
-        var tokens = signatureHeader.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var hasValidV1Token = false;
-
-        foreach (var token in tokens)
+        // The header lists one or more signatures separated by spaces. Each may carry a version prefix ("v1,").
+        var hasSignature = false;
+        foreach (var token in signatureHeader.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var signatureParts = token.Split(',', 2);
-            if (signatureParts.Length != 2 ||
-                !string.Equals(signatureParts[0], "v1", StringComparison.Ordinal) ||
-                string.IsNullOrWhiteSpace(signatureParts[1]))
+            var separator = token.IndexOf(',');
+            if (separator >= 0 && token[..separator] != "v1")
             {
                 continue;
             }
 
-            hasValidV1Token = true;
-            if (ConstantTimeCompare(signatureParts[1], expectedSignature))
+            var signature = ShipBobWebhookSignature.DecodeBase64(token[(separator + 1)..]);
+            if (signature is not { Length: > 0 })
+            {
+                continue;
+            }
+
+            hasSignature = true;
+            if (expectedSignatures.Any(expected => CryptographicOperations.FixedTimeEquals(signature, expected)))
             {
                 return ShipBobWebhookValidationResult.Success(messageId);
             }
         }
 
-        if (!hasValidV1Token)
-        {
-            return ShipBobWebhookValidationResult.Failure("Invalid signature format (expected v1,{signature})");
-        }
-
-        return ShipBobWebhookValidationResult.Failure("Invalid signature");
+        return ShipBobWebhookValidationResult.Failure(hasSignature
+            ? "Invalid signature. Check that the webhook secret is the one ShipBob shows for this webhook."
+            : "Invalid signature format (expected v1,{signature})");
     }
 
     private static string? GetHeaderValue(HttpRequest request, string headerName)
@@ -176,23 +175,5 @@ public sealed class ShipBobWebhookValidator
         }
 
         return null;
-    }
-
-    private static string ComputeHmacSha256(string payload, string secret)
-    {
-        var keyBytes = Encoding.UTF8.GetBytes(secret);
-        var payloadBytes = Encoding.UTF8.GetBytes(payload);
-
-        using var hmac = new HMACSHA256(keyBytes);
-        var hashBytes = hmac.ComputeHash(payloadBytes);
-        return Convert.ToBase64String(hashBytes);
-    }
-
-    private static bool ConstantTimeCompare(string a, string b)
-    {
-        var aBytes = Encoding.UTF8.GetBytes(a);
-        var bBytes = Encoding.UTF8.GetBytes(b);
-        return aBytes.Length == bBytes.Length &&
-               CryptographicOperations.FixedTimeEquals(aBytes, bBytes);
     }
 }

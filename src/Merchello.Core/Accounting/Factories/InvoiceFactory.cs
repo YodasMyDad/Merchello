@@ -171,6 +171,19 @@ public class InvoiceFactory(ICurrencyService currencyService)
     public Invoice CreateForImport(ImportInvoiceCreationParameters parameters)
     {
         var currencyInfo = currencyService.GetCurrency(parameters.CurrencyCode);
+        var extendedData = parameters.ExtendedData != null
+            ? new Dictionary<string, object>(parameters.ExtendedData, StringComparer.OrdinalIgnoreCase)
+            : [];
+        if (parameters.ShippingPricesIncludeTax is { } shippingPricesIncludeTax)
+        {
+            extendedData[Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride] = shippingPricesIncludeTax;
+        }
+
+        if (parameters.ShippingTaxRate is { } shippingTaxRate)
+        {
+            extendedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] = shippingTaxRate;
+        }
+
         return new Invoice
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -188,6 +201,7 @@ public class InvoiceFactory(ICurrencyService currencyService)
             PricingExchangeRate = parameters.PricingExchangeRate,
             PricingExchangeRateSource = parameters.PricingExchangeRateSource,
             PricingExchangeRateTimestampUtc = parameters.PricingExchangeRateTimestampUtc,
+            PricesIncludeTax = parameters.PricesIncludeTax,
             SubTotal = currencyService.Round(parameters.SubTotal, parameters.CurrencyCode),
             Discount = currencyService.Round(parameters.Discount, parameters.CurrencyCode),
             AdjustedSubTotal = currencyService.Round(parameters.AdjustedSubTotal, parameters.CurrencyCode),
@@ -217,9 +231,7 @@ public class InvoiceFactory(ICurrencyService currencyService)
                 RecordedAtUtc = DateTime.UtcNow
             },
             Notes = parameters.Notes ?? [],
-            ExtendedData = parameters.ExtendedData != null
-                ? new Dictionary<string, object>(parameters.ExtendedData, StringComparer.OrdinalIgnoreCase)
-                : []
+            ExtendedData = extendedData
         };
     }
 }

@@ -1,7 +1,6 @@
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
-using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Hosting;
@@ -20,21 +19,19 @@ using Umbraco.Extensions;
 namespace Merchello.Site.Shared.Services;
 
 /// <summary>
-/// One-time idempotent starter-kit helper that imports bundled starter product and color-variant
-/// photography from <c>wwwroot/images/starter/products/</c> into Umbraco Media, upgrades seeded
-/// color/size options to swatches/pills when unstyled, and attaches real Umbraco Media keys to
-/// seeded product roots and variants that do not yet have images. Once completed, sets a key-value
-/// marker so merchants retain full ownership of product media without re-importing on future restarts.
+/// Imports the bundled photos from <c>wwwroot/images/starter/products/</c> into Umbraco Media and gives them to the
+/// sample products, once. It works only from <see cref="StarterProductLedger"/>: a product that the sample data did not
+/// make, or that anyone has saved since, is never touched.
 /// </summary>
 public class StarterProductMediaSyncService(
     IServiceScopeFactory serviceScopeFactory,
     IRuntimeState runtimeState,
     ISeedDataInstallationState seedDataInstallationState,
     IWebHostEnvironment webHostEnvironment,
+    StarterProductLedger starterProducts,
     ILogger<StarterProductMediaSyncService> logger,
     IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
-    private const string SyncMarkerKey = "Merchello.Site.StarterMediaSynced.v2";
     private const string StarterMediaFolderName = "Starter Products";
     private const string ImageMediaTypeAlias = "Image";
     private const string FolderMediaTypeAlias = "Folder";
@@ -77,10 +74,9 @@ public class StarterProductMediaSyncService(
 
             try
             {
-                var finished = await TryAttachStarterMediaAsync(stoppingToken);
-                if (finished)
+                if (starterProducts.MayHaveWaitingProducts)
                 {
-                    return;
+                    await TryAttachStarterMediaAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -96,12 +92,12 @@ public class StarterProductMediaSyncService(
         }
     }
 
-    public async Task<bool> TryAttachStarterMediaAsync(CancellationToken stoppingToken = default)
+    public async Task TryAttachStarterMediaAsync(CancellationToken stoppingToken = default)
     {
         await _syncLock.WaitAsync(stoppingToken);
         try
         {
-            return await TryAttachStarterMediaCoreAsync(stoppingToken);
+            await TryAttachStarterMediaCoreAsync(stoppingToken);
         }
         finally
         {
@@ -109,48 +105,17 @@ public class StarterProductMediaSyncService(
         }
     }
 
-    private async Task<bool> TryAttachStarterMediaCoreAsync(CancellationToken stoppingToken)
+    private async Task TryAttachStarterMediaCoreAsync(CancellationToken stoppingToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var keyValueService = scope.ServiceProvider.GetRequiredService<IKeyValueService>();
-
-        if (string.Equals(keyValueService.GetValue(SyncMarkerKey), "true", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
-        if (!await productService.AnyProductsExistAsync(stoppingToken))
-        {
-            // Sample data hasn't been installed yet; keep checking gently
-            return false;
-        }
-
+        var rootIds = starterProducts.GetWaiting();
         var webRoot = webHostEnvironment.WebRootPath;
-        if (string.IsNullOrWhiteSpace(webRoot))
+        if (rootIds.Count == 0 || string.IsNullOrWhiteSpace(webRoot))
         {
-            return true;
+            return;
         }
 
-        // Load default products so we can discover all product root IDs
-        var page = await productService.QueryProducts(new ProductQueryParameters
-        {
-            CurrentPage = 1,
-            AmountPerPage = 250,
-            NoTracking = true
-        }, stoppingToken);
-
-        var rootIds = page.Items
-            .Select(p => p.ProductRootId)
-            .Distinct()
-            .ToList();
-
-        if (rootIds.Count == 0)
-        {
-            keyValueService.SetValue(SyncMarkerKey, "true");
-            return true;
-        }
-
+        using var scope = serviceScopeFactory.CreateScope();
+        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
         var mediaService = scope.ServiceProvider.GetRequiredService<IMediaService>();
         var mediaFileManager = scope.ServiceProvider.GetRequiredService<MediaFileManager>();
         var mediaUrlGenerators = scope.ServiceProvider.GetRequiredService<MediaUrlGeneratorCollection>();
@@ -206,49 +171,35 @@ public class StarterProductMediaSyncService(
 
         var rootsUpdated = 0;
         var variantsUpdated = 0;
-        var optionsUpgraded = 0;
 
         foreach (var rootId in rootIds)
         {
             stoppingToken.ThrowIfCancellationRequested();
 
-            var root = await productService.GetProductRoot(rootId, includeProducts: true, cancellationToken: stoppingToken);
-            if (root == null)
+            try
             {
-                continue;
-            }
+                var root = await productService.GetProductRoot(rootId, includeProducts: true, cancellationToken: stoppingToken);
+                if (root == null)
+                {
+                    starterProducts.Close(rootId);
+                    continue;
+                }
 
-            // 1. Upgrade seeded Color/Size dropdown options to color swatches & size pills (preserving IDs so variants stay intact)
-            if (TryBuildUpgradedOptions(root.ProductOptions, out var upgradedOptions))
-            {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    async () =>
-                    {
-                        await productService.SaveProductOptions(root.Id, upgradedOptions, stoppingToken);
-                    },
-                    logger,
-                    $"upgrade starter swatch options on {root.RootName}",
-                    stoppingToken);
-                optionsUpgraded++;
-            }
+                // Import the photos first: that takes a while, and the merchant may save the product meanwhile
+                var rootMediaKey = ResolveOrImportMedia(GetRootImagePath(root));
+                var variantMediaKeys = GetVariantImagePaths(root)
+                    .Select(v => (v.Variant, MediaKey: ResolveOrImportMedia(v.ImagePath)))
+                    .Where(v => v.MediaKey.HasValue)
+                    .ToList();
 
-            // Build lookup of color option value ID -> color name (e.g. "Navy", "White")
-            var colorValueLookup = BuildColorOptionValueLookup(root.ProductOptions);
+                // Close the product before writing to it. It then gets its photos at most once, also after a crash,
+                // and not at all when someone has changed it.
+                var current = await productService.GetProductRoot(rootId, includeProducts: true, cancellationToken: stoppingToken);
+                if (current == null || !starterProducts.TryTake(rootId, StarterProductTracker.GetDefaultVariantId(current)))
+                {
+                    continue;
+                }
 
-            // 2. Attach root image when missing (matching the default variant color when present)
-            if (root.RootImages.Count == 0)
-            {
-                var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.FirstOrDefault();
-                var defaultColor = defaultVariant != null
-                    ? ResolveVariantColorName(defaultVariant, colorValueLookup)
-                    : null;
-
-                var rootImagePath = StarterProductImageCatalog.GetVariantImagePath(
-                    root.RootName,
-                    defaultColor,
-                    root.ProductType?.Name);
-
-                var rootMediaKey = ResolveOrImportMedia(rootImagePath);
                 if (rootMediaKey.HasValue)
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
@@ -264,37 +215,9 @@ public class StarterProductMediaSyncService(
                         stoppingToken);
                     rootsUpdated++;
                 }
-            }
 
-            // 3. Attach color-specific variant images for multi-color products so selecting swatches swaps photography
-            if (colorValueLookup.Count > 1 && root.Products.Count > 1)
-            {
-                foreach (var variant in root.Products)
+                foreach (var (variant, mediaKey) in variantMediaKeys)
                 {
-                    stoppingToken.ThrowIfCancellationRequested();
-
-                    if (variant.Images.Count > 0)
-                    {
-                        continue;
-                    }
-
-                    var colorName = ResolveVariantColorName(variant, colorValueLookup);
-                    if (string.IsNullOrWhiteSpace(colorName))
-                    {
-                        continue;
-                    }
-
-                    var variantImagePath = StarterProductImageCatalog.GetVariantImagePath(
-                        root.RootName,
-                        colorName,
-                        root.ProductType?.Name);
-
-                    var variantMediaKey = ResolveOrImportMedia(variantImagePath);
-                    if (!variantMediaKey.HasValue)
-                    {
-                        continue;
-                    }
-
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         async () =>
                         {
@@ -303,7 +226,7 @@ public class StarterProductMediaSyncService(
                                 variant.Id,
                                 new UpdateVariantDto
                                 {
-                                    Images = [variantMediaKey.Value],
+                                    Images = [mediaKey!.Value],
                                     ExcludeRootProductImages = true
                                 },
                                 stoppingToken);
@@ -314,99 +237,50 @@ public class StarterProductMediaSyncService(
                     variantsUpdated++;
                 }
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Could not attach the starter photos to product {ProductRootId}.", rootId);
+            }
         }
 
-        keyValueService.SetValue(SyncMarkerKey, "true");
         logger.LogInformation(
-            "Starter product media sync completed: {Roots} roots, {Variants} color variants, {Options} option sets upgraded.",
+            "Starter product media sync completed: {Roots} roots, {Variants} color variants.",
             rootsUpdated,
-            variantsUpdated,
-            optionsUpgraded);
-
-        return true;
+            variantsUpdated);
     }
 
-    private static bool TryBuildUpgradedOptions(
-        List<ProductOption> existingOptions,
-        out List<SaveProductOptionDto> upgradedDtos)
+    /// <summary>The photo for the product itself, in the color of its default variant. Null when it has a picture.</summary>
+    private static string? GetRootImagePath(ProductRoot root)
     {
-        upgradedDtos = [];
-        if (existingOptions.Count == 0)
+        if (root.RootImages.Count > 0)
         {
-            return false;
+            return null;
         }
 
-        var changed = false;
+        var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.FirstOrDefault();
+        var defaultColor = defaultVariant != null
+            ? ResolveVariantColorName(defaultVariant, BuildColorOptionValueLookup(root.ProductOptions))
+            : null;
+        return StarterProductImageCatalog.GetVariantImagePath(root.RootName, defaultColor, root.ProductType?.Name);
+    }
 
-        foreach (var opt in existingOptions.OrderBy(o => o.SortOrder))
+    /// <summary>A photo per color, so that choosing a swatch changes the picture. Skips variants that have a picture.</summary>
+    private static List<(Product Variant, string? ImagePath)> GetVariantImagePaths(ProductRoot root)
+    {
+        var colorValueLookup = BuildColorOptionValueLookup(root.ProductOptions);
+        if (colorValueLookup.Count <= 1 || root.Products.Count <= 1)
         {
-            var isColorOption = opt.IsVariant &&
-                (string.Equals(opt.Alias, "color", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(opt.Alias, "colour", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(opt.OptionTypeAlias, "color", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(opt.OptionTypeAlias, "colour", StringComparison.OrdinalIgnoreCase));
-
-            var isSizeOption = opt.IsVariant &&
-                (string.Equals(opt.Alias, "size", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(opt.OptionTypeAlias, "size", StringComparison.OrdinalIgnoreCase));
-
-            var uiAlias = opt.OptionUiAlias;
-            if (isColorOption && string.Equals(uiAlias, "dropdown", StringComparison.OrdinalIgnoreCase))
-            {
-                uiAlias = "colour";
-                changed = true;
-            }
-            else if (isSizeOption && string.Equals(uiAlias, "dropdown", StringComparison.OrdinalIgnoreCase))
-            {
-                uiAlias = "radiobutton";
-                changed = true;
-            }
-
-            var valueDtos = new List<SaveOptionValueDto>(opt.ProductOptionValues.Count);
-            foreach (var val in opt.ProductOptionValues.OrderBy(v => v.SortOrder))
-            {
-                var hex = val.HexValue;
-                if (isColorOption && string.IsNullOrWhiteSpace(hex))
-                {
-                    var resolvedHex = StarterProductImageCatalog.GetColorHex(val.Name);
-                    if (!string.IsNullOrWhiteSpace(resolvedHex))
-                    {
-                        hex = resolvedHex;
-                        changed = true;
-                    }
-                }
-
-                valueDtos.Add(new SaveOptionValueDto
-                {
-                    Id = val.Id,
-                    Name = val.Name ?? "",
-                    FullName = val.FullName,
-                    SortOrder = val.SortOrder,
-                    HexValue = hex,
-                    MediaKey = val.MediaKey,
-                    PriceAdjustment = val.PriceAdjustment,
-                    CostAdjustment = val.CostAdjustment,
-                    SkuSuffix = val.SkuSuffix,
-                    WeightKg = val.WeightKg
-                });
-            }
-
-            upgradedDtos.Add(new SaveProductOptionDto
-            {
-                Id = opt.Id,
-                Name = opt.Name ?? "",
-                Alias = opt.Alias,
-                SortOrder = opt.SortOrder,
-                OptionTypeAlias = opt.OptionTypeAlias,
-                OptionUiAlias = uiAlias,
-                IsVariant = opt.IsVariant,
-                IsMultiSelect = opt.IsMultiSelect,
-                IsRequired = opt.IsRequired,
-                Values = valueDtos
-            });
+            return [];
         }
 
-        return changed;
+        return root.Products
+            .Where(variant => variant.Images.Count == 0)
+            .Select(variant => (Variant: variant, Color: ResolveVariantColorName(variant, colorValueLookup)))
+            .Where(v => !string.IsNullOrWhiteSpace(v.Color))
+            .Select(v => (
+                v.Variant,
+                StarterProductImageCatalog.GetVariantImagePath(root.RootName, v.Color, root.ProductType?.Name)))
+            .ToList();
     }
 
     private static Dictionary<string, string> BuildColorOptionValueLookup(List<ProductOption> options)

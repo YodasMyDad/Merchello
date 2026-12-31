@@ -27,4 +27,9 @@ public class SetFulfillmentModeParameters
     /// When omitted, the first available pickup warehouse is auto-selected.
     /// </summary>
     public Guid? PickupWarehouseId { get; init; }
+
+    /// <summary>
+    /// Works out what the page shows without saving the basket. Set it to show a checkout that somebody else may still pay.
+    /// </summary>
+    public bool IsPreview { get; init; }
 }

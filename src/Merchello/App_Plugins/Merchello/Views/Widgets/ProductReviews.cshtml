@@ -1,7 +1,7 @@
 @model MerchelloProductReviewsViewModel
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-reviews.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-reviews.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-product-reviews class="@Model.CssClass"
                            product-root-id="@Model.ProductRootId"

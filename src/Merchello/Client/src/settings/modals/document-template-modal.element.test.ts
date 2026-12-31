@@ -26,6 +26,8 @@ const CANONICAL_CSV_COLUMNS = [
   "TrackingNumbers",
   "BillingCountry",
   "ShippingCountry",
+  "PricesIncludeTax",
+  "AdjustmentsAfterTax",
 ];
 
 const apiMocks = vi.hoisted(() => ({
@@ -44,6 +46,7 @@ const modalManagerMock = vi.hoisted(() => ({
 const UMB_MODAL_MANAGER_SYM = vi.hoisted(() => Symbol("UMB_MODAL_MANAGER_CONTEXT"));
 const UMB_CONFIRM_MODAL_SYM = vi.hoisted(() => Symbol("UMB_CONFIRM_MODAL"));
 
+vi.mock("@umbraco-cms/backoffice/lit-element", () => ({ umbFocus: (): undefined => undefined }));
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   class FakeModalBaseElement extends LitElement {
@@ -75,6 +78,7 @@ vi.mock("@umbraco-cms/backoffice/media", () => ({
 
 vi.mock("@umbraco-cms/backoffice/imaging", () => ({}));
 
+vi.mock("@shared/components/load-error.element.js", () => ({}));
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: apiMocks,
 }));

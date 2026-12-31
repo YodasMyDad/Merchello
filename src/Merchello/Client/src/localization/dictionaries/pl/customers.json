@@ -171,6 +171,8 @@
     "openOrdersWarning": "Faktury: %0%. Usunięcie danych wysyłkowych przed zakończeniem realizacji może uniemożliwić dostawę.",
     "acknowledgeOpenOrdersLabel": "Potwierdź otwarte zamówienia i kontynuuj usuwanie danych",
     "acknowledgeOpenOrdersText": "Rozumiem, że istnieją otwarte zamówienia w trakcie realizacji i wyraźnie wyrażam zgodę na natychmiastowe usunięcie danych osobowych",
+    "unansweredPaymentsWarning": "Faktury: %0%. Dostawca płatności nie podał, co stało się z płatnością, obciążeniem lub zwrotem. Najpierw to wyjaśnij: po usunięciu danych nie zobaczysz, do kogo należały.",
+    "acknowledgeUnansweredPayments": "Rozumiem i zezwalam na usunięcie danych osobowych teraz",
     "deleteLinkedMemberLabel": "Usuń również trwale powiązane konto członka Umbraco",
     "deleteLinkedMemberText": "Usuń również trwale powiązane konto członka Umbraco (%0%)",
     "deleteLinkedMemberHint": "Pozostaw niezaznaczone, jeśli konto członka Umbraco jest współdzielone z niekomercyjnymi obszarami witryny. Powiązanie MemberKey klienta jest zawsze czyszczone.",

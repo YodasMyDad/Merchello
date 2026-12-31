@@ -273,7 +273,7 @@ public class StoreContextAndPipelineOrderTests
     }
 
     [Fact]
-    public async Task StoreContextMiddleware_StorefrontException_FallsBackAndInvokesNext()
+    public async Task StoreContextMiddleware_StorefrontRequestDuringTheFirstStart_FallsBackAndInvokesNext()
     {
         var nextInvoked = false;
         var middleware = new MerchelloStoreContextMiddleware(
@@ -292,7 +292,7 @@ public class StoreContextAndPipelineOrderTests
                 It.IsAny<string?>(),
                 It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Initial startup migration running"));
+            .ThrowsAsync(new Microsoft.Data.Sqlite.SqliteException("SQLite Error 1: 'no such table: merchelloStores'.", 1));
 
         var context = new DefaultHttpContext();
         context.Request.Path = "/products/blue-shirt";

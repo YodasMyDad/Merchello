@@ -23,6 +23,11 @@ public class GetDataSyncRunIssuesMcpTool(IDataSyncService dataSyncService) : IMc
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var runId = McpToolJsonHelper.GetOptionalGuid(arguments, "runId");
         if (!runId.HasValue)
         {

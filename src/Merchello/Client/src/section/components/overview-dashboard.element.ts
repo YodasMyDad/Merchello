@@ -507,7 +507,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             }}>
             ${openUpgradeLabel}
           </uui-button>
-          ${this._canWriteSettings && !upgrade.upgradeDismissed
+          ${this._canWriteSettings && !upgrade.upgradeDismissed && !upgrade.isUpgradeStateUnreadable
             ? html`
                 <uui-button
                   look="default"
@@ -521,7 +521,13 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             : nothing}
         </div>
         <p class="upgrade-banner-copy">
-          ${expirationPausedCopy}${readinessCopy}
+          ${upgrade.isUpgradeStateUnreadable
+            ? localizeTerm(
+                this,
+                "merchelloUpgrade_statusUnreadableMessage",
+                "Merchello could not read from the database whether this site was upgraded from v1. As a precaution, unpaid checkout invoices do not expire automatically for now. Nothing was changed or cancelled. Check the database, restart the site, and look at the log if this message stays.",
+              )
+            : `${expirationPausedCopy}${readinessCopy}`}
         </p>
       </uui-box>
     `;

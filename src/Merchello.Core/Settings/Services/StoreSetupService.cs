@@ -10,6 +10,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Suppliers.Services.Interfaces;
 using Merchello.Core.Suppliers.Services.Parameters;
@@ -273,11 +274,22 @@ public class StoreSetupService(
             existingWarehouses.Count == 0 &&
             !await productService.AnyProductsExistAsync(ct);
 
+        // A step that fails stops here, before setup is marked complete, so the person sees why and can run setup again.
+        // Each step finds what an earlier attempt already created.
+
         // 1. Tax provider & starter tax group
-        await EnsureTaxSetupAsync(request, ct);
+        await EnsureTaxSetupAsync(request, result, ct);
+        if (!result.Success)
+        {
+            return result;
+        }
 
         // 2. Starter product types so merchants can create their first product immediately
-        await EnsureStarterProductTypesAsync(ct);
+        await EnsureStarterProductTypesAsync(existingRuntime.SetupCompleted, result, ct);
+        if (!result.Success)
+        {
+            return result;
+        }
 
         // 3. Primary location / warehouse (reuse existing single warehouse or create new, unless
         //    Advanced sample data seeding will create the multi-region sample warehouses directly)
@@ -577,15 +589,26 @@ public class StoreSetupService(
         }
     }
 
-    private async Task EnsureTaxSetupAsync(CompleteStoreSetupDto request, CancellationToken ct)
+    private void AddStepFailure<T>(CrudResult<T> result, string problem, IEnumerable<ResultMessage> causes)
+    {
+        logger.LogWarning("Store setup stopped. {Problem}", problem);
+        result.AddErrorMessage($"{problem} Setup is not complete yet. Please try again.");
+        result.Messages.AddRange(causes.Where(x => x.ResultMessageType == ResultMessageType.Error));
+    }
+
+    private async Task EnsureTaxSetupAsync(
+        CompleteStoreSetupDto request,
+        CrudResult<CompleteStoreSetupResultDto> result,
+        CancellationToken ct)
     {
         var activeProvider = await taxProviderManager.GetActiveProviderAsync(ct);
         var shouldUseManualProvider = activeProvider == null ||
             string.Equals(activeProvider.Metadata.Alias, "manual", StringComparison.OrdinalIgnoreCase);
 
-        if (activeProvider == null)
+        if (activeProvider == null && !await taxProviderManager.SetActiveProviderAsync("manual", ct))
         {
-            await taxProviderManager.SetActiveProviderAsync("manual", ct);
+            AddStepFailure(result, "The manual tax provider could not be switched on.", []);
+            return;
         }
 
         if (!request.ConfigureTax)
@@ -603,7 +626,8 @@ public class StoreSetupService(
             var taxGroupResult = await taxService.CreateTaxGroup(groupName, request.TaxRate, ct);
             if (!taxGroupResult.Success)
             {
-                logger.LogWarning("Could not create default tax group '{Name}' during setup.", groupName);
+                AddStepFailure(result, $"The tax group '{groupName}' could not be saved.", taxGroupResult.Messages);
+                return;
             }
         }
 
@@ -620,20 +644,38 @@ public class StoreSetupService(
             }
 
             mergedSettings["isShippingTaxable"] = request.IsShippingTaxable ? "true" : "false";
-            await taxProviderManager.SaveProviderSettingsAsync("manual", mergedSettings, ct);
+            if (!await taxProviderManager.SaveProviderSettingsAsync("manual", mergedSettings, ct))
+            {
+                AddStepFailure(result, "The tax settings could not be saved.", []);
+            }
         }
     }
 
-    private async Task EnsureStarterProductTypesAsync(CancellationToken ct)
+    private async Task EnsureStarterProductTypesAsync(
+        bool isSetupCompleted,
+        CrudResult<CompleteStoreSetupResultDto> result,
+        CancellationToken ct)
     {
-        var existingTypes = await productTypeService.GetProductTypes(ct);
-        if (existingTypes.Count > 0)
+        string[] starterTypes = ["General", "Digital Product"];
+        var existingNames = (await productTypeService.GetProductTypes(ct))
+            .Select(x => x.Name ?? string.Empty)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // An earlier attempt may have created only one of them. Any other product type is the merchant's own.
+        if (existingNames.Count > 0 && (isSetupCompleted || !existingNames.IsSubsetOf(starterTypes)))
         {
             return;
         }
 
-        await productTypeService.CreateProductType("General", ct);
-        await productTypeService.CreateProductType("Digital Product", ct);
+        foreach (var name in starterTypes.Where(x => !existingNames.Contains(x)))
+        {
+            var created = await productTypeService.CreateProductType(name, ct);
+            if (!created.Success)
+            {
+                AddStepFailure(result, $"The product type '{name}' could not be saved.", created.Messages);
+                return;
+            }
+        }
     }
 
     private async Task<CrudResult<Warehouse>> CreateInitialWarehouseAsync(
@@ -645,13 +687,26 @@ public class StoreSetupService(
         Guid? supplierId = null;
         if (storeMode == StoreMode.Advanced && !string.IsNullOrWhiteSpace(request.SupplierName))
         {
-            var supplierResult = await supplierService.CreateSupplierAsync(new CreateSupplierParameters
-            {
-                Name = request.SupplierName.Trim()
-            }, ct);
+            // An earlier attempt may have saved the supplier and then failed on the warehouse.
+            var supplierName = request.SupplierName.Trim();
+            supplierId = (await supplierService.GetSuppliersAsync(ct))
+                .FirstOrDefault(x => string.Equals(x.Name, supplierName, StringComparison.OrdinalIgnoreCase))
+                ?.Id;
 
-            if (supplierResult.Success && supplierResult.ResultObject != null)
+            if (supplierId == null)
             {
+                var supplierResult = await supplierService.CreateSupplierAsync(new CreateSupplierParameters
+                {
+                    Name = supplierName
+                }, ct);
+
+                if (!supplierResult.Success || supplierResult.ResultObject == null)
+                {
+                    var failure = new CrudResult<Warehouse>();
+                    AddStepFailure(failure, $"The supplier '{supplierName}' could not be saved.", supplierResult.Messages);
+                    return failure;
+                }
+
                 supplierId = supplierResult.ResultObject.Id;
             }
         }

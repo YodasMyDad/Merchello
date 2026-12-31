@@ -12,6 +12,8 @@ public class StoreConfigurationCheckoutDto
 
     public int LogoMaxWidth { get; set; } = 200;
 
+    public string ExpressCheckoutLayout { get; set; } = "Auto";
+
     public string PrimaryColor { get; set; } = "#000000";
 
     public string AccentColor { get; set; } = "#0066FF";

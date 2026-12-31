@@ -26,4 +26,9 @@ public class EditInvoiceParameters
     /// Optional author name (defaults to "System" if not provided)
     /// </summary>
     public string? AuthorName { get; init; }
+
+    /// <summary>
+    /// The invoice total that was already paid for, or null. When the edit would give another total, nothing is saved.
+    /// </summary>
+    public decimal? ExpectedTotal { get; init; }
 }

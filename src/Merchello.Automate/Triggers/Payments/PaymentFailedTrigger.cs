@@ -43,7 +43,7 @@ public sealed class PaymentFailedTrigger(TriggerInfrastructure infrastructure)
             notification.InvoiceId,
             notification.ProviderAlias,
             notification.TransactionId,
-            notification.OccurredAtUtc);
+            notification.EventId);
     }
 
     protected override bool CanHandle(PaymentFailedTriggerOutput output, PaymentFailedTriggerSettings? settings)

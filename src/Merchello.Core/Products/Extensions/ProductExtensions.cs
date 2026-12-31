@@ -112,8 +112,9 @@ public static class ProductExtensions
         // Get all allowed shipping options (includes warehouse options as fallback)
         var baseOptions = product.GetAllowedShippingOptions();
 
-        // Filter to eligible options (warehouse can serve region)
+        // Filter to enabled, eligible options (warehouse can serve region)
         var eligibleOptions = baseOptions
+            .Where(so => so.IsEnabled)
             .Where(so => so.Warehouse == null || so.Warehouse.CanServeRegion(countryCode, regionCode))
             .Where(so => !so.IsDestinationExcluded(countryCode, regionCode))
             .ToList();
@@ -142,15 +143,30 @@ public static class ProductExtensions
     {
         // Get all allowed shipping options (includes warehouse options as fallback)
         var baseOptions = product.GetAllowedShippingOptions();
+        var normalizedCountry = countryCode?.Trim() ?? string.Empty;
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim();
 
         // Select all shipping options that are valid for the given country and optionally state/province.
         // CountryCode can be "*" for universal/wildcard shipping costs that apply to all countries.
         var validShippingOptions = baseOptions
-            .Where(so => so.Warehouse == null || so.Warehouse.CanServeRegion(countryCode, regionCode))
-            .Where(so => !so.IsDestinationExcluded(countryCode, regionCode))
-            .Where(so => so.ShippingCosts.Count == 0 || so.ShippingCosts.Any(sc =>
-                (sc.CountryCode == countryCode || sc.CountryCode == "*") &&
-                (regionCode == null || sc.RegionCode == regionCode || sc.RegionCode == null)))
+            .Where(so => so.IsEnabled)
+            .Where(so => so.Warehouse == null || so.Warehouse.CanServeRegion(normalizedCountry, normalizedRegion))
+            .Where(so => !so.IsDestinationExcluded(normalizedCountry, normalizedRegion))
+            .Where(so =>
+                so.FixedCost.HasValue ||
+                (so.ShippingCosts.Count == 0 && so.PriceTiers.Count == 0 && so.QuantityTiers.Count == 0) ||
+                so.ShippingCosts.Any(sc =>
+                    (string.Equals(sc.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) || sc.CountryCode == "*") &&
+                    (string.IsNullOrEmpty(sc.RegionCode) ||
+                     (normalizedRegion != null && string.Equals(sc.RegionCode, normalizedRegion, StringComparison.OrdinalIgnoreCase)))) ||
+                so.PriceTiers.Any(t =>
+                    (string.Equals(t.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) || t.CountryCode == "*") &&
+                    (string.IsNullOrEmpty(t.RegionCode) ||
+                     (normalizedRegion != null && string.Equals(t.RegionCode, normalizedRegion, StringComparison.OrdinalIgnoreCase)))) ||
+                so.QuantityTiers.Any(t =>
+                    (string.Equals(t.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) || t.CountryCode == "*") &&
+                    (string.IsNullOrEmpty(t.RegionCode) ||
+                     (normalizedRegion != null && string.Equals(t.RegionCode, normalizedRegion, StringComparison.OrdinalIgnoreCase)))))
             .ToList();
 
         return validShippingOptions;

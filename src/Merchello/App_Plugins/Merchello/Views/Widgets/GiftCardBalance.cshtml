@@ -4,7 +4,7 @@
 }
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/gift-card-balance.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/gift-card-balance.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-gift-card-balance class="@Model.CssClass"
                              api-base="@Model.ApiBase"

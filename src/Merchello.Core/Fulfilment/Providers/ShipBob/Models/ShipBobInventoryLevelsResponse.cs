@@ -7,12 +7,12 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 /// </summary>
 public sealed record ShipBobInventoryLevelsResponse
 {
-    [JsonPropertyName("inventory")]
+    [JsonPropertyName("items")]
     public IReadOnlyList<ShipBobInventoryLevelResponse>? Inventory { get; init; }
 
     [JsonPropertyName("total_count")]
     public int? TotalCount { get; init; }
 
-    [JsonPropertyName("next_page")]
+    [JsonPropertyName("next")]
     public string? NextPage { get; init; }
 }

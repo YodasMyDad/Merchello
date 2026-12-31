@@ -72,6 +72,7 @@ public sealed class GetReturnTool(
         return new
         {
             returnId = ret.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             rmaNumber = ret.RmaNumber,
             invoiceId = ret.InvoiceId,
             invoiceNumber = ret.Invoice?.InvoiceNumber,

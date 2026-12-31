@@ -13,5 +13,10 @@ public enum OutboundDeliveryType
     /// <summary>
     /// Email delivery.
     /// </summary>
-    Email = 1
+    Email = 1,
+
+    /// <summary>
+    /// Signed UCP order event for the agent that placed the order. It has no webhook subscription.
+    /// </summary>
+    UcpWebhook = 2
 }

@@ -187,4 +187,35 @@ describe("merchello-overview-dashboard", () => {
       expect(el.shadowRoot?.querySelector("merchello-store-setup-wizard")).toBeNull();
     });
   });
+
+  it.each([
+    { isUpgradeStateUnreadable: true, expected: "Nothing was changed or cancelled.", unexpected: "readiness checks passed", hasDismiss: false },
+    { isUpgradeStateUnreadable: false, expected: "paused until you review pre-upgrade invoices", unexpected: "could not read", hasDismiss: true },
+  ])("explains in the upgrade banner why invoice expiration is paused (unreadable: $isUpgradeStateUnreadable)", async ({ isUpgradeStateUnreadable, expected, unexpected, hasDismiss }) => {
+    getSetupStatusMock.mockResolvedValue({ data: createSetupStatus(true) });
+    getUpgradeStatusMock.mockResolvedValue({
+      data: {
+        isUpgradeStateUnreadable,
+        legacyUnpaidInvoiceExpirationPaused: true,
+        shouldShowUpgradeBanner: true,
+        shouldShowUpgradeWizard: false,
+        upgradeDismissed: false,
+        blockerCount: 0,
+        warningCount: 0,
+        autoFixableCount: 0,
+        passedCount: 0,
+        totalChecks: 0,
+      },
+    });
+
+    const el = document.createElement("merchello-overview-dashboard") as MerchelloOverviewDashboardElement;
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".upgrade-banner-copy")?.textContent).toContain(expected);
+    });
+    const banner = el.shadowRoot!.querySelector(".upgrade-banner-box")!;
+    expect(banner.textContent).not.toContain(unexpected);
+    expect(banner.querySelector('uui-button[label="Dismiss upgrade reminder"]') !== null).toBe(hasDismiss);
+  });
 });

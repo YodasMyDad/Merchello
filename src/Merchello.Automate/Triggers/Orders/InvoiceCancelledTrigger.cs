@@ -37,7 +37,7 @@ public sealed class InvoiceCancelledTrigger(TriggerInfrastructure infrastructure
             StoreCurrencyCode = notification.StoreCurrencyCode
         };
 
-        yield return CreateTriggerEvent(notification, output, notification.InvoiceId);
+        yield return CreateTriggerEvent(notification, output, notification.InvoiceId, notification.EventId);
     }
 
     protected override bool CanHandle(InvoiceCancelledTriggerOutput output, InvoiceCancelledTriggerSettings? settings) =>

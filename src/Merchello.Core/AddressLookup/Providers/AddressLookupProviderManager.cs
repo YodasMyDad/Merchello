@@ -3,7 +3,6 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Models;
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
-using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
@@ -103,15 +102,27 @@ public class AddressLookupProviderManager(
                         continue;
                     }
 
-                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                    var (setting, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+                        settings,
+                        metadata.Alias,
+                        cacheKey,
+                        provider.GetConfigurationFieldsAsync,
+                        UnprotectSettingsJson,
+                        followsGlobalSwitch: false,
+                        cancellationToken,
+                        isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
 
                     try
                     {
                         AddressLookupProviderConfiguration? configuration = null;
-                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        if (settingsSource != null && !string.IsNullOrWhiteSpace(settingsSource.SettingsJson))
                         {
-                            var decryptedJson = UnprotectSettingsJson(setting.SettingsJson);
-                            setting.SettingsJson = decryptedJson;
+                            var decryptedJson = UnprotectSettingsJson(settingsSource.SettingsJson);
+                            if (setting == settingsSource)
+                            {
+                                setting.SettingsJson = decryptedJson;
+                            }
+
                             configuration = new AddressLookupProviderConfiguration(decryptedJson);
                         }
 
@@ -165,10 +176,11 @@ public class AddressLookupProviderManager(
     {
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
         var providers = await GetProvidersAsync(cancellationToken);
-        return (cacheKey != Guid.Empty
+        var active = (cacheKey != Guid.Empty
                 ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
                 : null)
             ?? providers.FirstOrDefault(p => p.IsActive);
+        return active?.Setting is { CannotRun: true } ? null : active;
     }
 
     public async Task<bool> SetActiveProviderAsync(
@@ -183,11 +195,12 @@ public class AddressLookupProviderManager(
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -197,6 +210,7 @@ public class AddressLookupProviderManager(
                 var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
                 foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
+                    rowWriter.RecordSettingsInUse(setting);
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                 }
@@ -219,12 +233,11 @@ public class AddressLookupProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                // Never clone global credentials into a store shadow or override row.
-                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
                             };
+                            rowWriter.UseGlobal(shadow);
                             db.ProviderConfigurations.Add(shadow);
                             scopedSettings.Add(shadow);
                         }
@@ -245,21 +258,21 @@ public class AddressLookupProviderManager(
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        // Never clone global credentials into a store shadow or override row.
-                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     };
+                    rowWriter.UseGlobal(target);
                     db.ProviderConfigurations.Add(target);
                 }
                 else
                 {
+                    rowWriter.RecordSettingsInUse(target);
                     target.IsEnabled = true;
                     target.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -290,9 +303,10 @@ public class AddressLookupProviderManager(
     {
         bool success;
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWriteWithContextAsync(async db =>
+            success = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -304,6 +318,7 @@ public class AddressLookupProviderManager(
 
                 foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
+                    rowWriter.RecordSettingsInUse(setting);
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                     modified = true;
@@ -317,16 +332,16 @@ public class AddressLookupProviderManager(
                             string.Equals(s.ProviderKey, globalSetting.ProviderKey, StringComparison.OrdinalIgnoreCase));
                         if (existingShadow == null)
                         {
-                            db.ProviderConfigurations.Add(new AddressLookupProviderSetting
+                            var shadow = new AddressLookupProviderSetting
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                // Never clone global credentials into a disabled store shadow row.
-                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
-                            });
+                            };
+                            rowWriter.UseGlobal(shadow);
+                            db.ProviderConfigurations.Add(shadow);
                             modified = true;
                         }
                         else if (existingShadow.IsEnabled)
@@ -343,7 +358,7 @@ public class AddressLookupProviderManager(
                     return true;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -355,6 +370,21 @@ public class AddressLookupProviderManager(
         }
 
         return success;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default)
+    {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        if (string.IsNullOrWhiteSpace(alias) || !targetStoreId.HasValue)
+        {
+            return false;
+        }
+
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        await rowWriter.UseGlobalAsync<AddressLookupProviderSetting>(efCoreScopeProvider, targetStoreId.Value, alias, cancellationToken);
+        await RefreshCacheAsync(targetStoreId, CancellationToken.None);
+        return true;
     }
 
     public async Task<bool> SaveProviderSettingsAsync(
@@ -369,14 +399,14 @@ public class AddressLookupProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
         var json = new AddressLookupProviderConfiguration(settings).ToJson();
-        var protectedJson = ProtectSettingsJson(json);
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -394,23 +424,24 @@ public class AddressLookupProviderManager(
                             .AsNoTracking()
                             .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
                         : null;
-                    db.ProviderConfigurations.Add(new AddressLookupProviderSetting
+                    var added = new AddressLookupProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = protectedJson,
                         IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
-                    });
+                    };
+                    rowWriter.SetSettings(added, json, isNewRow: true);
+                    db.ProviderConfigurations.Add(added);
                 }
                 else
                 {
-                    existing.SettingsJson = protectedJson;
+                    rowWriter.SetSettings(existing, json, isNewRow: false);
                     existing.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -435,6 +466,15 @@ public class AddressLookupProviderManager(
 
         return success;
     }
+
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Alias, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            ProtectSettingsJson,
+            UnprotectSettingsJson,
+            cancellationToken);
 
     private string ProtectSettingsJson(string settingsJson)
     {

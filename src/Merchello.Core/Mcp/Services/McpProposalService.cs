@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
@@ -19,6 +20,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Models.Membership;
@@ -44,9 +46,14 @@ public class McpProposalService(
     ILogger<McpProposalService> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IUserService? userService = null) : IMcpProposalService
+    IUserService? userService = null,
+    IEntityService? entityService = null) : IMcpProposalService
 {
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> StoreExecutionLocks = new();
+
+    // Lengths of the columns
+    private const int MaxTitleLength = 300;
+    private const int MaxSummaryLength = 2000;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -57,7 +64,7 @@ public class McpProposalService(
     private readonly Dictionary<McpActionKind, IMcpProposalHandler> _handlersByKind =
         handlers.ToDictionary(h => h.ActionKind);
 
-    internal static bool IsWriteProposalAllowed(
+    public static bool IsWriteProposalAllowed(
         McpOptions opts,
         MerchelloStoreRuntimeSettings runtime,
         string? credentialKind)
@@ -149,8 +156,10 @@ public class McpProposalService(
         var stageResult = await handler.StageAsync(context, arguments, ct);
         if (!stageResult.Success || stageResult.ResultObject == null)
         {
+            // A message can repeat a value of the assistant
             foreach (var msg in stageResult.Messages)
             {
+                msg.Message = McpProposalText.OneLine(msg.Message, McpProposalText.MaxMessageLength);
                 result.Messages.Add(msg);
             }
 
@@ -163,7 +172,17 @@ public class McpProposalService(
         }
 
         var staged = stageResult.ResultObject;
-        var affectedCount = Math.Max(0, staged.Preview.AffectedCount);
+
+        // Layer 4: The change list a person reviews is built here, from the payload that will be applied.
+        // A handler cannot write its own list, so it cannot leave anything out.
+        var (preview, previewError) = await BuildReviewedPreviewAsync(handler, staged, ct);
+        if (preview == null)
+        {
+            result.AddErrorMessage(previewError ?? "Failed to stage action proposal.");
+            return result;
+        }
+
+        var affectedCount = Math.Max(0, preview.AffectedCount);
 
         // Layer 9: Preview blast-radius cap
         var maxRecordsPerDay = Math.Max(1, opts.MaxAffectedRecordsPerDay);
@@ -188,19 +207,19 @@ public class McpProposalService(
         var requiresTypedConfirm = staged.RequiresTypedConfirm || handler.RequiresTypedConfirm;
         var confirmationPhrase = !string.IsNullOrWhiteSpace(staged.ConfirmationPhrase)
             ? staged.ConfirmationPhrase.Trim().ToUpperInvariant()
-            : (requiresTypedConfirm ? handler.BuildConfirmationPhrase(staged.Preview)?.Trim().ToUpperInvariant() : null);
+            : (requiresTypedConfirm ? handler.BuildConfirmationPhrase(preview)?.Trim().ToUpperInvariant() : null);
 
         var ttlMinutes = Math.Max(1, opts.ProposalTtlMinutes);
         var now = DateTime.UtcNow;
-        var previewJson = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(staged.Preview, JsonOptions));
+        var previewJson = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(preview, JsonOptions));
 
         var proposal = proposalFactory.Create(new CreateMcpActionProposalParameters
         {
             StoreId = storeContext?.GetStampStoreId(),
             ActionKind = actionKind,
             Mode = staged.Mode,
-            Title = staged.Title.Trim(),
-            Summary = staged.Summary.Trim(),
+            Title = McpProposalText.OneLine(staged.Title, MaxTitleLength),
+            Summary = McpProposalText.OneLine(staged.Summary, MaxSummaryLength),
             PayloadJson = staged.PayloadJson,
             PreviewJson = previewJson,
             TargetIdsJson = JsonSerializer.Serialize(staged.TargetIds, JsonOptions),
@@ -344,8 +363,11 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(400, "unsupported_action", $"No handler registered for '{proposal.ActionKind}'.");
         }
 
-        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission, Administrator & Global-Resource scope
-        var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
+        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission, Administrator & Global-Resource scope.
+        // A proposal staged before an upgrade does not have the permissions that its action needs since then.
+        var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson)
+            .Union(handler.RequiredPermissions, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         if (!permissionEvaluator.HasSectionAccess(currentUser) ||
             (requiredPermissions.Count > 0 && !permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions)))
         {
@@ -373,6 +395,16 @@ public class McpProposalService(
                 "Modifying global cross-store resources requires Administrator privileges or access to all active stores.");
         }
 
+        // Layer 4: A preview from an earlier release did not list every change, so nobody can have reviewed them
+        if (RequiresRestaging(proposal))
+        {
+            return McpProposalExecutionResult.Fail(
+                409,
+                "proposal_outdated",
+                OutdatedFormatMessage,
+                MapToDetailDto(proposal, now, targetStore));
+        }
+
         // Layer 5: Server-verified typed confirmation
         if (proposal.RequiresTypedConfirm && !string.IsNullOrWhiteSpace(proposal.ConfirmationPhrase))
         {
@@ -385,6 +417,17 @@ public class McpProposalService(
                     "confirmation_mismatch",
                     $"Typed confirmation must exactly match '{normalizedExpected}'.");
             }
+        }
+
+        // Layer 6: The reviewed list must still be exactly what applying the payload does
+        var (checkedState, staleMessage) = await FindStaleChangeAsync(handler, proposal, payloadDoc.RootElement, ct);
+        if (staleMessage != null)
+        {
+            return McpProposalExecutionResult.Fail(
+                409,
+                "proposal_stale",
+                staleMessage,
+                MapToDetailDto(proposal, now, targetStore));
         }
 
         // Layer 6: Recompute SnapshotHash for optimistic concurrency
@@ -425,8 +468,15 @@ public class McpProposalService(
             UserKey = currentUser.Key,
             UserName = userName,
             BaseUrl = effectiveBaseUrl,
-            CurrentUser = currentUser
+            CurrentUser = currentUser,
+            CheckedState = checkedState
         };
+
+        var startFailure = await RecordStartOrFailAsync(proposal, currentUser.Key, userName, "mcp.proposal.execution_started");
+        if (startFailure != null)
+        {
+            return startFailure;
+        }
 
         try
         {
@@ -435,16 +485,14 @@ public class McpProposalService(
 
             if (!execResult.Success)
             {
-                var errorMessage = execResult.Messages
-                    .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                    ?? "Proposal execution failed.";
-                var redactedErrorJson = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = errorMessage }, JsonOptions));
-
-                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErrorJson, "execution_failed", completedAt, CancellationToken.None);
-                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", errorMessage, CancellationToken.None);
-
-                var failedDto = await GetProposalAsync(proposalId, CancellationToken.None);
-                return McpProposalExecutionResult.Fail(400, "execution_failed", errorMessage, failedDto);
+                return await FailApplyingAsync(
+                    proposal,
+                    execContext,
+                    400,
+                    execContext.Progress.MayBePartlySaved ? McpProposalErrorCodes.ExecutionPartlySaved : McpProposalErrorCodes.ExecutionFailed,
+                    "mcp.proposal.failed",
+                    JoinErrors(execResult.Messages, "Proposal execution failed."),
+                    isCertain: true);
             }
 
             var resultJson = McpOutputFilter.RedactSecrets(
@@ -456,27 +504,35 @@ public class McpProposalService(
             var executedDto = await GetProposalAsync(proposalId, CancellationToken.None);
             return McpProposalExecutionResult.Ok(executedDto!, execResult.ResultObject);
         }
+        // SQL Server can report a cancelled query as a database error
+        catch (Exception ex) when (execContext.Progress.IsNothingStarted && (ex is OperationCanceledException || ct.IsCancellationRequested))
+        {
+            return await ReturnToPendingAsync(proposal, execContext);
+        }
         catch (OperationCanceledException)
         {
             logger.LogWarning("MCP proposal {ProposalId} ({ActionKind}) execution was cancelled before completion.", proposalId, proposal.ActionKind);
-            var cancelledAt = DateTime.UtcNow;
-            var cancelledJson = JsonSerializer.Serialize(new { error = "Proposal execution was cancelled." }, JsonOptions);
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, cancelledJson, "execution_cancelled", cancelledAt, CancellationToken.None);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.cancelled", "Execution cancelled.", CancellationToken.None);
-
-            var cancelledDto = await GetProposalAsync(proposalId, CancellationToken.None);
-            return McpProposalExecutionResult.Fail(409, "execution_cancelled", "Proposal execution was cancelled before completion.", cancelledDto);
+            return await FailApplyingAsync(
+                proposal,
+                execContext,
+                409,
+                McpProposalErrorCodes.ExecutionCancelled,
+                "mcp.proposal.cancelled",
+                "Proposal execution was cancelled before completion.",
+                isCertain: false);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected failure executing MCP proposal {ProposalId} ({ActionKind}).", proposalId, proposal.ActionKind);
-            var failedAt = DateTime.UtcNow;
-            var redactedErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = ex.Message }, JsonOptions));
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "execution_exception", failedAt, CancellationToken.None);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", ex.Message, CancellationToken.None);
-
-            var failedDto = await GetProposalAsync(proposalId, CancellationToken.None);
-            return McpProposalExecutionResult.Fail(500, "execution_exception", "An unexpected error occurred while applying the proposal.", failedDto);
+            return await FailApplyingAsync(
+                proposal,
+                execContext,
+                500,
+                McpProposalErrorCodes.ExecutionException,
+                "mcp.proposal.failed",
+                "An unexpected error occurred while applying the proposal.",
+                isCertain: false,
+                ex.Message);
         }
     }
 
@@ -638,6 +694,11 @@ public class McpProposalService(
                 "Modifying shared Global provider credentials requires Administrator privileges or access to all active stores.");
         }
 
+        if (RequiresRestaging(proposal))
+        {
+            return McpProposalExecutionResult.Fail(409, "proposal_outdated", OutdatedFormatMessage);
+        }
+
         if (proposal.RequiresTypedConfirm && !string.IsNullOrWhiteSpace(proposal.ConfirmationPhrase))
         {
             var normalizedProvided = (request?.TypedConfirmation ?? string.Empty).Trim().ToUpperInvariant();
@@ -649,6 +710,12 @@ public class McpProposalService(
                     "confirmation_mismatch",
                     $"Typed confirmation must exactly match '{normalizedExpected}'.");
             }
+        }
+
+        var (checkedState, staleMessage) = await FindStaleChangeAsync(handler, proposal, payloadDoc.RootElement, ct);
+        if (staleMessage != null)
+        {
+            return McpProposalExecutionResult.Fail(409, "proposal_stale", staleMessage);
         }
 
         var targetIds = DeserializeStringList(proposal.TargetIdsJson);
@@ -687,8 +754,16 @@ public class McpProposalService(
             UserKey = currentUser.Key,
             UserName = userName,
             BaseUrl = effectiveBaseUrl,
-            CurrentUser = currentUser
+            CurrentUser = currentUser,
+            CheckedState = checkedState
         };
+
+        // The entry exists before any credential is saved, so a crash halfway leaves a trace
+        var startFailure = await RecordStartOrFailAsync(proposal, currentUser.Key, userName, "mcp.proposal.handoff_started");
+        if (startFailure != null)
+        {
+            return startFailure;
+        }
 
         try
         {
@@ -704,13 +779,14 @@ public class McpProposalService(
             var completedAt = DateTime.UtcNow;
             if (!saveResult.Success)
             {
-                var err = saveResult.Messages
-                    .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                    ?? "Failed to save provider configuration.";
-                var redactedErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = err }, JsonOptions));
-                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "handoff_failed", completedAt, CancellationToken.None);
-                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.handoff_failed", err, CancellationToken.None);
-                return McpProposalExecutionResult.Fail(400, "handoff_failed", err, await GetProposalAsync(proposalId, CancellationToken.None));
+                return await FailApplyingAsync(
+                    proposal,
+                    execContext,
+                    400,
+                    execContext.Progress.MayBePartlySaved ? McpProposalErrorCodes.HandoffPartlySaved : McpProposalErrorCodes.HandoffFailed,
+                    "mcp.proposal.handoff_failed",
+                    JoinErrors(saveResult.Messages, "Failed to save provider configuration."),
+                    isCertain: true);
             }
 
             // NEVER persist any secret values in ResultJson or AuditTrailEntries
@@ -726,19 +802,27 @@ public class McpProposalService(
         catch (OperationCanceledException)
         {
             logger.LogWarning("Provider handoff proposal {ProposalId} was cancelled before completion.", proposalId);
-            var cancelledAt = DateTime.UtcNow;
-            var cancelledJson = JsonSerializer.Serialize(new { error = "Provider handoff was cancelled." }, JsonOptions);
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, cancelledJson, "handoff_cancelled", cancelledAt, CancellationToken.None);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.handoff_cancelled", "Handoff cancelled.", CancellationToken.None);
-            return McpProposalExecutionResult.Fail(409, "handoff_cancelled", "Provider handoff was cancelled before completion.", await GetProposalAsync(proposalId, CancellationToken.None));
+            return await FailApplyingAsync(
+                proposal,
+                execContext,
+                409,
+                McpProposalErrorCodes.HandoffCancelled,
+                "mcp.proposal.handoff_cancelled",
+                "Provider handoff was cancelled before completion.",
+                isCertain: false);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected failure completing provider handoff proposal {ProposalId}.", proposalId);
-            var failedAt = DateTime.UtcNow;
-            var safeErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = ex.Message }, JsonOptions));
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, safeErr, "handoff_exception", failedAt, CancellationToken.None);
-            return McpProposalExecutionResult.Fail(500, "handoff_exception", "An unexpected error occurred saving provider credentials.", await GetProposalAsync(proposalId, CancellationToken.None));
+            return await FailApplyingAsync(
+                proposal,
+                execContext,
+                500,
+                McpProposalErrorCodes.HandoffException,
+                "mcp.proposal.handoff_failed",
+                "An unexpected error occurred saving provider credentials.",
+                isCertain: false,
+                ex.Message);
         }
     }
 
@@ -1169,6 +1253,304 @@ public class McpProposalService(
         scope.Complete();
     }
 
+    /// <summary>
+    /// Puts the change list built from the payload in place of whatever the handler wrote.
+    /// </summary>
+    private async Task<(McpProposalPreview? Preview, string? Error)> BuildReviewedPreviewAsync(
+        IMcpProposalHandler handler,
+        McpStagedProposalData staged,
+        CancellationToken ct)
+    {
+        using var payload = JsonDocument.Parse(staged.PayloadJson);
+        var state = await handler.ReadCurrentStateAsync(payload.RootElement, ct);
+        if (state == null)
+        {
+            return (null, $"Action kind '{handler.ActionKind}' cannot list its changes for review, so it cannot be staged.");
+        }
+
+        var (changes, problem) = await BuildChangesAsync(handler.ActionKind, payload.RootElement, state, ct);
+        if (problem != null)
+        {
+            return (null, problem);
+        }
+
+        if (changes.Count == 0)
+        {
+            return (null, "Nothing would change: every value sent is already the current value.");
+        }
+
+        var hidden = changes.FirstOrDefault(c => McpOutputFilter.RedactSecrets(c.NewValue) != (c.NewValue ?? string.Empty));
+        if (hidden != null)
+        {
+            return (null, $"The new value of {hidden.Field} looks like a secret. It would be hidden from the reviewer, so it cannot be staged.");
+        }
+
+        var preview = new McpProposalPreview
+        {
+            FormatVersion = McpProposalPreview.CurrentFormatVersion,
+            Changes = changes,
+            Warnings = [.. staged.Preview.Warnings],
+            Skipped = staged.Preview.Skipped,
+            AffectedCount = staged.Preview.AffectedCount,
+            Metadata = staged.Preview.Metadata
+        };
+        if (await FindEarlierAttemptAsync(preview, ct) is { } earlierAttempt)
+        {
+            preview.Warnings.Insert(0, earlierAttempt);
+        }
+
+        return (preview, null);
+    }
+
+    /// <summary>
+    /// Builds the change list again and returns a message when it differs from the one that was reviewed, or else the
+    /// current values it was checked against.
+    /// </summary>
+    private async Task<(McpProposalState? State, string? Message)> FindStaleChangeAsync(
+        IMcpProposalHandler handler,
+        McpActionProposal proposal,
+        JsonElement payload,
+        CancellationToken ct)
+    {
+        const string freshPreview = "Ask your AI assistant for a fresh preview.";
+        var state = await handler.ReadCurrentStateAsync(payload, ct);
+        if (state == null)
+        {
+            return (null, $"Store data changed after this proposal was staged. {freshPreview}");
+        }
+
+        var (fresh, problem) = await BuildChangesAsync(handler.ActionKind, payload, state, ct);
+        if (problem != null)
+        {
+            return (null, $"{problem} Nothing was applied. {freshPreview}");
+        }
+
+        var freshPreviewJson = McpOutputFilter.RedactSecrets(
+            JsonSerializer.Serialize(new McpProposalPreview { Changes = fresh }, JsonOptions));
+        var comparable = DeserializePreview(freshPreviewJson)?.Changes ?? [];
+        var shown = DeserializePreview(proposal.PreviewJson)?.Changes ?? [];
+
+        var outdated = McpProposalChangeListBuilder.FindOutdated(shown, comparable);
+        if (outdated.Count == 0)
+        {
+            return (state, null);
+        }
+
+        var fields = string.Join(", ", outdated.Take(5).Select(c => $"{McpProposalText.OneLine(c.Entity, McpProposalText.MaxQuoteLength)}: {McpProposalText.OneLine(c.Field, McpProposalText.MaxQuoteLength)}"));
+        var more = outdated.Count > 5 ? $" and {outdated.Count - 5} more" : string.Empty;
+        return (null,
+            $"Store data changed after this proposal was staged, so the preview is no longer right ({fields}{more}). " +
+            $"Nothing was applied. {freshPreview}");
+    }
+
+    /// <summary>
+    /// The complete list of changes, or what is wrong when the proposal names a record that cannot be used or has a
+    /// value that cannot be stored as it is shown.
+    /// </summary>
+    private async Task<(List<McpProposalChangeItem> Changes, string? Problem)> BuildChangesAsync(
+        McpActionKind actionKind,
+        JsonElement payload,
+        McpProposalState state,
+        CancellationToken ct)
+    {
+        var values = JsonObject.Create(payload) ?? [];
+        var records = await new McpProposalRecordFinder(efCoreScopeProvider, storeContext, multiStoreService, entityService)
+            .FindAsync([values, state.Current], ct);
+        var problem = McpProposalReferenceChecker.FindProblem(values, state, records, umbracoAvailable: entityService != null)
+                      ?? McpProposalValueChecker.FindProblem(actionKind, values, state, await ReadModelAsync());
+        if (problem != null)
+        {
+            return ([], problem);
+        }
+
+        var names = records
+            .Where(r => !string.IsNullOrWhiteSpace(r.Value.Name))
+            .ToDictionary(r => r.Key.ToString("D"), r => r.Value.Name!, StringComparer.OrdinalIgnoreCase);
+        return (McpProposalChangeListBuilder.Build(values, state, names), null);
+    }
+
+    private async Task<IModel> ReadModelAsync()
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var model = await scope.ExecuteWithContextAsync(db => Task.FromResult(db.Model));
+        scope.Complete();
+        return model;
+    }
+
+    private const string OutdatedFormatMessage =
+        "This proposal was staged by an earlier Merchello version, whose preview did not list every change. " +
+        "Nothing was applied. Ask your AI assistant for a fresh preview.";
+
+    private static bool RequiresRestaging(McpActionProposal proposal) =>
+        proposal.Status == McpProposalStatus.Pending &&
+        (DeserializePreview(proposal.PreviewJson)?.FormatVersion ?? 0) != McpProposalPreview.CurrentFormatVersion;
+
+    private static McpProposalPreview? DeserializePreview(string? previewJson)
+    {
+        if (string.IsNullOrWhiteSpace(previewJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<McpProposalPreview>(previewJson, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes the "started" audit entry. When that fails nothing is applied and the proposal ends as failed.
+    /// </summary>
+    private async Task<McpProposalExecutionResult?> RecordStartOrFailAsync(
+        McpActionProposal proposal,
+        Guid userKey,
+        string userName,
+        string description)
+    {
+        var recorded = await auditService.TryRecordAsync(
+            CreateLifecycleAudit(proposal, userKey, userName, AuditAction.Custom, description, null),
+            CancellationToken.None);
+        if (recorded)
+        {
+            return null;
+        }
+
+        const string message = "The audit entry could not be saved, so nothing was applied. Ask your AI assistant for a fresh preview and try again.";
+        await FinalizeProposalAsync(
+            proposal.Id,
+            McpProposalStatus.Failed,
+            null,
+            JsonSerializer.Serialize(new { error = message }, JsonOptions),
+            "audit_unavailable",
+            DateTime.UtcNow,
+            CancellationToken.None);
+        return McpProposalExecutionResult.Fail(
+            500,
+            "audit_unavailable",
+            message,
+            await GetProposalAsync(proposal.Id, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Ends a proposal that failed while it was applied. The person, the proposal and the audit entry all get every
+    /// error, and what was saved and what was not.
+    /// </summary>
+    private async Task<McpProposalExecutionResult> FailApplyingAsync(
+        McpActionProposal proposal,
+        McpProposalExecuteContext context,
+        int statusCode,
+        string errorCode,
+        string auditDescription,
+        string message,
+        bool isCertain,
+        string? exceptionMessage = null)
+    {
+        var progress = context.Progress.Describe(isCertain);
+        var recorded = $"{exceptionMessage ?? message}\n{progress}";
+        await FinalizeProposalAsync(
+            proposal.Id,
+            McpProposalStatus.Failed,
+            null,
+            McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = recorded }, JsonOptions)),
+            errorCode,
+            DateTime.UtcNow,
+            CancellationToken.None);
+        await RecordLifecycleAuditAsync(proposal, context.UserKey, context.UserName, AuditAction.Custom, auditDescription, recorded, CancellationToken.None);
+        return McpProposalExecutionResult.Fail(
+            statusCode,
+            errorCode,
+            $"{message}\n{progress}",
+            await GetProposalAsync(proposal.Id, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The request was cancelled before the handler started anything, so the proposal can be approved again.
+    /// </summary>
+    private async Task<McpProposalExecutionResult> ReturnToPendingAsync(McpActionProposal proposal, McpProposalExecuteContext context)
+    {
+        var message = $"The request was cancelled before anything started. {context.Progress.NothingSavedText} The proposal can be approved again.";
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWriteWithContextAsync(async db =>
+                await db.McpActionProposals
+                    .Where(p => p.Id == proposal.Id && p.Status == McpProposalStatus.Executing)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.Status, McpProposalStatus.Pending)
+                        .SetProperty(p => p.ConfirmedByUserKey, (Guid?)null)
+                        .SetProperty(p => p.ConfirmedByUserName, (string?)null)
+                        .SetProperty(p => p.ConfirmedAtUtc, (DateTime?)null)
+                        .SetProperty(p => p.DateUpdatedUtc, DateTime.UtcNow), CancellationToken.None));
+            scope.Complete();
+        }
+
+        await RecordLifecycleAuditAsync(proposal, context.UserKey, context.UserName, AuditAction.Custom, "mcp.proposal.returned_to_pending", message, CancellationToken.None);
+        return McpProposalExecutionResult.Fail(
+            409,
+            McpProposalErrorCodes.ExecutionCancelled,
+            message,
+            await GetProposalAsync(proposal.Id, CancellationToken.None));
+    }
+
+    private static string JoinErrors(IEnumerable<ResultMessage> messages, string fallback)
+    {
+        var errors = messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Error && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => McpProposalText.OneLine(m.Message, McpProposalText.MaxMessageLength))
+            .Distinct()
+            .ToList();
+        return errors.Count > 0 ? string.Join('\n', errors) : fallback;
+    }
+
+    /// <summary>
+    /// Warns when an earlier proposal that would create the same records stopped halfway: they may already exist.
+    /// </summary>
+    private async Task<string?> FindEarlierAttemptAsync(McpProposalPreview preview, CancellationToken ct)
+    {
+        const int maxProposals = 50;
+        var newRecords = CreatedRecords(preview);
+        if (newRecords.Count == 0)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var attempts = await scope.ExecuteWithContextAsync(async db =>
+            await db.McpActionProposals
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, p => p.StoreId)
+                .Where(p => p.Status == McpProposalStatus.Executing ||
+                            (p.Status == McpProposalStatus.Failed && McpProposalErrorCodes.MayBePartlySaved.Contains(p.ErrorCode!)))
+                .OrderByDescending(p => p.DateCreatedUtc)
+                .Take(maxProposals)
+                .Select(p => new { p.Title, p.PreviewJson, Date = p.ConfirmedAtUtc ?? p.DateUpdatedUtc })
+                .ToListAsync(ct));
+        scope.Complete();
+
+        foreach (var attempt in attempts)
+        {
+            var same = CreatedRecords(DeserializePreview(attempt.PreviewJson));
+            same.IntersectWith(newRecords);
+            if (same.Count > 0)
+            {
+                return $"An earlier proposal of {attempt.Date:yyyy-MM-dd HH:mm} UTC, called {McpProposalText.Quote(attempt.Title)}, stopped halfway and may already have created: " +
+                       $"{McpProposalText.QuoteAll(same, 5)}. " +
+                       "Applying this one could create the same records a second time. Check first whether they exist.";
+            }
+        }
+
+        return null;
+    }
+
+    private static HashSet<string> CreatedRecords(McpProposalPreview? preview) =>
+        (preview?.Changes ?? [])
+        .Where(c => c.Operation == "create" && !string.IsNullOrWhiteSpace(c.Entity))
+        .Select(c => c.Entity)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private Task RecordLifecycleAuditAsync(
         McpActionProposal proposal,
         Guid userKey,
@@ -1176,7 +1558,18 @@ public class McpProposalService(
         AuditAction action,
         string description,
         string? errorMessage,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        auditService.RecordAsync(
+            CreateLifecycleAudit(proposal, userKey, userName, action, description, errorMessage),
+            ct);
+
+    private static RecordMcpAuditParameters CreateLifecycleAudit(
+        McpActionProposal proposal,
+        Guid userKey,
+        string userName,
+        AuditAction action,
+        string description,
+        string? errorMessage)
     {
         var extended = new Dictionary<string, object>
         {
@@ -1189,7 +1582,7 @@ public class McpProposalService(
             extended["error"] = McpOutputFilter.RedactSecrets(errorMessage);
         }
 
-        return auditService.RecordAsync(new RecordMcpAuditParameters
+        return new RecordMcpAuditParameters
         {
             EntityType = McpAuditService.EntityTypeActionProposal,
             EntityId = proposal.Id,
@@ -1199,7 +1592,7 @@ public class McpProposalService(
             UserId = userKey,
             UserName = userName,
             ExtendedData = extended
-        }, ct);
+        };
     }
 
     private static McpProposalListItemDto MapToListItemDto(McpActionProposal entity, DateTime now)
@@ -1241,18 +1634,7 @@ public class McpProposalService(
         MerchelloStore? targetStore = null)
     {
         var baseItem = MapToListItemDto(entity, now);
-        McpProposalPreview? preview = null;
-        if (!string.IsNullOrWhiteSpace(entity.PreviewJson))
-        {
-            try
-            {
-                preview = JsonSerializer.Deserialize<McpProposalPreview>(entity.PreviewJson, JsonOptions);
-            }
-            catch (JsonException)
-            {
-                preview = null;
-            }
-        }
+        var preview = DeserializePreview(entity.PreviewJson);
 
         return new McpProposalDetailDto
         {
@@ -1279,6 +1661,7 @@ public class McpProposalService(
             DateCreatedUtc = baseItem.DateCreatedUtc,
             ExecutedAtUtc = baseItem.ExecutedAtUtc,
             Preview = preview,
+            RequiresRestaging = RequiresRestaging(entity),
             TargetIds = DeserializeStringList(entity.TargetIdsJson),
             RequiredPermissions = DeserializeStringList(entity.RequiredPermissionsJson),
             ResultJson = entity.ResultJson,

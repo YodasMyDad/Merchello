@@ -20,5 +20,7 @@ public interface IMerchelloDeployConnector
 
     Task<string> ExportPackageJsonAsync(CancellationToken ct = default);
 
+    /// <summary>Imports every artifact of a package, or reports what an import would change.</summary>
+    /// <exception cref="MerchelloDeployImportException">One or more artifacts failed. The other artifacts were still processed.</exception>
     Task<List<ConfigSyncDiffResultDto>> ImportPackageJsonAsync(string json, bool dryRun = false, CancellationToken ct = default);
 }

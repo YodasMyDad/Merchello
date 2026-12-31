@@ -44,7 +44,8 @@ public class PaymentRequest
     public string? WebhookUrl { get; init; }
 
     /// <summary>
-    /// Optional Merchello customer ID (used when vaulting a payment method during checkout).
+    /// Whose record at the provider is used: the customer, when the account holder is signed in. When somebody else saves a
+    /// payment method for the renewals of an order, this is the invoice ID, so that they get a record of their own.
     /// </summary>
     public Guid? CustomerId { get; init; }
 

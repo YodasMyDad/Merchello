@@ -23,7 +23,7 @@ public class StageManageCollectionMcpTool(IMcpProposalService proposalService) :
     public string InputSchemaJson =>
         """{"type":"object","required":["name"],"properties":{"id":{"type":"string","description":"Optional existing collection GUID to rename."},"name":{"type":"string"}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

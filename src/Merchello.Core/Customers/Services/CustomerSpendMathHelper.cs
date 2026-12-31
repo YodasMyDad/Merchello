@@ -1,12 +1,14 @@
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace Merchello.Core.Customers.Services;
 
 /// <summary>
-/// Single source of truth for invoice net spend calculation (deducting successful refunds and chargebacks)
+/// Single source of truth for invoice net spend calculation (deducting successful refunds, chargebacks and store credit for returns)
 /// and invoice spend currency resolution across CustomerService, CustomerSegmentService, and SegmentCriteriaEvaluator.
 /// </summary>
 internal static class CustomerSpendMathHelper
@@ -37,7 +39,7 @@ internal static class CustomerSpendMathHelper
 
     /// <summary>
     /// Computes net spend for a single invoice in its resolved spend currency,
-    /// subtracting successful refunds, partial refunds, and chargebacks, floored at zero.
+    /// subtracting successful refunds, partial refunds, chargebacks, and store credit for returns, floored at zero.
     /// </summary>
     internal static decimal ComputeNetInvoiceSpend(
         decimal total,
@@ -88,7 +90,8 @@ internal static class CustomerSpendMathHelper
     }
 
     /// <summary>
-    /// Batch-loads successful refund/chargeback payments grouped by invoice ID in SQL-safe chunks.
+    /// Batch-loads successful refund/chargeback payments and store credit for returns, grouped by invoice ID in SQL-safe
+    /// chunks. The amounts are only the part that takes back a sale: see <see cref="ReturnedSales"/>.
     /// </summary>
     internal static async Task<Dictionary<Guid, List<RefundPaymentRow>>> LoadRefundsByInvoiceIdAsync(
         MerchelloDbContext db,
@@ -111,15 +114,36 @@ internal static class CustomerSpendMathHelper
                             (p.PaymentType == PaymentType.Refund ||
                              p.PaymentType == PaymentType.PartialRefund ||
                              p.PaymentType == PaymentType.Chargeback))
-                .Select(p => new RefundPaymentRow(
+                .Select(p => new
+                {
+                    p.Id,
                     p.InvoiceId,
                     p.Amount,
                     p.AmountInStoreCurrency,
-                    p.CurrencyCode))
+                    p.CurrencyCode,
+                    p.Invoice.StoreCurrencyCode
+                })
                 .ToListAsync(ct);
 
-            foreach (var row in rows)
+            // Store credit has no refund payment
+            rows.AddRange(await QueryStoreCredits(db)
+                .Where(r => chunkIds.Contains(r.InvoiceId))
+                .Select(r => new
+                {
+                    r.Id,
+                    r.InvoiceId,
+                    Amount = r.RefundAmount,
+                    AmountInStoreCurrency = r.RefundAmountInStoreCurrency,
+                    r.CurrencyCode,
+                    r.Invoice!.StoreCurrencyCode
+                })
+                .ToListAsync(ct));
+
+            var returnedSales = await ReturnedSales.LoadAsync(db, rows.Select(r => r.InvoiceId), ct);
+            foreach (var refund in rows)
             {
+                var (amount, inStoreCurrency) = returnedSales.Get(refund.Id, refund.Amount, refund.AmountInStoreCurrency, refund.StoreCurrencyCode);
+                var row = new RefundPaymentRow(refund.InvoiceId, amount, inStoreCurrency, refund.CurrencyCode);
                 if (!result.TryGetValue(row.InvoiceId, out var list))
                 {
                     list = [];
@@ -134,19 +158,31 @@ internal static class CustomerSpendMathHelper
     }
 
     /// <summary>
-    /// Fast existence check for whether any active invoice in the scoped query has a successful refund or chargeback.
+    /// Fast existence check for whether any active invoice in the scoped query has a successful refund or chargeback, or
+    /// store credit for a return.
     /// </summary>
-    internal static Task<bool> HasAnyRefundsOnInvoicesAsync(
+    internal static async Task<bool> HasAnyRefundsOnInvoicesAsync(
         MerchelloDbContext db,
         IQueryable<Invoice> activeInvoices,
         CancellationToken ct)
     {
-        return (from p in db.Payments.AsNoTracking()
+        return await (from p in db.Payments.AsNoTracking()
                 join i in activeInvoices on p.InvoiceId equals i.Id
                 where p.PaymentSuccess &&
                       (p.PaymentType == PaymentType.Refund ||
                        p.PaymentType == PaymentType.PartialRefund ||
                        p.PaymentType == PaymentType.Chargeback)
-                select p.Id).AnyAsync(ct);
+                select p.Id).AnyAsync(ct) ||
+            await (from r in QueryStoreCredits(db)
+                join i in activeInvoices on r.InvoiceId equals i.Id
+                select r.Id).AnyAsync(ct);
     }
+
+    private static IQueryable<Return> QueryStoreCredits(MerchelloDbContext db) =>
+        db.Returns
+            .AsNoTracking()
+            .Where(r => r.Status == ReturnStatus.Completed &&
+                        r.DateCompleted.HasValue &&
+                        r.GiftCardId.HasValue &&
+                        !r.RefundPaymentId.HasValue);
 }

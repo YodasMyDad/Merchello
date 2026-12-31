@@ -5,7 +5,7 @@ import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_WORKSPACE_CONTEXT } from "@umbraco-cms/backoffice/workspace";
 import type { UmbRoute, UmbRouterSlotChangeEvent, UmbRouterSlotInitEvent } from "@umbraco-cms/backoffice/router";
-import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL, type UmbConfirmModalData } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -28,11 +28,33 @@ import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-wo
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
-import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-modal.token.js";
-import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
+import {
+  MERCHELLO_CANCEL_INVOICE_MODAL,
+  type CancelInvoiceModalValue,
+  type CancelInvoiceResponse,
+} from "@orders/modals/cancel-invoice-modal.token.js";
+import {
+  MERCHELLO_ORDER_HOLD_MODAL,
+  type OrderHoldModalValue,
+  type OrderHoldResponse,
+} from "@orders/modals/order-hold-modal.token.js";
+import {
+  MERCHELLO_CUSTOM_STATUS_MODAL,
+  type CustomStatusModalValue,
+  type CustomStatusResponse,
+} from "@orders/modals/custom-status-modal.token.js";
+import { followModal } from "@orders/utils/follow-modal.js";
+import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
+import { getShippingWarningState } from "@orders/utils/shipping-warning.utils.js";
+import { MerchelloFollowedModalController } from "@orders/utils/followed-modal.controller.js";
+import {
+  MERCHELLO_MANUAL_PAYMENT_MODAL,
+  type ManualPaymentModalValue,
+  type ManualPaymentResponse,
+} from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
-import { formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import {
@@ -54,6 +76,11 @@ import "@orders/components/shipments-view.element.js";
 // Import the payment panel component
 import "@orders/components/payment-panel.element.js";
 
+// Import the hold panel component
+import "@orders/components/order-hold-panel.element.js";
+import "@orders/components/subscription-set-up-panel.element.js";
+import "@orders/components/waiting-gift-cards-panel.element.js";
+
 // Import the payment link panel component
 import "@orders/components/payment-link-panel.element.js";
 
@@ -65,7 +92,11 @@ import "@shared/presence/editing-presence.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { getIdChanges, hasIdChanges } from "@stores/utils/store-changes.js";
 import { localizeBalanceStatusLabel, localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
+
+// Not empty: uui-select shows nothing at all when it is set back to an empty value.
+const NO_CUSTOM_STATUS_VALUE = "none";
 
 @customElement("merchello-order-detail")
 export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
@@ -126,6 +157,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   @state() private _pickupCollectedByInput: string = "";
 
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
+  #paymentDialog = new MerchelloFollowedModalController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -292,6 +324,118 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     } catch {
       // Cancelled
     }
+  }
+
+  private async _handleCustomStatusChange(fulfillmentOrder: FulfillmentOrderDto, select: HTMLSelectElement): Promise<void> {
+    const customStatus = this._customStatuses.find((status) => status.id === select.value);
+    if (!customStatus || customStatus.mappedOrderStatus === fulfillmentOrder.status) {
+      await this._handleAssignCustomStatus(fulfillmentOrder.id, customStatus?.id ?? "");
+      return;
+    }
+
+    const { value, response, isAnswerUnseen } = await followModal<CustomStatusModalValue, CustomStatusResponse>(
+      (onRequest) =>
+        this.#modalManager
+          ?.open(this, MERCHELLO_CUSTOM_STATUS_MODAL, { data: { order: fulfillmentOrder, customStatus, onRequest } })
+          .onSubmit(),
+    );
+    if (!this.#isConnected) return;
+    const customStatusSelect = `[data-custom-status="${fulfillmentOrder.id}"]`;
+    if (!response || response.error) {
+      select.value = fulfillmentOrder.customOrderStatusId ?? NO_CUSTOM_STATUS_VALUE;
+      if (!response) return;
+
+      // Refused, for example because the order changed. The page shows it as it is now.
+      if (isAnswerUnseen) this._notifyError(response.error?.message);
+      await this.#workspaceContext?.reload();
+      await this._focusAfterDialog(customStatusSelect);
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_customStatusUpdatedHeadline", "Updated"),
+        message: !value
+          ? localizeTerm(this, "merchelloOrders_customStatusUpdatedMessage", "Custom order status updated.")
+          : value.isOrderStatusChanged
+          ? localizeTerm(
+              this,
+              "merchelloOrders_orderStatusIsNow",
+              "The order status is now: %0%.",
+              localizeFulfilmentStatusLabel(this, customStatus.mappedOrderStatusLabel),
+            )
+          : localizeTerm(
+              this,
+              "merchelloOrders_customStatusLabelOnlyMessage",
+              "Only the label changed. The order status is still: %0%.",
+              localizeFulfilmentStatusLabel(this, fulfillmentOrder.statusLabel),
+            ),
+      },
+    });
+    await this.#workspaceContext?.reload();
+    await this._focusAfterDialog(customStatusSelect);
+  }
+
+  private async _openOrderHoldModal(fulfillmentOrder: FulfillmentOrderDto, action: "place" | "release"): Promise<void> {
+    if (!this._order || !this.#modalManager) return;
+
+    const invoiceId = this._order.id;
+    const { response, isAnswerUnseen } = await followModal<OrderHoldModalValue, OrderHoldResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_ORDER_HOLD_MODAL, { data: { action, order: fulfillmentOrder, onRequest } })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !response) return;
+
+    if (response.data) {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_customStatusUpdatedHeadline", "Updated"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_orderStatusIsNow",
+            "The order status is now: %0%.",
+            localizeFulfilmentStatusLabel(this, response.data.statusLabel),
+          ),
+        },
+      });
+    } else if (isAnswerUnseen) {
+      this._notifyError(
+        response.statusCode === 409
+          ? localizeTerm(
+              this,
+              "merchelloOrders_holdChanged",
+              "This order changed since you opened it, so nothing was done. Reload it and check it again.",
+            )
+          : response.error?.message,
+      );
+    }
+
+    await this._reloadOrderAndPanels(invoiceId);
+    await this._focusAfterDialog(`[data-hold-control="${fulfillmentOrder.id}"]`);
+  }
+
+  /**
+   * The control that opened the dialog may be gone, so the focus goes to the one that took its place. The page cannot
+   * take the focus until the dialog has slid away, and nothing announces that moment.
+   */
+  private async _focusAfterDialog(selector: string): Promise<void> {
+    for (let attempt = 0; attempt < 10 && this.#isConnected; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const control = this.renderRoot.querySelector<HTMLElement>(selector);
+      control?.focus();
+      await this.updateComplete;
+      if (control?.matches(":focus-within")) return;
+    }
+  }
+
+  private _notifyError(message?: string): void {
+    this.#notificationContext?.peek("danger", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+        message: message ?? localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."),
+      },
+    });
   }
 
   private async _handleAssignCustomStatus(orderId: string, statusId: string): Promise<void> {
@@ -484,11 +628,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this._order || !this.#modalManager) return;
 
     const orderId = this._order.id;
-    const hasOutstandingBalance = this._order.balanceDue > 0;
     const modal = this.#modalManager.open(this, MERCHELLO_FULFILLMENT_MODAL, {
       data: {
         invoiceId: orderId,
-        hasOutstandingBalance,
+        ...getShippingWarningState(this._order),
         paymentStatusDisplay: this._order.paymentStatusDisplay,
         balanceDue: this._order.balanceDue,
         currencyCode: this._order.currencyCode,
@@ -506,31 +649,50 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _confirm(data: UmbConfirmModalData): Promise<boolean> {
+    if (!this.#modalManager) return false;
+    try {
+      await this.#modalManager.open(this, UMB_CONFIRM_MODAL, { data }).onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Staff say that the provider does not have the order, so that sending it again cannot ship it twice. */
+  private _confirmNotReceived(): Promise<boolean> {
+    return this._confirm({
+      headline: localizeTerm(this, "merchelloOrders_mayAlreadyBeSent", "The provider may already have this order"),
+      content: localizeTerm(
+        this,
+        "merchelloOrders_mayAlreadyBeSentConfirm",
+        "The last attempt was interrupted, so it is not certain whether the order arrived. Ask the provider or check their system first. Send it again only when they do not have it, or it may be shipped twice.",
+      ),
+      confirmLabel: localizeTerm(this, "merchelloOrders_sendAgainNotReceived", "They do not have it, send again"),
+      color: "warning",
+    });
+  }
+
   private async _releaseSupplierDirectOrder(fulfillmentOrder: FulfillmentOrderDto): Promise<void> {
     if (!this._order || !this.#modalManager || this._releasingOrderId) return;
 
-    const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
-      data: {
-        headline: localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier"),
-        content: localizeTerm(
-          this,
-          "merchelloOrders_releaseToSupplierConfirm",
-          "Submit this order to Supplier Direct immediately? If no shipment exists yet, a Preparing shipment will be created automatically.",
-        ),
-        confirmLabel: localizeTerm(this, "merchelloOrders_release", "Release"),
-        color: "positive",
-      },
-    });
-
-    try {
-      await confirmModal.onSubmit();
-    } catch {
-      return;
-    }
-    if (!this.#isConnected || !this._order) return;
+    const mayHaveArrived = fulfillmentOrder.fulfilmentNeedsConfirmation === true;
+    const isConfirmed = mayHaveArrived
+      ? await this._confirmNotReceived()
+      : await this._confirm({
+          headline: localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier"),
+          content: localizeTerm(
+            this,
+            "merchelloOrders_releaseToSupplierConfirm",
+            "Submit this order to Supplier Direct immediately? If no shipment exists yet, a Preparing shipment will be created automatically.",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloOrders_release", "Release"),
+          color: "positive",
+        });
+    if (!isConfirmed || !this.#isConnected || !this._order) return;
 
     this._releasingOrderId = fulfillmentOrder.id;
-    const { data, error } = await MerchelloApi.releaseOrderFulfillment(fulfillmentOrder.id);
+    const { data, error } = await MerchelloApi.releaseOrderFulfillment(fulfillmentOrder.id, mayHaveArrived);
 
     if (!this.#isConnected) return;
     this._releasingOrderId = null;
@@ -542,6 +704,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           message: error.message,
         },
       });
+      await this._reloadOrderAndPanels(this._order.id);
       return;
     }
 
@@ -563,8 +726,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private async _retryFulfilmentOrder(fulfillmentOrder: FulfillmentOrderDto): Promise<void> {
     if (!this._order || this._retryingOrderId) return;
 
+    const mayHaveArrived = fulfillmentOrder.fulfilmentNeedsConfirmation === true;
+    if (mayHaveArrived && !(await this._confirmNotReceived())) return;
+    if (!this.#isConnected || !this._order) return;
+
     this._retryingOrderId = fulfillmentOrder.id;
-    const { data, error } = await MerchelloApi.retryOrderFulfillment(fulfillmentOrder.id);
+    const { data, error } = await MerchelloApi.retryOrderFulfillment(fulfillmentOrder.id, mayHaveArrived);
 
     if (!this.#isConnected) return;
     this._retryingOrderId = null;
@@ -576,6 +743,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           message: error.message,
         },
       });
+      await this._reloadOrderAndPanels(this._order.id);
       return;
     }
 
@@ -618,11 +786,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private async _saveOrderTags(tags: string[]): Promise<void> {
     if (!this._order || this._isSavingTags) return;
     const orderId = this._order.id;
+    const changes = getIdChanges(this._order.tags, tags);
+    if (!hasIdChanges(changes)) return;
+
     this._isSavingTags = true;
-    const { data, error } = await MerchelloApi.updateOrderTags(orderId, tags);
+    const { data, error: requestError } = await MerchelloApi.bulkUpdateOrderTags({
+      invoiceIds: [orderId],
+      addTags: changes.added,
+      removeTags: changes.removed,
+    });
     if (!this.#isConnected) return;
     this._isSavingTags = false;
 
+    const error =
+      requestError ??
+      (data && data.failedCount > 0
+        ? new Error(data.items[0]?.message ?? localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."))
+        : undefined);
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
@@ -633,10 +813,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this._order = {
-      ...this._order,
-      tags: data ?? tags,
-    };
+    await this._reloadOrderAndPanels(orderId);
     void this._loadTagSuggestions();
   }
 
@@ -835,7 +1012,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     const orderId = this._order.id;
     const modal = this.#modalManager.open(this, MERCHELLO_EDIT_ORDER_MODAL, {
-      data: { invoiceId: orderId },
+      data: { invoiceId: orderId, isRefundedInFull: getShippingWarningState(this._order).isRefundedInFull },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
@@ -849,45 +1026,46 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openCancelInvoiceModal(): Promise<void> {
-    if (!this._order || !this.#modalManager) return;
+    if (!this._order) return;
 
-    const modal = this.#modalManager.open(this, MERCHELLO_CANCEL_INVOICE_MODAL, {
-      data: {
-        invoiceId: this._order.id,
-        invoiceNumber: this._order.invoiceNumber,
-      },
-    });
-
-    const result = await modal.onSubmit().catch(() => undefined);
+    const { id: invoiceId, invoiceNumber } = this._order;
+    const followed = await this.#paymentDialog.open<CancelInvoiceModalValue, CancelInvoiceResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_CANCEL_INVOICE_MODAL, { data: { invoiceId, invoiceNumber, onRequest } })
+        .onSubmit(),
+    );
 
     // Prevent state updates if component was disconnected during async operation
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || !followed?.response) return;
 
-    if (result?.cancelled) {
+    const { cancelledOrderCount, errorMessage } = followed.response;
+    if (errorMessage !== undefined) {
+      if (followed.isAnswerUnseen) this._notifyError(errorMessage);
+    } else {
       // Show success notification
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_invoiceCancelledHeadline", "Invoice Cancelled"),
-          message: result.cancelledOrderCount
-            ? result.cancelledOrderCount === 1
+          message: cancelledOrderCount
+            ? cancelledOrderCount === 1
               ? localizeTerm(
                   this,
                   "merchelloOrders_cancelledOrdersCountSingular",
                   "%0% order cancelled and stock released.",
-                  result.cancelledOrderCount,
+                  cancelledOrderCount,
                 )
               : localizeTerm(
                   this,
                   "merchelloOrders_cancelledOrdersCountPlural",
                   "%0% orders cancelled and stock released.",
-                  result.cancelledOrderCount,
+                  cancelledOrderCount,
                 )
             : localizeTerm(this, "merchelloOrders_invoiceHasBeenCancelledPeriod", "Invoice has been cancelled."),
         },
       });
-
-      await this._reloadOrderAndPanels(this._order.id);
     }
+
+    await this._reloadOrderAndPanels(invoiceId);
   }
 
   private async _handleDeleteInvoice(): Promise<void> {
@@ -917,10 +1095,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected || !this._order) return;
 
     this._isDeletingInvoice = true;
-    const { error } = await MerchelloApi.deleteOrders([this._order.id]);
+    const { data, error } = await MerchelloApi.deleteOrders([this._order.id]);
 
     if (!this.#isConnected) return;
     this._isDeletingInvoice = false;
+
+    if (data?.refused?.length) {
+      this.#notificationContext?.stay("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_orderNotDeleted", "Order not deleted"),
+          message: describeRefusals(data.refused),
+        },
+      });
+      await this._reloadOrderAndPanels(this._order.id);
+      return;
+    }
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -1590,34 +1779,41 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openQuickManualPaymentModal(): Promise<void> {
-    if (!this.#modalManager || !this._order || this._order.isCancelled) return;
+    if (!this._order || this._order.isCancelled) return;
 
     const order = this._order;
-    const modal = this.#modalManager.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
-      data: {
-        invoiceId: order.id,
-        balanceDue: order.balanceDue,
-        currencyCode: order.currencyCode,
-        currencySymbol: order.currencySymbol,
-        storeCurrencyCode: order.storeCurrencyCode,
-        storeCurrencySymbol: order.storeCurrencySymbol,
-        balanceDueInStoreCurrency: order.balanceDueInStoreCurrency,
-      },
-    });
+    const followed = await this.#paymentDialog.open<ManualPaymentModalValue, ManualPaymentResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
+          data: {
+            invoiceId: order.id,
+            balanceDue: order.balanceDue,
+            currencyCode: order.currencyCode,
+            currencySymbol: order.currencySymbol,
+            storeCurrencyCode: order.storeCurrencyCode,
+            storeCurrencySymbol: order.storeCurrencySymbol,
+            balanceDueInStoreCurrency: order.balanceDueInStoreCurrency,
+            onRequest,
+          },
+        })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !followed?.response) return;
 
-    const result = await modal.onSubmit().catch(() => undefined);
-    if (!this.#isConnected || !result?.recorded) return;
-
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
-        message: localizeTerm(
-          this,
-          "merchelloOrders_manualPaymentRecordedMessage",
-          "Manual payment recorded successfully.",
-        ),
-      },
-    });
+    if (followed.response.error) {
+      if (followed.isAnswerUnseen) this._notifyError(followed.response.error.message);
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_manualPaymentRecordedMessage",
+            "Manual payment recorded successfully.",
+          ),
+        },
+      });
+    }
     this._handlePaymentChange();
   }
 
@@ -1646,6 +1842,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       ? localizeTerm(this, "merchelloOrders_preparePickup", "Prepare Pickup")
       : localizeTerm(this, "merchelloOrders_fulfil", "Fulfil");
     const releaseToSupplierLabel = localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier");
+    const canEditOrder = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+    const canPlaceHold = canEditOrder && (fulfillmentOrder.canPlaceHold ?? false);
+    const placeHoldLabel = fulfillmentOrder.hold
+      ? localizeTerm(this, "merchelloOrders_keepOnHold", "Keep on hold")
+      : localizeTerm(this, "merchelloOrders_putOnHold", "Put on hold");
 
     const disabledFulfillLabel =
       fulfillmentOrder.status === OrderStatus.Shipped || fulfillmentOrder.status === OrderStatus.Completed
@@ -1673,12 +1874,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     : nothing}
                   <uui-select
                     class="custom-status-select"
+                    data-custom-status=${fulfillmentOrder.id}
                     label=${localizeTerm(this, "merchelloOrders_customOrderStageLabel", "Custom order stage")}
                     ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
                     .options=${[
                       {
                         name: localizeTerm(this, "merchelloOrders_noCustomStage", "No custom stage"),
-                        value: "",
+                        value: NO_CUSTOM_STATUS_VALUE,
                         selected: !fulfillmentOrder.customOrderStatusId,
                       },
                       ...this._customStatuses.map((cs) => ({
@@ -1688,7 +1890,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       })),
                     ]}
                     @change=${(e: Event) =>
-                      void this._handleAssignCustomStatus(fulfillmentOrder.id, (e.target as HTMLSelectElement).value)}
+                      void this._handleCustomStatusChange(fulfillmentOrder, e.target as HTMLSelectElement)}
                   ></uui-select>
                 </div>
               `
@@ -1759,6 +1961,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </span>
           ` : nothing}
         </div>
+        ${fulfillmentOrder.hold
+          ? html`
+              <merchello-order-hold-panel
+                data-hold-control=${canPlaceHold ? nothing : fulfillmentOrder.id}
+                .hold=${fulfillmentOrder.hold}
+                ?canRelease=${canEditOrder}
+                @release-hold=${() => void this._openOrderHoldModal(fulfillmentOrder, "release")}
+              ></merchello-order-hold-panel>
+            `
+          : nothing}
         ${!isSimpleMode() && fulfillmentOrder.fulfilmentErrorMessage ? html`
           <div class="fulfillment-error" role="alert">
             <uui-icon name="icon-alert"></uui-icon>
@@ -1827,6 +2039,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               .orderId=${fulfillmentOrder.id}
               @action-completed=${this._handleActionCompleted}
             ></merchello-actions-dropdown>
+            ${canPlaceHold
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    data-hold-control=${fulfillmentOrder.id}
+                    label=${placeHoldLabel}
+                    @click=${() => void this._openOrderHoldModal(fulfillmentOrder, "place")}
+                  >
+                    ${placeHoldLabel}
+                  </uui-button>
+                `
+              : nothing}
             ${!isSimpleMode() && fulfillmentOrder.canReleaseSupplierDirect && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)
               ? html`
                   <uui-button
@@ -2465,16 +2689,25 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   .isChargedBack=${order.paymentStatus === InvoicePaymentStatus.ChargedBack}
                   .isRefunded=${order.paymentStatus === InvoicePaymentStatus.Refunded}
                   .refreshTrigger=${this._refreshTrigger}
+                  @payment-hold-changed=${this._handlePaymentChange}
                 ></merchello-payment-link-panel>
                 <merchello-payment-panel
                   invoiceId=${order.id}
                   .refreshTrigger=${this._refreshTrigger}
+                  .dialogs=${this.#paymentDialog}
                   @payment-recorded=${this._handlePaymentChange}
                   @refund-processed=${this._handlePaymentChange}
                 ></merchello-payment-panel>
               </div>
             `
           : html`
+        <merchello-subscription-set-up-panel
+          invoiceId=${order.id}
+          ?canSetUp=${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)}
+          .refreshTrigger=${this._refreshTrigger}
+          @subscription-set-up=${() => void this._reloadOrderAndPanels(order.id)}
+        ></merchello-subscription-set-up-panel>
+
         <!-- Top Status Banners -->
         ${order.isCancelled ? html`
           <div class="status-banner status-banner--danger" role="status">
@@ -2532,13 +2765,35 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           </div>
         ` : nothing}
 
+        ${order.testModePaymentReferences?.length ? html`
+          <div class="status-banner status-banner--danger" role="alert">
+            <uui-icon name="icon-alert"></uui-icon>
+            <div class="status-banner-body">
+              <strong>${localizeTerm(this, "merchelloOrders_testModePaymentBannerHeadline", "Payment Taken in Test Mode")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_testModePaymentBannerDescription",
+                  "The payment provider was in test mode for %0%. Check that you received real money before you ship.",
+                  order.testModePaymentReferences.join(", "),
+                )}
+                ${this._getTabHref("payments")
+                  ? html`<a class="status-banner-link" href=${this._getTabHref("payments")!}>
+                      ${localizeTerm(this, "merchelloOrders_viewPaymentsTab", "View payments")}
+                    </a>`
+                  : nothing}
+              </p>
+            </div>
+          </div>
+        ` : nothing}
+
         ${order.isOverdue && order.dueDate ? html`
           <div class="status-banner status-banner--danger" role="status">
             <uui-icon name="icon-alert"></uui-icon>
             <div>
               <strong>${localizeTerm(this, "merchelloOrders_invoiceOverdueHeadline", "Invoice Overdue")}</strong>
               <p>
-                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatShortDate(order.dueDate))}${order.daysUntilDue != null
+                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatCalendarDay(order.dueDate))}${order.daysUntilDue != null
                   ? ` (${Math.abs(order.daysUntilDue) === 1
                       ? localizeTerm(this, "merchelloOrders_dayOverdueSingular", "%0% day overdue", Math.abs(order.daysUntilDue))
                       : localizeTerm(this, "merchelloOrders_daysOverduePlural", "%0% days overdue", Math.abs(order.daysUntilDue))})`
@@ -2552,12 +2807,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               </p>
             </div>
           </div>
-        ` : order.dueDate && order.balanceDue > 0 && !order.isCancelled ? html`
+        ` : order.dueDate && order.balanceStatusCssClass === "underpaid" ? html`
           <div class="status-banner status-banner--info" role="status">
             <uui-icon name="icon-calendar"></uui-icon>
             <div>
               <strong>
-                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatShortDate(order.dueDate))}
+                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatCalendarDay(order.dueDate))}
               </strong>
               <p>
                 ${order.daysUntilDue === 0
@@ -2578,6 +2833,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           </div>
         ` : nothing}
 
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.giftCardsManage)
+          ? html`
+              <merchello-waiting-gift-cards-panel
+                invoiceId=${order.id}
+                .refreshTrigger=${this._refreshTrigger}
+                @gift-card-issued=${this._handleActionCompleted}
+              ></merchello-waiting-gift-cards-panel>
+            `
+          : nothing}
+
         <!-- Main Content -->
         <div class="order-content">
           <!-- Left Column -->
@@ -2595,11 +2860,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   <h3>${localizeTerm(this, "merchelloOrders_paymentSummary", "Payment Summary")}</h3>
                 </div>
                 <div class="payment-card-actions">
-                  ${!order.isCancelled &&
-                    order.balanceStatusCssClass === "underpaid" &&
-                    order.balanceDue > 0 &&
-                    order.paymentStatus !== InvoicePaymentStatus.ChargedBack &&
-                    order.paymentStatus !== InvoicePaymentStatus.Refunded &&
+                  ${order.canRecordPayment &&
                     this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
                     ? html`
                         <uui-button
@@ -2607,6 +2868,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                           color="positive"
                           compact
                           label=${recordPaymentLabel}
+                          ?disabled=${this.#paymentDialog.isOpen}
                           @click=${this._openQuickManualPaymentModal}
                         >
                           ${recordPaymentLabel}
@@ -2717,12 +2979,26 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 ` : nothing}
                 ${order.tax > 0 ? html`
                   <div class="summary-row">
-                    <span>${localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
+                    <span>${order.pricesIncludeTax
+                      ? localizeTerm(this, "merchelloOrders_taxIncluded", "Tax (included)")
+                      : localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
                     <span></span>
                     <span>
                       ${formatCurrency(order.tax, order.currencyCode, order.currencySymbol)}
                       ${order.taxInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
                         ? html`<small class="store-equiv-inline">(${formatCurrency(order.taxInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
+                  </div>
+                ` : nothing}
+                ${order.adjustmentsAfterTax ? html`
+                  <div class="summary-row">
+                    <span>${localizeTerm(this, "merchelloOrders_adjustments", "Adjustments")}</span>
+                    <span></span>
+                    <span>
+                      ${formatCurrency(order.adjustmentsAfterTax, order.currencyCode, order.currencySymbol)}
+                      ${order.adjustmentsAfterTaxInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(${formatCurrency(order.adjustmentsAfterTaxInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
                         : nothing}
                     </span>
                   </div>
@@ -3753,6 +4029,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                                   <uui-menu-item
                                     class="menu-item-danger"
                                     label=${cancelInvoiceLabel}
+                                    ?disabled=${this.#paymentDialog.isOpen}
                                     @click=${() => {
                                       this._closeFooterMorePopover();
                                       void this._openCancelInvoiceModal();
@@ -3783,7 +4060,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                         </uui-popover-container>
                       `
                     : nothing}
-                  ${canWriteOrder
+                  ${canWriteOrder && !order.isCancelled
                     ? html`
                         <uui-button
                           slot="actions"

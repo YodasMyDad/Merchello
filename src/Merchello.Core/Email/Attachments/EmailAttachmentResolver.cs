@@ -212,7 +212,7 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
         IEnumerable<string> attachmentAliases,
         CancellationToken ct = default) where TNotification : MerchelloNotification
     {
-        var results = new List<EmailAttachmentResult>();
+        var results = new GeneratedEmailAttachments();
         var aliasesList = attachmentAliases.ToList();
 
         if (aliasesList.Count == 0)
@@ -262,6 +262,7 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
                 // Check per-attachment size limit
                 if (result.Content.Length > _settings.MaxAttachmentSizeBytes)
                 {
+                    results.FailedNames.Add(attachment.DisplayName);
                     _logger.LogWarning(
                         "Attachment {Alias} exceeds size limit ({Size} bytes > {Limit} bytes), skipping",
                         attachment.Alias, result.Content.Length, _settings.MaxAttachmentSizeBytes);
@@ -271,6 +272,7 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
                 // Check total size limit
                 if (totalSize + result.Content.Length > _settings.MaxTotalAttachmentSizeBytes)
                 {
+                    results.FailedNames.Add(attachment.DisplayName);
                     _logger.LogWarning(
                         "Attachment {Alias} would exceed total size limit ({CurrentTotal} + {Size} > {Limit} bytes), skipping",
                         attachment.Alias, totalSize, result.Content.Length, _settings.MaxTotalAttachmentSizeBytes);
@@ -287,6 +289,7 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
             catch (Exception ex)
             {
                 // Log error but continue with remaining attachments
+                results.FailedNames.Add(attachment.DisplayName);
                 _logger.LogError(ex,
                     "Failed to generate attachment {Alias} for email, skipping",
                     attachment.Alias);

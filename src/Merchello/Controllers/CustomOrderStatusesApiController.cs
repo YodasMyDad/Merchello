@@ -148,7 +148,8 @@ public class CustomOrderStatusesApiController(
             CustomOrderStatusId = dto.CustomOrderStatusId,
             CustomOrderStatusAlias = dto.CustomOrderStatusAlias,
             Reason = dto.Reason,
-            SyncMappedOrderStatus = dto.SyncMappedOrderStatus
+            SyncMappedOrderStatus = dto.SyncMappedOrderStatus,
+            ExpectedOrderStatus = dto.ExpectedOrderStatus
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -159,9 +160,18 @@ public class CustomOrderStatusesApiController(
                 : BadRequest(message);
         }
 
-        return result.ResultObject.CustomOrderStatus != null
-            ? Ok(MapToDto(result.ResultObject.CustomOrderStatus))
-            : NoContent();
+        if (result.ResultObject.CustomOrderStatus is not { } assigned)
+        {
+            return NoContent();
+        }
+
+        var response = MapToDto(assigned);
+        if (dto.SyncMappedOrderStatus)
+        {
+            response.OrderStayedOnHold = result.ResultObject.IsHeldDespiteCustomStatus();
+        }
+
+        return Ok(response);
     }
 
     private static CustomOrderStatusDto MapToDto(CustomOrderStatus status)

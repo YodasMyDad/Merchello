@@ -36,6 +36,7 @@ export class MerchelloBillingSectionElement extends LightDomElement {
               <label class="checkout-check">
                 <input
                   type="checkbox"
+                  autocomplete="off"
                   .checked=${s.billingSameAsShipping}
                   aria-expanded=${!s.billingSameAsShipping ? "true" : "false"}
                   aria-controls="checkout-billing-address-panel"

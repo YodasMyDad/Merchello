@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UmbSorterController } from "@umbraco-cms/backoffice/sorter";
 import type { AddCustomItemModalData, AddCustomItemModalValue } from "@orders/modals/add-custom-item-modal.token.js";
@@ -876,6 +877,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           <label for="item-name">${itemNameLabel}</label>
           <div class="autocomplete-field">
             <uui-input
+              ${umbFocus()}
               id="item-name"
               label=${itemNameLabel}
               .value=${this._name}

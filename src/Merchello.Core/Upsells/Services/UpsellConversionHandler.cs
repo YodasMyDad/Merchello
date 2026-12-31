@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Shared.Extensions;
@@ -61,14 +62,14 @@ public class UpsellConversionHandler(
             foreach (var li in lineItems)
             {
                 var productId = li.ProductId!.Value;
-                if (!li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj) ||
-                    !Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var autoRuleId) ||
-                    autoRuleId == Guid.Empty)
+                var autoRuleId = AutoAddedUnits.GetRuleId(li);
+                if (autoRuleId == Guid.Empty || !attributedProductIds.Add(productId))
                 {
                     continue;
                 }
 
-                if (!attributedProductIds.Add(productId))
+                // The rule sold the unit it added. Any others are the shopper's own.
+                if (!IsFirstOrderWithAutoAddedProduct(order, productId, autoRuleId))
                 {
                     continue;
                 }
@@ -77,10 +78,7 @@ public class UpsellConversionHandler(
                     .OrderByDescending(i => i.Timestamp)
                     .FirstOrDefault(i => i.UpsellRuleId == autoRuleId);
                 var displayLocation = matchingImpression?.DisplayLocation ?? UpsellDisplayLocation.Checkout;
-
-                var revenue = lineItems
-                    .Where(item => item.ProductId == productId)
-                    .Sum(item => (item.AmountInStoreCurrency ?? item.Amount) * item.Quantity);
+                var revenue = (li.AmountInStoreCurrency ?? li.Amount) * Math.Min(li.Quantity, AutoAddedUnits.PerRule);
 
                 await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
                 {
@@ -97,7 +95,7 @@ public class UpsellConversionHandler(
                 return;
 
             // 2. Last-touch attribution across recorded upsell impressions (deduplicated per productId per order)
-            foreach (var impression in impressions.OrderByDescending(i => i.Timestamp))
+            foreach (var impression in impressions.Where(i => !i.IsAutoAdded).OrderByDescending(i => i.Timestamp))
             {
                 if (impression.UpsellRuleId == Guid.Empty || impression.ProductIds.Count == 0)
                     continue;
@@ -128,5 +126,15 @@ public class UpsellConversionHandler(
         {
             logger.LogWarning(ex, "Failed to process upsell conversions for order");
         }
+    }
+
+    /// <summary>
+    /// A line that ships from more than one warehouse is in several orders of the invoice, each with the rule's mark.
+    /// </summary>
+    private static bool IsFirstOrderWithAutoAddedProduct(Order order, Guid productId, Guid ruleId)
+    {
+        var first = order.Invoice?.Orders?.FirstOrDefault(o =>
+            o.LineItems?.Any(li => li.ProductId == productId && AutoAddedUnits.GetRuleId(li) == ruleId) == true);
+        return first == null || first.Id == order.Id;
     }
 }

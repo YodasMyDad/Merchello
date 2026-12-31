@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Factories;
@@ -16,7 +17,8 @@ public class ProductTypeService(
     ProductTypeFactory productTypeFactory,
     SlugHelper slugHelper,
     ILogger<ProductTypeService> logger,
-    ISmartCollectionService? smartCollectionService = null) : IProductTypeService
+    ISmartCollectionService? smartCollectionService = null,
+    ICacheService? cacheService = null) : IProductTypeService
 {
     /// <summary>
     /// Creates a new ProductType with auto-generated slug alias
@@ -63,6 +65,7 @@ public class ProductTypeService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductType>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
         ProductType? productType = null;
         List<Guid> affectedProductRootIds = [];
 
@@ -137,6 +140,7 @@ public class ProductTypeService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
         using var scope = efCoreScopeProvider.CreateScope();
 
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>

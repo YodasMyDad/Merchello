@@ -24,6 +24,12 @@ public interface IShippingOptionService
     Task<CrudResult<ShippingCost>> UpdateCostAsync(Guid costId, CreateShippingCostDto dto, CancellationToken ct = default);
     Task<CrudResult<bool>> DeleteCostAsync(Guid costId, CancellationToken ct = default);
 
+    Task<CrudResult<BatchShippingCostsResultDto>> BatchUpsertCostsAsync(
+        Guid optionId,
+        BatchShippingCostsDto dto,
+        CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<BatchShippingCostsResultDto>());
+
     // Weight Tiers
     Task<CrudResult<ShippingWeightTier>> AddWeightTierAsync(Guid optionId, CreateShippingWeightTierDto dto, CancellationToken ct = default);
     Task<CrudResult<ShippingWeightTier>> UpdateWeightTierAsync(Guid tierId, CreateShippingWeightTierDto dto, CancellationToken ct = default);

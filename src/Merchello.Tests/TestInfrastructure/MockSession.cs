@@ -1,10 +1,12 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Http;
 
 namespace Merchello.Tests.TestInfrastructure;
 
 public class MockSession : ISession
 {
-    private readonly Dictionary<string, byte[]> _store = new(StringComparer.OrdinalIgnoreCase);
+    // Calls that a test runs side by side share this session.
+    private readonly ConcurrentDictionary<string, byte[]> _store = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsAvailable => true;
     public string Id { get; } = Guid.NewGuid().ToString();
@@ -16,7 +18,7 @@ public class MockSession : ISession
 
     public Task LoadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-    public void Remove(string key) => _store.Remove(key);
+    public void Remove(string key) => _store.TryRemove(key, out _);
 
     public void Set(string key, byte[] value) => _store[key] = value;
 

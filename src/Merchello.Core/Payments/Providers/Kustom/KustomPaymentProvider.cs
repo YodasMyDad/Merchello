@@ -16,7 +16,7 @@ namespace Merchello.Core.Payments.Providers.Kustom;
 /// Kustom (formerly Klarna Checkout) payment provider using the Kustom Checkout API v3,
 /// Hosted Payment Page (HPP) API v1, Order Management API v1, and Standard Webhooks verification.
 /// </summary>
-public class KustomPaymentProvider(
+public partial class KustomPaymentProvider(
     ILogger<KustomPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -26,7 +26,13 @@ public class KustomPaymentProvider(
     private const string LiveBaseUrl = "https://api.kustom.co/";
     private const string PlaygroundBaseUrl = "https://api.playground.kustom.co/";
     private const string SkipValidationHeader = "X-Merchello-Skip-Validation";
-    private const string IdempotencyKeyHeader = "Klarna-Idempotency-Key";
+    private const string IdempotencyKeyHeader = "Kustom-Idempotency-Key"; // https://docs.kustom.co/order-management/idempotency-and-retries/
+    private const string RequestUriHeader = "X-Merchello-Internal-Request-Uri";
+    private const string OrderStatusCallback = "ORDER_STATUS_CALLBACK";
+
+    // Kustom sends a webhook again for up to 3 days, and does not say that it signs it again. An old one can do no harm,
+    // because the order at Kustom decides: https://docs.kustom.co/contents/api/api-basics/webhooks
+    private const int MaxWebhookAgeSeconds = 4 * 24 * 60 * 60;
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
@@ -56,9 +62,10 @@ public class KustomPaymentProvider(
         DisplayName = "Kustom (Klarna Checkout)",
         Icon = "icon-wallet",
         IconHtml = ProviderBrandLogoCatalog.Kustom,
-        Description = "Accept Nordic and European payments via Kustom Checkout (formerly Klarna Checkout) — Pay Now, Pay Later, and Slice It.",
+        Description = "Accept Nordic and European payments via Kustom Checkout (formerly Klarna Checkout). Shoppers choose card, bank, pay later or financing on the Kustom page.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
@@ -86,42 +93,8 @@ public class KustomPaymentProvider(
             Description = "Pay smoothly with Kustom Checkout (Cards, Bank, Pay Later, Financing).",
             IntegrationType = PaymentIntegrationType.Redirect,
             ShowInCheckoutByDefault = true,
-            DefaultSortOrder = 10
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "pay-now",
-            DisplayName = "Kustom Pay Now",
-            Icon = "icon-credit-card",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Pay immediately via Kustom.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 11
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "pay-later",
-            DisplayName = "Kustom Pay Later",
-            Icon = "icon-wallet",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Buy now, pay later with Kustom.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 12,
-            MethodType = PaymentMethodTypes.BuyNowPayLater
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "slice-it",
-            DisplayName = "Kustom Slice It",
-            Icon = "icon-wallet",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Split payments over time with Kustom Slice It.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 13,
-            MethodType = PaymentMethodTypes.BuyNowPayLater
+            DefaultSortOrder = 10,
+            ReplacesAliases = ["pay-now", "pay-later", "slice-it"]
         }
     ];
 
@@ -230,9 +203,27 @@ public class KustomPaymentProvider(
             var cancelUrl = BuildReturnUrl(rawCancelUrl, request.InvoiceId);
 
             var confirmationUrl = AppendQueryParam(baseReturnUrl, "kustom_order_id", "{checkout.order.id}", encodeValue: false);
-            var pushUrl = !string.IsNullOrWhiteSpace(request.WebhookUrl)
-                ? BuildPushUrl(request.WebhookUrl, invoiceRef, config.WebhookSecret)
-                : baseReturnUrl;
+            var callbackUrl = string.IsNullOrWhiteSpace(request.WebhookUrl)
+                ? null
+                : BuildCallbackUrl(request.WebhookUrl, invoiceRef, config);
+
+            // Kustom's push and notification callbacks identify the order only through this placeholder
+            var orderCallbackUrl = callbackUrl != null
+                ? AppendQueryParam(callbackUrl, "kustom_order_id", "{checkout.order.id}", encodeValue: false)
+                : null;
+
+            var orderMerchantUrls = new Dictionary<string, object?>
+            {
+                ["terms"] = string.IsNullOrWhiteSpace(config.TermsUrl) ? request.ReturnUrl : config.TermsUrl,
+                ["checkout"] = baseReturnUrl,
+                ["confirmation"] = confirmationUrl,
+                ["push"] = orderCallbackUrl ?? baseReturnUrl
+            };
+
+            if (orderCallbackUrl != null)
+            {
+                orderMerchantUrls["notification"] = orderCallbackUrl;
+            }
 
             // Step 1: Create Kustom Checkout v3 order
             var orderPayload = new
@@ -244,13 +235,7 @@ public class KustomPaymentProvider(
                 order_tax_amount = orderTaxMinor,
                 merchant_reference1 = invoiceRef,
                 order_lines = orderLines,
-                merchant_urls = new
-                {
-                    terms = string.IsNullOrWhiteSpace(config.TermsUrl) ? request.ReturnUrl : config.TermsUrl,
-                    checkout = baseReturnUrl,
-                    confirmation = confirmationUrl,
-                    push = pushUrl
-                }
+                merchant_urls = orderMerchantUrls
             };
 
             using var orderResponse = await SendAsync(
@@ -290,9 +275,9 @@ public class KustomPaymentProvider(
                 ["error"] = cancelUrl
             };
 
-            if (!string.IsNullOrWhiteSpace(request.WebhookUrl))
+            if (callbackUrl != null)
             {
-                hppMerchantUrls["status_update"] = request.WebhookUrl;
+                hppMerchantUrls["status_update"] = callbackUrl;
             }
 
             var hppPayload = new
@@ -348,7 +333,7 @@ public class KustomPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return PaymentResult.Failed("Kustom is not configured.");
+            return PaymentResult.TransientFailure("Kustom is not configured.");
         }
 
         var orderId = request.SessionId;
@@ -366,20 +351,27 @@ public class KustomPaymentProvider(
 
         try
         {
-            var order = await FetchOrderManagementDetailsAsync(config, orderId, cancellationToken);
+            var order = await FetchPlacedOrderAsync(config, orderId, cancellationToken);
             if (!order.Success)
             {
-                return PaymentResult.Failed(order.ErrorMessage ?? "Kustom order lookup failed.");
+                var lookupError = order.ErrorMessage ?? "Kustom order lookup failed.";
+                return order.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
+                    ? PaymentResult.Failed(lookupError, "payment_not_found")
+                    : PaymentResult.TransientFailure(lookupError);
             }
 
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = order.MerchantReference1;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Kustom order merchant_reference1 is missing or does not match the requested invoice.");
+                    return PaymentMismatch.CreateWithoutReference(order.Status?.Trim().ToUpperInvariant() is "CANCELLED" or "EXPIRED" or "CHECKOUT_INCOMPLETE", orderId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Kustom order merchant_reference1 does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -389,16 +381,20 @@ public class KustomPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Kustom order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                    return PaymentMismatch.Create(
+                        order.Status?.Trim().ToUpperInvariant() is "AUTHORIZED" or "CHECKOUT_COMPLETE" or "PART_CAPTURED" or "CAPTURED",
+                        $"Kustom order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        orderId);
                 }
             }
 
             currency ??= "SEK";
 
             var normalizedStatus = (order.Status ?? string.Empty).Trim().ToUpperInvariant();
-            if (normalizedStatus is "AUTHORIZED" or "CHECKOUT_COMPLETE")
+            if (normalizedStatus == "CLOSED")
             {
-                await AcknowledgeOrderAsync(config, orderId, cancellationToken);
+                normalizedStatus = order.CapturedAmount > 0 ? "CAPTURED" : "CANCELLED";
             }
 
             var effectiveMinor = normalizedStatus == "PART_CAPTURED"
@@ -411,14 +407,28 @@ public class KustomPaymentProvider(
                 : (order.CapturedAmount.HasValue || order.OrderAmount.HasValue);
             var amount = hasEffectiveAmount ? currencyService.FromMinorUnits(effectiveMinor, currency) : 0m;
 
+            if (normalizedStatus == "AUTHORIZED" && order.OrderAmount is > 0L)
+            {
+                if (string.Equals(order.FraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Declined("Kustom rejected the order.", "fraud_rejected");
+                }
+
+                if (string.Equals(order.FraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Pending(orderId, currencyService.FromMinorUnits(order.OrderAmount.Value, currency));
+                }
+            }
+
             return normalizedStatus switch
             {
-                "CAPTURED" or "PART_CAPTURED" when !hasEffectiveAmount || amount <= 0m => PaymentResult.Failed("Kustom captured order did not report a valid captured amount."),
+                "CAPTURED" or "PART_CAPTURED" when !hasEffectiveAmount || amount <= 0m => PaymentResult.TransientFailure("Kustom captured order did not report a valid captured amount."),
                 "CAPTURED" or "PART_CAPTURED" => PaymentResult.Completed(orderId, amount),
-                "AUTHORIZED" or "CHECKOUT_COMPLETE" when !order.OrderAmount.HasValue || order.OrderAmount.Value <= 0L => PaymentResult.Failed("Kustom authorized order did not report a valid amount."),
+                "AUTHORIZED" or "CHECKOUT_COMPLETE" when !order.OrderAmount.HasValue || order.OrderAmount.Value <= 0L => PaymentResult.TransientFailure("Kustom authorized order did not report a valid amount."),
                 "AUTHORIZED" or "CHECKOUT_COMPLETE" => PaymentResult.Authorized(orderId, currencyService.FromMinorUnits(order.OrderAmount!.Value, currency)),
                 "CANCELLED" or "EXPIRED" => PaymentResult.Cancelled($"Kustom order status: {order.Status}"),
-                _ => PaymentResult.Failed($"Kustom order status: {order.Status}", order.Status)
+                "CHECKOUT_INCOMPLETE" => PaymentResult.Failed("The Kustom checkout was not completed.", order.Status),
+                _ => PaymentResult.TransientFailure($"Kustom order status: {order.Status}", order.Status)
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -428,7 +438,7 @@ public class KustomPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error checking Kustom order {OrderId}", orderId);
-            return PaymentResult.Failed("An unexpected error occurred while verifying the Kustom payment.");
+            return PaymentResult.TransientFailure("The Kustom payment status could not be confirmed.");
         }
     }
 
@@ -438,12 +448,19 @@ public class KustomPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Kustom is not configured.");
@@ -510,7 +527,7 @@ public class KustomPaymentProvider(
                 HttpMethod.Post,
                 $"ordermanagement/v1/orders/{Uri.EscapeDataString(transactionId)}/captures",
                 new { captured_amount = minor },
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -521,7 +538,7 @@ public class KustomPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(responseText));
-                return PaymentCaptureResult.Failure($"Kustom capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Kustom capture failed ({(int)response.StatusCode}).");
             }
 
             var captureId = response.Headers.TryGetValues("Capture-Id", out var ids)
@@ -537,7 +554,7 @@ public class KustomPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Kustom order {OrderId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Kustom payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Kustom payment.");
         }
     }
 
@@ -595,19 +612,20 @@ public class KustomPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Kustom is not configured.");
+            return RefundResult.Refused("Kustom is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var resolvedCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -621,7 +639,7 @@ public class KustomPaymentProvider(
                 var order = await FetchOrderManagementDetailsAsync(config, request.TransactionId, cancellationToken);
                 if (!order.Success)
                 {
-                    return RefundResult.Failure(order.ErrorMessage ?? "Unable to retrieve Kustom order details for refund.");
+                    return RefundResult.Refused(order.ErrorMessage ?? "Unable to retrieve Kustom order details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(order.Currency)
@@ -638,7 +656,7 @@ public class KustomPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawRefundAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -646,11 +664,12 @@ public class KustomPaymentProvider(
                 ? request.IdempotencyKey.Trim()
                 : Guid.NewGuid().ToString("N");
 
+            isSent = true;
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
                 $"ordermanagement/v1/orders/{Uri.EscapeDataString(request.TransactionId)}/refunds",
-                new { refunded_amount = minor, description = request.Reason ?? "Merchello refund" },
+                new { refunded_amount = minor, description = Truncate(request.Reason ?? "Merchello refund", 255) },
                 idempotencyKey,
                 cancellationToken);
 
@@ -662,7 +681,7 @@ public class KustomPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(responseText));
-                return RefundResult.Failure($"Kustom refund failed ({(int)response.StatusCode}).");
+                return RefundFailure.FromStatus((int)response.StatusCode, $"Kustom refund failed ({(int)response.StatusCode}).");
             }
 
             var refundId = response.Headers.TryGetValues("Refund-Id", out var ids)
@@ -677,11 +696,11 @@ public class KustomPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Kustom order {OrderId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Kustom payment.");
+            return RefundFailure.FromException(ex, "An unexpected error occurred while refunding the Kustom payment.", isSent);
         }
     }
 
-    public override Task<bool> ValidateWebhookAsync(
+    public override async Task<bool> ValidateWebhookAsync(
         string payload,
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
@@ -690,32 +709,37 @@ public class KustomPaymentProvider(
             TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(true);
+            return true;
+        }
+
+        if ((await FindTrustedInvoiceIdAsync(headers, cancellationToken)).HasValue)
+        {
+            return true;
         }
 
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.WebhookSecret) || string.IsNullOrWhiteSpace(payload))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         // Enforce Standard Webhooks signature verification:
-        // headers: webhook-id, webhook-timestamp (+/- 300s), webhook-signature ("v1,<base64> ...")
+        // headers: webhook-id, webhook-timestamp, webhook-signature ("v1,<base64> ...")
         if (!TryGetHeader(headers, "webhook-id", out var webhookId) ||
             !TryGetHeader(headers, "webhook-timestamp", out var webhookTimestamp) ||
             !TryGetHeader(headers, "webhook-signature", out var signatureHeader))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         if (!long.TryParse(webhookTimestamp.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) ||
-            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) > 300)
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds is < -300 or > MaxWebhookAgeSeconds)
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         if (!TryComputeStandardWebhookSignature(webhookId.Trim(), webhookTimestamp.Trim(), payload, config.WebhookSecret, out var expectedBase64))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         var entries = signatureHeader.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -732,11 +756,11 @@ public class KustomPaymentProvider(
             if (string.Equals(version, "v1", StringComparison.Ordinal) &&
                 FixedTimeEqualsExact(expectedBase64, providedBase64))
             {
-                return Task.FromResult(true);
+                return true;
             }
         }
 
-        return Task.FromResult(false);
+        return false;
     }
 
     public override async Task<WebhookProcessingResult> ProcessWebhookAsync(
@@ -746,30 +770,59 @@ public class KustomPaymentProvider(
     {
         try
         {
-            using var doc = JsonDocument.Parse(payload);
+            var trustedInvoiceId = await FindTrustedInvoiceIdAsync(headers, cancellationToken);
+            using var doc = ParseCallbackBody(payload, trustedInvoiceId.HasValue);
             var root = doc.RootElement;
-            var orderId = root.TryGetProperty("order_id", out var oid) ? oid.GetString() ?? string.Empty : string.Empty;
-            var eventName = root.TryGetProperty("event_type", out var ev) ? ev.GetString() ?? string.Empty : string.Empty;
-            var hppStatus = root.TryGetProperty("status", out var st) ? st.GetString() ?? string.Empty : string.Empty;
+
+            // Hosted Payment Page callbacks nest their fields under "session", portal webhooks under "data"
+            var isHostedPageCallback = root.TryGetProperty("session", out var sessionEl) && sessionEl.ValueKind == JsonValueKind.Object;
+            var details = isHostedPageCallback
+                ? sessionEl
+                : root.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object ? dataEl : root;
+            var orderId = details.TryGetProperty("order_id", out var oid) ? oid.GetString() ?? string.Empty : string.Empty;
+            if (trustedInvoiceId.HasValue && string.IsNullOrWhiteSpace(orderId))
+            {
+                orderId = GetCallbackQueryValue(headers, "kustom_order_id") ?? string.Empty;
+            }
+
+            var eventName = root.TryGetProperty("event_type", out var ev) || root.TryGetProperty("type", out ev)
+                ? ev.GetString() ?? string.Empty
+                : string.Empty;
+            var hppStatus = details.TryGetProperty("status", out var st) ? st.GetString() ?? string.Empty : string.Empty;
             var currency = root.TryGetProperty("purchase_currency", out var cur) ? cur.GetString()?.Trim().ToUpperInvariant() : null;
             long? payloadMinor = root.TryGetProperty("order_amount", out var amt) && amt.TryGetInt64(out var parsedMinor)
                 ? parsedMinor
                 : null;
-            Guid? invoiceId = root.TryGetProperty("merchant_reference1", out var invRef) && Guid.TryParse(invRef.GetString(), out var inv)
-                ? inv
-                : null;
+            Guid? invoiceId = trustedInvoiceId ??
+                (root.TryGetProperty("merchant_reference1", out var invRef) && Guid.TryParse(invRef.GetString(), out var inv)
+                    ? inv
+                    : null);
 
             var effectiveEvent = !string.IsNullOrWhiteSpace(eventName) ? eventName.Trim().ToUpperInvariant() : hppStatus.Trim().ToUpperInvariant();
+            if (trustedInvoiceId.HasValue && !isHostedPageCallback)
+            {
+                // These callbacks only say that the order changed, so its current status decides the outcome below
+                effectiveEvent = OrderStatusCallback;
+            }
+
             var eventType = effectiveEvent switch
             {
-                "ORDER_CAPTURED" or "CHECKOUT_COMPLETE" or "ORDER_AUTHORIZED" or "COMPLETED" => WebhookEventType.PaymentCompleted,
-                "ORDER_REFUNDED" => WebhookEventType.RefundCompleted,
+                "ORDER_CAPTURED" or "CHECKOUT_COMPLETE" or "ORDER_AUTHORIZED" or "COMPLETED" or
+                    "ORDER.CREATED" or "CAPTURE.CREATED" or OrderStatusCallback => WebhookEventType.PaymentCompleted,
+                "ORDER_REFUNDED" or "REFUND.CREATED" => WebhookEventType.RefundCompleted,
                 "ORDER_CANCELLED" or "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
                 "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "FAILED" => WebhookEventType.PaymentFailed,
                 _ => WebhookEventType.Unknown
             };
 
+            // The shopper can still retry or pick another method after any other hosted page status
+            if (isHostedPageCallback && effectiveEvent != "COMPLETED")
+            {
+                eventType = WebhookEventType.Unknown;
+            }
+
             string? authoritativeOrderStatus = null;
+            string? fraudStatus = null;
             long? authoritativeOrderMinor = null;
             long? authoritativeCapturedMinor = null;
 
@@ -786,16 +839,25 @@ public class KustomPaymentProvider(
                 return WebhookProcessingResult.Failure("Kustom webhook missing order_id for authoritative payment verification.");
             }
 
+            var endsPayment = !isSimulatedTestWebhook && eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled;
             var fetchedOrder = false;
             if (_config is { } config && !string.IsNullOrWhiteSpace(orderId))
             {
                 fetchedOrder = true;
-                var order = await FetchOrderManagementDetailsAsync(config, orderId, cancellationToken);
+                var order = await FetchPlacedOrderAsync(config, orderId, cancellationToken);
                 if (order.Success)
                 {
                     authoritativeOrderStatus = order.Status;
                     authoritativeOrderMinor = order.OrderAmount;
                     authoritativeCapturedMinor = order.CapturedAmount;
+                    fraudStatus = order.FraudStatus;
+
+                    if (trustedInvoiceId.HasValue &&
+                        (!Guid.TryParse(order.MerchantReference1, out var orderInvoiceId) || orderInvoiceId != trustedInvoiceId))
+                    {
+                        logger.LogWarning("Rejecting Kustom {Event} callback: order {OrderId} belongs to another invoice.", effectiveEvent, orderId);
+                        return WebhookProcessingResult.Failure("Kustom order does not match the invoice the callback was issued for.");
+                    }
 
                     if (!string.IsNullOrWhiteSpace(order.Currency))
                     {
@@ -808,14 +870,11 @@ public class KustomPaymentProvider(
                     {
                         invoiceId = fetchedInv;
                     }
-
-                    var upperAuthStatus = (order.Status ?? string.Empty).Trim().ToUpperInvariant();
-                    if (upperAuthStatus is "AUTHORIZED" or "CHECKOUT_COMPLETE")
-                    {
-                        await AcknowledgeOrderAsync(config, orderId, cancellationToken);
-                    }
                 }
-                else if (eventType == WebhookEventType.PaymentCompleted)
+                // Without the invoice, a refund that comes before its payment is on record would be lost
+                else if (eventType == WebhookEventType.PaymentCompleted ||
+                         endsPayment ||
+                         (eventType == WebhookEventType.RefundCompleted && !invoiceId.HasValue && !isSimulatedTestWebhook))
                 {
                     logger.LogWarning(
                         "Failing closed on Kustom {Event} webhook for order {OrderId}: authoritative order lookup failed ({Error}).",
@@ -829,6 +888,23 @@ public class KustomPaymentProvider(
 
             var resolvedCurrency = currency ?? "SEK";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // "Nothing is left to capture or refund": https://docs.kustom.co/basics/order-lifecycle.md
+            if (upperOrderStatus == "CLOSED")
+            {
+                upperOrderStatus = authoritativeCapturedMinor > 0 ? "CAPTURED" : "CANCELLED";
+            }
+
+            // Webhooks can be late, so the order says whether the payment has really ended
+            if (endsPayment && upperOrderStatus.Length > 0)
+            {
+                eventType = upperOrderStatus switch
+                {
+                    "CAPTURED" or "PART_CAPTURED" => WebhookEventType.PaymentCompleted,
+                    "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                    _ => effectiveEvent.StartsWith("FRAUD_RISK_", StringComparison.Ordinal) ? WebhookEventType.PaymentFailed : eventType
+                };
+            }
 
             // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
             if (eventType == WebhookEventType.PaymentCompleted &&
@@ -870,13 +946,22 @@ public class KustomPaymentProvider(
                     return WebhookProcessingResult.Failure(
                         $"Kustom order status '{upperOrderStatus}' does not confirm payment completion.");
                 }
+                else if (upperOrderStatus == "AUTHORIZED" && string.Equals(fraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
+                {
+                    eventType = WebhookEventType.PaymentFailed;
+                }
+                else if (upperOrderStatus == "AUTHORIZED" && string.Equals(fraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Kustom calls the notification URL once its review ends
+                    eventType = WebhookEventType.Unknown;
+                }
             }
 
             var isCaptured = upperOrderStatus is "CAPTURED" or "PART_CAPTURED" ||
                              (string.IsNullOrEmpty(upperOrderStatus) && effectiveEvent == "ORDER_CAPTURED");
 
             decimal? amount = null;
-            var refundId = root.TryGetProperty("refund_id", out var rid) ? rid.GetString() : null;
+            var refundId = details.TryGetProperty("refund_id", out var rid) ? rid.GetString() : null;
             if (eventType == WebhookEventType.RefundCompleted)
             {
                 if (root.TryGetProperty("refunded_amount", out var refAmtEl) && refAmtEl.TryGetInt64(out var refMinor))
@@ -890,6 +975,19 @@ public class KustomPaymentProvider(
                 {
                     amount = currencyService.FromMinorUnits(nestedRefMinor, resolvedCurrency);
                 }
+                else if (effectiveEvent == "REFUND.CREATED" && !isSimulatedTestWebhook)
+                {
+                    // Portal webhooks only carry identifiers, so the amount has to be fetched
+                    var fetchedRefundMinor = currency != null && _config is { } refundConfig && !string.IsNullOrWhiteSpace(refundId)
+                        ? await FetchRefundedAmountAsync(refundConfig, orderId, refundId, cancellationToken)
+                        : null;
+                    if (fetchedRefundMinor is not > 0L)
+                    {
+                        return WebhookProcessingResult.Failure("Kustom refund amount could not be retrieved.");
+                    }
+
+                    amount = currencyService.FromMinorUnits(fetchedRefundMinor.Value, resolvedCurrency);
+                }
             }
             else
             {
@@ -902,9 +1000,16 @@ public class KustomPaymentProvider(
                 }
             }
 
+            var isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && isCaptured && authoritativeCapturedMinor > 0;
+            var hostedPageEventId = isHostedPageCallback && root.TryGetProperty("event_id", out var eventIdEl)
+                ? eventIdEl.GetString()
+                : null;
             var eventId = TryGetHeader(headers, "webhook-id", out var whId)
                 ? whId.Trim()
-                : (!string.IsNullOrWhiteSpace(refundId)
+                : hostedPageEventId ??
+                  (effectiveEvent == OrderStatusCallback
+                    ? $"{orderId}:{effectiveEvent}:{upperOrderStatus}:{fraudStatus}{(isCapturedTotal ? $":{authoritativeCapturedMinor}" : null)}"
+                    : !string.IsNullOrWhiteSpace(refundId)
                     ? $"{orderId}:{effectiveEvent}:{refundId}"
                     : $"{orderId}:{effectiveEvent}");
 
@@ -916,11 +1021,16 @@ public class KustomPaymentProvider(
                 TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
                     ? refundId
                     : orderId,
-                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? orderId : null,
+                // Also ends an authorization that is on record, unless only an attempt failed
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ||
+                                        (eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled && upperOrderStatus.Length > 0)
+                    ? orderId
+                    : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = resolvedCurrency,
-                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured
+                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1079,8 +1189,8 @@ public class KustomPaymentProvider(
                 lines.Add(new
                 {
                     type = NormalizeOrderLineType(line.Type),
-                    reference = string.IsNullOrWhiteSpace(line.Sku) ? invoiceRef : line.Sku.Trim(),
-                    name,
+                    reference = string.IsNullOrWhiteSpace(line.Sku) ? invoiceRef : Truncate(line.Sku.Trim(), 255),
+                    name = Truncate(name, 255),
                     quantity = effectiveQty,
                     unit_price = unitPrice,
                     tax_rate = taxRateBps,
@@ -1100,8 +1210,18 @@ public class KustomPaymentProvider(
             : 0L;
         var netMinor = totalMinorAmount - orderTaxMinor;
         var effectiveTaxRateBps = orderTaxMinor > 0 && netMinor > 0
-            ? (int)Math.Round((decimal)orderTaxMinor / netMinor * 10000m, MidpointRounding.AwayFromZero)
+            ? (int)Math.Min(10000m, Math.Round((decimal)orderTaxMinor / netMinor * 10000m, MidpointRounding.AwayFromZero))
             : 0;
+
+        // Kustom rejects a line whose tax is more than 1 minor unit away from its rate, which rounding a blended rate
+        // to two decimals can cause on large totals.
+        var taxAtRate = (long)Math.Round(
+            totalMinorAmount - (totalMinorAmount * 10000m / (10000m + effectiveTaxRateBps)),
+            MidpointRounding.AwayFromZero);
+        if (Math.Abs(taxAtRate - orderTaxMinor) > 1)
+        {
+            orderTaxMinor = taxAtRate;
+        }
 
         return
         (
@@ -1110,7 +1230,7 @@ public class KustomPaymentProvider(
                 {
                     type = "physical",
                     reference = invoiceRef,
-                    name = request.Description ?? $"Invoice {invoiceRef}",
+                    name = Truncate(request.Description ?? $"Invoice {invoiceRef}", 255),
                     quantity = 1,
                     unit_price = totalMinorAmount,
                     tax_rate = effectiveTaxRateBps,
@@ -1122,15 +1242,61 @@ public class KustomPaymentProvider(
         );
     }
 
-    private async Task<KustomOrderDetails> FetchOrderManagementDetailsAsync(
+    private Task<KustomOrderDetails> FetchOrderManagementDetailsAsync(
         KustomConfig config,
+        string orderId,
+        CancellationToken ct) =>
+        FetchOrderDetailsAsync(config, "ordermanagement/v1/orders", orderId, ct);
+
+    /// <summary>
+    /// Fetches an order the shopper may have placed moments ago. Kustom queues completed orders into Order Management,
+    /// so a 404 there can also mean "not copied yet": the Checkout order says which it is.
+    /// </summary>
+    private async Task<KustomOrderDetails> FetchPlacedOrderAsync(
+        KustomConfig config,
+        string orderId,
+        CancellationToken ct)
+    {
+        var order = await FetchOrderManagementDetailsAsync(config, orderId, ct);
+        return order.StatusCode == HttpStatusCode.NotFound
+            ? await FetchOrderDetailsAsync(config, "checkout/v3/orders", orderId, ct)
+            : order;
+    }
+
+    private async Task<long?> FetchRefundedAmountAsync(
+        KustomConfig config,
+        string orderId,
+        string refundId,
+        CancellationToken ct)
+    {
+        using var response = await SendAsync(
+            config,
+            HttpMethod.Get,
+            $"ordermanagement/v1/orders/{Uri.EscapeDataString(orderId)}/refunds/{Uri.EscapeDataString(refundId)}",
+            payload: null,
+            idempotencyKey: null,
+            ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("refunded_amount", out var amountEl) && amountEl.TryGetInt64(out var minor)
+            ? minor
+            : null;
+    }
+
+    private async Task<KustomOrderDetails> FetchOrderDetailsAsync(
+        KustomConfig config,
+        string resourcePath,
         string orderId,
         CancellationToken ct)
     {
         using var response = await SendAsync(
             config,
             HttpMethod.Get,
-            $"ordermanagement/v1/orders/{Uri.EscapeDataString(orderId)}",
+            $"{resourcePath}/{Uri.EscapeDataString(orderId)}",
             payload: null,
             idempotencyKey: null,
             ct);
@@ -1152,7 +1318,8 @@ public class KustomPaymentProvider(
                 CapturedAmount: null,
                 RemainingAuthorizedAmount: null,
                 RefundedAmount: null,
-                ErrorMessage: $"Kustom order lookup failed ({(int)response.StatusCode}).");
+                ErrorMessage: $"Kustom order lookup failed ({(int)response.StatusCode}).",
+                StatusCode: response.StatusCode);
         }
 
         using var doc = JsonDocument.Parse(text);
@@ -1160,6 +1327,7 @@ public class KustomPaymentProvider(
         var status = root.TryGetProperty("status", out var s) ? s.GetString()?.Trim() : null;
         var currency = root.TryGetProperty("purchase_currency", out var cur) ? cur.GetString()?.Trim() : null;
         var merchantRef = root.TryGetProperty("merchant_reference1", out var refEl) ? refEl.GetString()?.Trim() : null;
+        var fraudStatus = root.TryGetProperty("fraud_status", out var fraudEl) ? fraudEl.GetString()?.Trim() : null;
 
         long? orderAmount = root.TryGetProperty("order_amount", out var oa) && oa.TryGetInt64(out var oaVal) ? oaVal : null;
         long? capturedAmount = root.TryGetProperty("captured_amount", out var ca) && ca.TryGetInt64(out var caVal) ? caVal : null;
@@ -1175,7 +1343,8 @@ public class KustomPaymentProvider(
             CapturedAmount: capturedAmount,
             RemainingAuthorizedAmount: remainingAuth,
             RefundedAmount: refundedAmount,
-            ErrorMessage: null);
+            ErrorMessage: null,
+            FraudStatus: fraudStatus);
     }
 
     private async Task AcknowledgeOrderAsync(
@@ -1335,17 +1504,56 @@ public class KustomPaymentProvider(
         _ => "physical"
     };
 
-    private static string BuildPushUrl(string webhookUrl, string invoiceRef, string webhookSecret)
+    private static string BuildCallbackUrl(string webhookUrl, string invoiceRef, KustomConfig config)
     {
-        var pushUrl = AppendQueryParam(webhookUrl, "kustom_order_id", "{checkout.order.id}", encodeValue: false);
-        if (!string.IsNullOrWhiteSpace(webhookSecret))
+        var url = AppendQueryParam(webhookUrl, "invoice", invoiceRef, encodeValue: true);
+        return AppendQueryParam(url, "token", ComputeHmacSha256Hex(invoiceRef, config.BasicAuth), encodeValue: true);
+    }
+
+    /// <summary>
+    /// Returns the invoice a callback URL was issued for, or null when the URL carries no valid token.
+    /// Kustom doesn't sign these callbacks, so the token is what proves where they came from.
+    /// </summary>
+    private Guid? GetTrustedCallbackInvoiceId(IDictionary<string, string> headers)
+    {
+        if (_config is not { } config ||
+            GetCallbackQueryValue(headers, "invoice") is not { } invoiceRef ||
+            GetCallbackQueryValue(headers, "token") is not { } token ||
+            !FixedTimeEqualsExact(ComputeHmacSha256Hex(invoiceRef, config.BasicAuth), token))
         {
-            var token = ComputeHmacSha256Hex(invoiceRef, webhookSecret);
-            pushUrl = AppendQueryParam(pushUrl, "token", token, encodeValue: true);
+            return null;
         }
 
-        return pushUrl;
+        return Guid.TryParse(invoiceRef, out var invoiceId) ? invoiceId : null;
     }
+
+    private static string? GetCallbackQueryValue(IDictionary<string, string> headers, string name)
+    {
+        if (!TryGetHeader(headers, RequestUriHeader, out var requestUri))
+        {
+            return null;
+        }
+
+        var queryIndex = requestUri.IndexOf('?');
+        if (queryIndex < 0)
+        {
+            return null;
+        }
+
+        foreach (var pair in requestUri[(queryIndex + 1)..].Split('&'))
+        {
+            var separator = pair.IndexOf('=');
+            if (separator > 0 && string.Equals(pair[..separator], name, StringComparison.Ordinal))
+            {
+                return Uri.UnescapeDataString(pair[(separator + 1)..]);
+            }
+        }
+
+        return null;
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
 
     private string BuildReturnUrl(string url, Guid invoiceId)
     {
@@ -1462,5 +1670,7 @@ public class KustomPaymentProvider(
         long? CapturedAmount,
         long? RemainingAuthorizedAmount,
         long? RefundedAmount,
-        string? ErrorMessage);
+        string? ErrorMessage,
+        string? FraudStatus = null,
+        HttpStatusCode? StatusCode = null);
 }

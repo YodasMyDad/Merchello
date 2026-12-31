@@ -103,6 +103,22 @@ const entityPermissionDefinitions: Array<{
     label: "#merchelloPermissions_discountsWriteLabel",
     description: "#merchelloPermissions_discountsWriteDescription",
   },
+  {
+    alias: "Merchello.EntityUserPermission.GiftCards.Manage",
+    name: "Merchello Manage Gift Cards Permission",
+    verb: MERCHELLO_PERMISSIONS.giftCardsManage,
+    group: "merchelloDiscounts",
+    label: "#merchelloPermissions_giftCardsManageLabel",
+    description: "#merchelloPermissions_giftCardsManageDescription",
+  },
+  {
+    alias: "Merchello.EntityUserPermission.GiftCards.ViewCodes",
+    name: "Merchello Reveal Gift Card Codes Permission",
+    verb: MERCHELLO_PERMISSIONS.giftCardsViewCodes,
+    group: "merchelloDiscounts",
+    label: "#merchelloPermissions_giftCardsViewCodesLabel",
+    description: "#merchelloPermissions_giftCardsViewCodesDescription",
+  },
 
   // Customers & Privacy
   {

@@ -110,8 +110,24 @@ public class ShippingOptionsApiController(
             Id = cost.Id,
             CountryCode = cost.CountryCode,
             RegionCode = cost.RegionCode,
-            Cost = cost.Cost
+            Cost = cost.Cost,
+            RegionDisplay = Core.Shipping.Services.ShippingOptionService.FormatRegion(cost.CountryCode, cost.RegionCode)
         });
+    }
+
+    /// <summary>
+    /// Add or bulk-update shipping costs for multiple destinations in a single atomic operation
+    /// </summary>
+    [HttpPost("shipping-options/{optionId:guid}/costs/batch")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<BatchShippingCostsResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BatchUpsertCosts(Guid optionId, [FromBody] BatchShippingCostsDto dto, CancellationToken ct)
+    {
+        var result = await service.BatchUpsertCostsAsync(optionId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
     }
 
     /// <summary>
@@ -133,7 +149,8 @@ public class ShippingOptionsApiController(
             Id = cost.Id,
             CountryCode = cost.CountryCode,
             RegionCode = cost.RegionCode,
-            Cost = cost.Cost
+            Cost = cost.Cost,
+            RegionDisplay = Core.Shipping.Services.ShippingOptionService.FormatRegion(cost.CountryCode, cost.RegionCode)
         });
     }
 
@@ -176,7 +193,9 @@ public class ShippingOptionsApiController(
             RegionCode = tier.RegionCode,
             MinWeightKg = tier.MinWeightKg,
             MaxWeightKg = tier.MaxWeightKg,
-            Surcharge = tier.Surcharge
+            Surcharge = tier.Surcharge,
+            WeightRangeDisplay = Core.Shipping.Services.ShippingOptionService.FormatWeightRange(tier.MinWeightKg, tier.MaxWeightKg),
+            RegionDisplay = Core.Shipping.Services.ShippingOptionService.FormatRegion(tier.CountryCode, tier.RegionCode)
         });
     }
 
@@ -201,7 +220,9 @@ public class ShippingOptionsApiController(
             RegionCode = tier.RegionCode,
             MinWeightKg = tier.MinWeightKg,
             MaxWeightKg = tier.MaxWeightKg,
-            Surcharge = tier.Surcharge
+            Surcharge = tier.Surcharge,
+            WeightRangeDisplay = Core.Shipping.Services.ShippingOptionService.FormatWeightRange(tier.MinWeightKg, tier.MaxWeightKg),
+            RegionDisplay = Core.Shipping.Services.ShippingOptionService.FormatRegion(tier.CountryCode, tier.RegionCode)
         });
     }
 

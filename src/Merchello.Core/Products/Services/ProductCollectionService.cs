@@ -14,6 +14,7 @@ using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -594,8 +595,18 @@ public class ProductCollectionService(
     /// <summary>
     /// Gets all product collections with product counts and merchandising metadata.
     /// </summary>
-    public async Task<List<ProductCollectionDto>> GetProductCollectionsWithCounts(CancellationToken cancellationToken = default)
+    public Task<List<ProductCollectionDto>> GetProductCollectionsWithCounts(CancellationToken cancellationToken = default) =>
+        LoadProductCollectionsWithCountsAsync(shopCounts: false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<List<ProductCollectionDto>> GetProductCollectionsWithShopCountsAsync(CancellationToken cancellationToken = default) =>
+        LoadProductCollectionsWithCountsAsync(shopCounts: true, cancellationToken);
+
+    private async Task<List<ProductCollectionDto>> LoadProductCollectionsWithCountsAsync(
+        bool shopCounts,
+        CancellationToken cancellationToken)
     {
+        var nowUtc = DateTime.UtcNow;
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(
             multiStoreService,
             cancellationToken);
@@ -620,7 +631,13 @@ public class ProductCollectionService(
                         pc.RuleMatchMode,
                         pc.Rules,
                         pc.LastEvaluatedAtUtc,
-                        ProductCount = pc.ProductRootCollections.Count
+                        ProductCount = shopCounts
+                            ? pc.ProductRootCollections.Count(prc =>
+                                prc.ProductRoot.Status == ProductStatus.Active &&
+                                (prc.ProductRoot.PublishAtUtc == null || prc.ProductRoot.PublishAtUtc <= nowUtc) &&
+                                (prc.ProductRoot.UnpublishAtUtc == null || prc.ProductRoot.UnpublishAtUtc > nowUtc) &&
+                                prc.ProductRoot.Products.Any(p => p.Default && p.AvailableForPurchase && p.CanPurchase))
+                            : pc.ProductRootCollections.Count
                     })
                     .ToListAsync(cancellationToken);
             }
@@ -643,7 +660,14 @@ public class ProductCollectionService(
                     pc.LastEvaluatedAtUtc,
                     ProductCount = allowedList.Count == 0
                         ? 0
-                        : pc.ProductRootCollections.Count(prc => allowedList.Contains(prc.ProductRootId))
+                        : shopCounts
+                            ? pc.ProductRootCollections.Count(prc =>
+                                allowedList.Contains(prc.ProductRootId) &&
+                                prc.ProductRoot.Status == ProductStatus.Active &&
+                                (prc.ProductRoot.PublishAtUtc == null || prc.ProductRoot.PublishAtUtc <= nowUtc) &&
+                                (prc.ProductRoot.UnpublishAtUtc == null || prc.ProductRoot.UnpublishAtUtc > nowUtc) &&
+                                prc.ProductRoot.Products.Any(p => p.Default && p.AvailableForPurchase && p.CanPurchase))
+                            : pc.ProductRootCollections.Count(prc => allowedList.Contains(prc.ProductRootId))
                 })
                 .ToListAsync(cancellationToken);
         });
@@ -1098,7 +1122,7 @@ public class ProductCollectionService(
         };
 
         var totalItems = ordered.Count;
-        var skip = (page - 1) * pageSize;
+        var skip = PagingHelper.GetSkip(page, pageSize);
         var pageSlice = skip < totalItems
             ? ordered.GetRange(skip, Math.Min(pageSize, totalItems - skip))
             : [];

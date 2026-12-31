@@ -69,27 +69,10 @@ public class MerchelloMigrationReadinessMiddleware
             path,
             _waitTimeout.TotalSeconds);
 
-        if (!context.Response.HasStarted)
-        {
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            context.Response.Headers["Retry-After"] = "5";
-            context.Response.Headers["Cache-Control"] = "no-store";
-
-            if (IsApiRequest(context, path))
-            {
-                context.Response.ContentType = "application/json";
-                await context.Response.WriteAsync(
-                    """{"error":"Store startup migrations are still running. Please retry shortly."}""",
-                    context.RequestAborted);
-            }
-            else
-            {
-                context.Response.ContentType = "text/plain; charset=utf-8";
-                await context.Response.WriteAsync(
-                    "Store is starting up. Please retry in a moment.",
-                    context.RequestAborted);
-            }
-        }
+        await ServiceUnavailableResponse.WriteAsync(
+            context,
+            "Store startup migrations are still running. Please retry shortly.",
+            "Store is starting up. Please retry in a moment.");
     }
 
     private static bool ShouldBypass(string path)
@@ -102,33 +85,6 @@ public class MerchelloMigrationReadinessMiddleware
         return path.StartsWith("/install", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/umbraco/install", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/umbraco/management/api/v1/install", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/App_Plugins/", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".woff", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsApiRequest(HttpContext context, string path)
-    {
-        if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/umbraco/api/", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/umbraco/merchello/", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/merchello/mcp", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var accept = context.Request.Headers.Accept.ToString();
-        return accept.Contains("application/json", StringComparison.OrdinalIgnoreCase);
+            || StaticFileRequest.IsStaticFilePath(path);
     }
 }

@@ -105,7 +105,8 @@ public abstract class ShippingProviderBase : IShippingProvider
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -156,7 +157,8 @@ public abstract class ShippingProviderBase : IShippingProvider
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Markets.Models;
 
@@ -10,6 +11,35 @@ namespace Merchello.Core.Checkout.Services;
 /// </summary>
 internal static class BasketPricingContextHelper
 {
+    /// <summary>
+    /// Call before the first line of a basket gets its own tax basis, or before the basket moves to another market.
+    /// Lines priced earlier, without a record, then keep the meaning they had.
+    /// </summary>
+    public static void KeepTaxBasisOfPricedLines(Basket basket, bool storePricesIncludeTax)
+    {
+        if (basket.LineItems.HasOwnTaxBasis())
+        {
+            return;
+        }
+
+        var pricesIncludeTax = basket.ReadPricesIncludeTaxOverride() ??
+                               (basket.MarketId.HasValue ? basket.PricesIncludeTax : storePricesIncludeTax);
+        foreach (var lineItem in basket.LineItems.Where(li => li.LineItemType is LineItemType.Product or LineItemType.Addon))
+        {
+            lineItem.SetPricesIncludeTax(pricesIncludeTax);
+        }
+    }
+
+    /// <summary>
+    /// Clears the basket's market so prices can be resolved again for another country.
+    /// </summary>
+    public static void ClearMarket(Basket basket, bool storePricesIncludeTax)
+    {
+        KeepTaxBasisOfPricedLines(basket, storePricesIncludeTax);
+        basket.MarketId = null;
+        basket.PricesIncludeTax = storePricesIncludeTax;
+    }
+
     public static void ApplyDeterministicBasketContext(
         Basket basket,
         IReadOnlyCollection<ResolvedProductPrice> resolvedItems,

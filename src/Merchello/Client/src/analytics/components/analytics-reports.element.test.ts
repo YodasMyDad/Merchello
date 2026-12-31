@@ -292,7 +292,7 @@ describe("analytics child report components", () => {
       data: {
         currencyCode: "USD", startDate: "2026-11-01", endDate: "2026-11-30",
         totalCaptured: 100, totalAuthorizedPending: 0, totalRefunded: 0, totalChargedBack: 0,
-        totalOpenDisputes: 25, totalNetCollected: 100, totalExpectedStoreAmount: 100,
+        totalOpenDisputes: 25, totalNetCollected: 100, totalGiftCardsRedeemed: 40, totalExpectedStoreAmount: 100,
         totalGrossSettledAmount: 100, totalSettledAmount: 96.8, totalProviderFeesAmount: 3.2,
         totalRealizedFxVariance: 0, totalTransactions: 1, settledTransactionCount: 1,
         availableProviders: [{ value: "stripe", label: "stripe" }],
@@ -325,6 +325,7 @@ describe("analytics child report components", () => {
     expect(payEl.shadowRoot?.textContent).toContain("Provider fees");
     expect(payEl.shadowRoot?.textContent).toContain("Open disputes");
     expect(payEl.shadowRoot?.textContent).toContain("$3.20");
+    expect(payEl.shadowRoot?.textContent).toMatch(/Gift cards redeemed:\s*\$40\.00/);
     expect(payEl.shadowRoot?.querySelector(".totals-row")).not.toBeNull();
 
     payEl.remove();

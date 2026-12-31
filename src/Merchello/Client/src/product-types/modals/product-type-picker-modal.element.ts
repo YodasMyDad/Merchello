@@ -1,6 +1,7 @@
 import { html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type {
   UmbTableColumn,
   UmbTableConfig,
@@ -215,6 +216,7 @@ export class MerchelloProductTypePickerModalElement extends UmbModalBaseElement<
         <div id="main">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloProductTypes_searchLabel", "Search product types")}
               placeholder=${localizeTerm(this, "merchelloProductTypes_searchPlaceholder", "Search by name or alias")}

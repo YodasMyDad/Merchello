@@ -37,6 +37,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
     public async Task SessionAmounts_UseDisplayCurrencyMultiplyConversion()
     {
         _fixture.SetExchangeRate("USD", "EUR", 2m);
+        _fixture.SetExchangeRate("EUR", "USD", 0.5m);
         var product = await CreateShippableProductAsync(10m);
 
         var response = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
@@ -95,7 +96,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
             {
                 FirstName = "Fx",
                 LastName = "Buyer",
-                Email = "fx-checkout@example.com"
+                Email = "fx-checkout@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = new UcpFulfillmentRequestDto
             {
@@ -168,14 +170,14 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
                     new UcpPaymentInstrumentDto
                     {
                         Id = "instr_1",
-                        HandlerId = "manual:manual",
+                        HandlerId = "manual:purchaseorder",
                         Type = "form",
                         Credential = new UcpPaymentCredentialDto
                         {
                             Type = "form",
                             AdditionalProperties = new Dictionary<string, JsonElement>
                             {
-                                ["reference"] = JsonSerializer.SerializeToElement("FX-REF-001")
+                                ["purchaseOrderNumber"] = JsonSerializer.SerializeToElement("FX-REF-001")
                             }
                         }
                     }
@@ -214,8 +216,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
         [
             new PaymentMethodDefinition
             {
-                Alias = "manual",
-                DisplayName = "Manual Payment",
+                Alias = "purchaseorder",
+                DisplayName = "Purchase Order",
                 IntegrationType = PaymentIntegrationType.DirectForm,
                 MethodType = PaymentMethodTypes.Manual
             }
@@ -254,8 +256,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
                 new PaymentMethodDto
                 {
                     ProviderAlias = "manual",
-                    MethodAlias = "manual",
-                    DisplayName = "Manual Payment",
+                    MethodAlias = "purchaseorder",
+                    DisplayName = "Purchase Order",
                     IntegrationType = PaymentIntegrationType.DirectForm,
                     MethodType = PaymentMethodTypes.Manual,
                     ShowInCheckout = true

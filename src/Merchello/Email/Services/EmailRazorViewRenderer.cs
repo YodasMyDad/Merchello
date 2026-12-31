@@ -51,15 +51,8 @@ public class EmailRazorViewRenderer(
         var httpContext = CreateIsolatedHttpContext();
         if (httpContext.RequestServices.GetService<IMerchelloStoreSettingsService>() is { } storeSettingsService)
         {
-            try
-            {
-                httpContext.Items[MjmlHelper.RuntimeSettingsItemKey] =
-                    await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogDebug(ex, "Failed to preload DB-backed store runtime settings for email Razor rendering.");
-            }
+            httpContext.Items[MjmlHelper.RuntimeSettingsItemKey] =
+                await storeSettingsService.GetRuntimeSettingsAsync(ct);
         }
 
         var razorViewEngine = httpContext.RequestServices.GetRequiredService<IRazorViewEngine>();

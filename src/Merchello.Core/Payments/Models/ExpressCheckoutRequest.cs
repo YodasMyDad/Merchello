@@ -41,4 +41,10 @@ public class ExpressCheckoutRequest
     /// Optional provider-specific data from the SDK callback.
     /// </summary>
     public Dictionary<string, string>? ProviderData { get; set; }
+
+    /// <summary>
+    /// Set by the provider when the gateway did not accept the idempotency key, so it cannot recognise a repeated request.
+    /// Staff then get a note on the order.
+    /// </summary>
+    internal bool WasSentWithoutKey { get; set; }
 }

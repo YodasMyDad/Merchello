@@ -11,11 +11,14 @@ using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +51,7 @@ public class SettingsApiController(
     IAuditTrailService? auditTrailService = null,
     IAuditChangeDetector? auditChangeDetector = null) : MerchelloApiControllerBase
 {
+    private const int MaxReplaceAttempts = 3;
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
 
@@ -190,13 +194,16 @@ public class SettingsApiController(
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStoreConfiguration(CancellationToken ct)
     {
-        var configuration = await storeSettingsService.GetStoreConfigurationAsync(ct);
-        return Ok(configuration);
+        return Ok(await storeSettingsService.GetStoreConfigurationAsync(ct));
     }
 
     /// <summary>
-    /// Saves the DB-backed full store configuration payload for the root settings workspace.
+    /// Replaces the whole store configuration. To change some settings and leave the others alone, use the PATCH action.
     /// </summary>
+    /// <remarks>
+    /// Send the <c>version</c> of the loaded settings to be refused with 409 when they changed in the meantime. Without
+    /// it, the settings are replaced even if that undoes a change made by somebody else.
+    /// </remarks>
     [HttpPut("settings/store-configuration")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
@@ -206,6 +213,99 @@ public class SettingsApiController(
     public async Task<IActionResult> SaveStoreConfiguration(
         [FromBody] StoreConfigurationDto configuration,
         CancellationToken ct)
+    {
+        if (RefuseOtherStore(configuration?.StoreKey) is { } refused)
+        {
+            return refused;
+        }
+
+        if (configuration == null)
+        {
+            return CrudErrors(await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct)) ?? BadRequest();
+        }
+
+        var loadedVersion = configuration.Version;
+        for (var attempt = 1; ; attempt++)
+        {
+            var existing = await storeSettingsService.GetStoreConfigurationAsync(ct);
+            if (ChangesAdministratorSettings(existing, configuration) && !IsAdministrator())
+            {
+                return Forbid();
+            }
+
+            // The save must replace exactly the settings that were checked above
+            configuration.Version = loadedVersion ?? existing?.Version;
+            var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration, ct);
+            if (IsConflict(result))
+            {
+                if (loadedVersion == null && existing?.Version != null && attempt < MaxReplaceAttempts)
+                {
+                    continue;
+                }
+
+                return Conflict(new { errors = GetErrors(result) });
+            }
+
+            if (CrudErrors(result) is { } error)
+            {
+                return error;
+            }
+
+            await AuditConfigurationChangeAsync(existing, result.ResultObject, ct);
+            return Ok(result.ResultObject);
+        }
+    }
+
+    /// <summary>
+    /// Changes the given store settings and leaves all others alone.
+    /// </summary>
+    /// <remarks>
+    /// When a setting no longer has its <c>expectedValue</c>, nothing is saved. The answer is then 409, with the current
+    /// values in <c>settingConflicts</c>.
+    /// </remarks>
+    [HttpPatch("settings/store-configuration")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ChangeStoreConfiguration(
+        [FromBody] ChangeStoreConfigurationDto request,
+        CancellationToken ct)
+    {
+        if (RefuseOtherStore(request?.StoreKey) is { } refused)
+        {
+            return refused;
+        }
+
+        var result = await storeSettingsService.ChangeStoreConfigurationAsync(new ChangeStoreConfigurationParameters
+        {
+            StoreKey = request?.StoreKey,
+            Changes = request?.Changes ?? [],
+            CanChangeAdministratorSettings = IsAdministrator()
+        }, ct);
+
+        if (result.Messages.OfType<AdministratorRequiredMessage>().Any())
+        {
+            return Forbid();
+        }
+
+        var settingConflicts = result.Messages.OfType<StoreSettingConflictMessage>().Select(m => m.Conflict).ToList();
+        if (settingConflicts.Count > 0 || IsConflict(result))
+        {
+            return Conflict(new { errors = GetErrors(result), settingConflicts });
+        }
+
+        if (CrudErrors(result) is { } error)
+        {
+            return error;
+        }
+
+        await AuditConfigurationChangeAsync(result.ResultObject!.Previous, result.ResultObject.Current, ct);
+        return Ok(result.ResultObject.Current);
+    }
+
+    private IActionResult? RefuseOtherStore(string? requestedStoreKey)
     {
         if (storeContext is { IsAllStoresScope: true })
         {
@@ -218,91 +318,70 @@ public class SettingsApiController(
             });
         }
 
-        if (storeContext != null &&
-            configuration != null &&
-            !string.IsNullOrWhiteSpace(configuration.StoreKey))
+        if (storeContext == null || string.IsNullOrWhiteSpace(requestedStoreKey))
         {
-            var activeStoreKey = string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
-                ? "default"
-                : storeContext.CurrentStoreKey.Trim().ToLowerInvariant();
-            var requestedStoreKey = configuration.StoreKey.Trim().ToLowerInvariant();
-            if (!string.Equals(requestedStoreKey, activeStoreKey, StringComparison.OrdinalIgnoreCase))
+            return null;
+        }
+
+        var activeStoreKey = string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+            ? "default"
+            : storeContext.CurrentStoreKey.Trim().ToLowerInvariant();
+        var requested = requestedStoreKey.Trim().ToLowerInvariant();
+        return string.Equals(requested, activeStoreKey, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : Conflict(new
             {
-                return Conflict(new
+                errors = new[]
                 {
-                    errors = new[]
-                    {
-                        $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{activeStoreKey}'. Reload settings and try again."
-                    }
-                });
-            }
-        }
+                    $"Store configuration conflict: payload targets store '{requested}', but active store is '{activeStoreKey}'. Reload settings and try again."
+                }
+            });
+    }
 
-        StoreConfigurationDto? existingConfigBeforeSave = null;
-        if (configuration != null)
-        {
-            existingConfigBeforeSave = await storeSettingsService.GetStoreConfigurationAsync(ct);
-        }
+    /// <summary>
+    /// The checkout script runs on payment pages, and the MCP settings open the store to AI clients. Both need an
+    /// Umbraco administrator, never an API key.
+    /// </summary>
+    private static bool ChangesAdministratorSettings(StoreConfigurationDto? existing, StoreConfigurationDto requested)
+    {
+        var changesScript = requested.Checkout != null &&
+            !string.Equals(
+                (existing?.Checkout?.CustomScriptUrl ?? string.Empty).Trim(),
+                (requested.Checkout.CustomScriptUrl ?? string.Empty).Trim(),
+                StringComparison.Ordinal);
+        return changesScript ||
+            (requested.Mcp != null && HasMcpConfigurationChanged(existing?.Mcp, requested.Mcp));
+    }
 
-        // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
-        if (configuration?.Checkout != null)
-        {
-            var existingScriptUrl = (existingConfigBeforeSave?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
-            var requestedScriptUrl = (configuration.Checkout.CustomScriptUrl ?? string.Empty).Trim();
-            if (!string.Equals(existingScriptUrl, requestedScriptUrl, StringComparison.Ordinal) &&
-                !GlobalResourceAuthorizationHelper.IsAdministrator(
-                    permissionEvaluator,
-                    backOfficeSecurityAccessor,
-                    authorizationHelper,
-                    User))
-            {
-                return Forbid();
-            }
-        }
+    private bool IsAdministrator() => GlobalResourceAuthorizationHelper.IsAdministrator(
+        permissionEvaluator,
+        backOfficeSecurityAccessor,
+        authorizationHelper,
+        HttpContext?.User);
 
-        // Modifying MCP server governance settings (enabling MCP, write proposals, scopes, quotas, or public base URL)
-        // requires an authenticated Umbraco Administrator session (rejects non-admins and all M2M API keys).
-        if (configuration?.Mcp != null &&
-            HasMcpConfigurationChanged(existingConfigBeforeSave?.Mcp, configuration.Mcp) &&
-            !GlobalResourceAuthorizationHelper.IsAdministrator(
-                permissionEvaluator,
-                backOfficeSecurityAccessor,
-                authorizationHelper,
-                User))
-        {
-            return Forbid();
-        }
+    private static List<string?> GetErrors<T>(CrudResult<T> result) => result.Messages
+        .Where(m => m.ResultMessageType == ResultMessageType.Error)
+        .Select(m => m.Message)
+        .ToList();
 
-        var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct);
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message)
-                .ToList();
-            if (errors.Any(e => e?.Contains("Store configuration conflict", StringComparison.OrdinalIgnoreCase) == true))
-            {
-                return Conflict(new { errors });
-            }
+    private static bool IsConflict<T>(CrudResult<T> result) =>
+        GetErrors(result).Any(e => e?.Contains("Store configuration conflict", StringComparison.OrdinalIgnoreCase) == true);
 
-            if (CrudErrors(result) is { } error)
-            {
-                return error;
-            }
-        }
-
-        var detectedChanges = DetectStoreConfigChanges(existingConfigBeforeSave, result.ResultObject);
+    private async Task AuditConfigurationChangeAsync(
+        StoreConfigurationDto? before,
+        StoreConfigurationDto? after,
+        CancellationToken ct)
+    {
+        var detectedChanges = DetectStoreConfigChanges(before, after);
         await TryAuditSettingsChangeAsync(
             fieldName: detectedChanges.Count == 1 ? detectedChanges[0].FieldName : null,
             newValue: detectedChanges.Count == 1 ? detectedChanges[0].NewValue : null,
             description: detectedChanges.Count > 0
                 ? $"Store configuration updated ({detectedChanges.Count} field{(detectedChanges.Count == 1 ? "" : "s")} changed)."
                 : "Store configuration updated.",
-            storeKey: result.ResultObject?.StoreKey,
+            storeKey: after?.StoreKey,
             changes: detectedChanges.Count > 0 ? detectedChanges : null,
             ct: ct);
-
-        return Ok(result.ResultObject);
     }
 
     private static bool HasMcpConfigurationChanged(

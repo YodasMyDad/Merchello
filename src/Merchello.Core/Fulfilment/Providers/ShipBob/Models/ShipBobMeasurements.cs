@@ -7,15 +7,15 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 /// </summary>
 public sealed record ShipBobMeasurements
 {
-    [JsonPropertyName("length")]
+    [JsonPropertyName("length_in")]
     public decimal? Length { get; init; }
 
-    [JsonPropertyName("width")]
+    [JsonPropertyName("width_in")]
     public decimal? Width { get; init; }
 
-    [JsonPropertyName("depth")]
+    [JsonPropertyName("depth_in")]
     public decimal? Depth { get; init; }
 
-    [JsonPropertyName("weight")]
+    [JsonPropertyName("total_weight_oz")]
     public decimal? Weight { get; init; }
 }

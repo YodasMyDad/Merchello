@@ -35,6 +35,7 @@ using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Tests.AI;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -124,6 +125,8 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var dataSyncMock = new Mock<IDataSyncService>(MockBehavior.Strict);
 
         var services = new ServiceCollection();
+        // AddMerchello always registers these options. The settings below take the place of the ones added here.
+        services.AddCopilotStagingPolicy(allowCopilotWriteProposals: true);
         services.AddScoped(_ => authorizer.Object);
         services.AddScoped(_ => storeContext);
         services.AddScoped(_ => multiStoreService);
@@ -399,7 +402,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var whRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whB.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whB.Id.ToString(), Quantity = "5" });
         whRes.Status.ShouldBe(ActionResultStatus.Failed);
         whRes.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
 
@@ -407,7 +410,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var prodRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodB.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodB.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = "5" });
         prodRes.Status.ShouldBe(ActionResultStatus.Failed);
         prodRes.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
 
@@ -428,7 +431,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var okRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = "5" });
         okRes.Status.ShouldBe(ActionResultStatus.Success);
     }
 

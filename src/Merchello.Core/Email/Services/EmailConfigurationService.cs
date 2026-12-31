@@ -409,13 +409,25 @@ public class EmailConfigurationService(
             }
         }
 
+        string? problem = null;
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
+            if (parameters.CheckBeforeSave != null)
+            {
+                await SqlServerRowLock.AcquireAsync<EmailConfiguration>(db, parameters.Id, ct);
+            }
+
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
                 .FirstOrDefaultAsync(x => x.Id == parameters.Id, ct);
             if (existing == null)
+            {
+                return null;
+            }
+
+            problem = parameters.CheckBeforeSave?.Invoke(existing);
+            if (problem != null)
             {
                 return null;
             }
@@ -445,6 +457,12 @@ public class EmailConfigurationService(
             return existing;
         });
         scope.Complete();
+
+        if (problem != null)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = problem });
+            return result;
+        }
 
         if (configuration == null)
         {
@@ -487,7 +505,7 @@ public class EmailConfigurationService(
                 delivery.DateCompleted = now;
                 delivery.NextRetryUtc = null;
                 delivery.ErrorMessage = "Email configuration deleted";
-                if (EmailService.IsSensitiveBodyTopic(delivery.Topic))
+                if (EmailService.HasSensitiveBody(delivery))
                 {
                     delivery.EmailBody = EmailService.RedactedBodyPlaceholder;
                 }
@@ -670,36 +688,46 @@ public class EmailConfigurationService(
         string? ctaLabel,
         string? ctaUrl,
         string? footerCopy,
-        Action<string> addError)
+        Action<string> addError) =>
+        ValidateCustomCopyFieldLimits(heading, body, ctaLabel, ctaUrl, footerCopy, (message, _) => addError(message));
+
+    /// <summary>Also says which setting an error is about, by its name in a config file.</summary>
+    internal static bool ValidateCustomCopyFieldLimits(
+        string? heading,
+        string? body,
+        string? ctaLabel,
+        string? ctaUrl,
+        string? footerCopy,
+        Action<string, string[]> addError)
     {
         var isValid = true;
         if (heading != null && heading.Length > MaxHeadingLength)
         {
-            addError($"Heading expression must be {MaxHeadingLength} characters or fewer.");
+            addError($"Heading expression must be {MaxHeadingLength} characters or fewer.", ["headingExpression"]);
             isValid = false;
         }
 
         if (body != null && body.Length > MaxBodyContentLength)
         {
-            addError($"Body content must be {MaxBodyContentLength} characters or fewer.");
+            addError($"Body content must be {MaxBodyContentLength} characters or fewer.", ["bodyContent"]);
             isValid = false;
         }
 
         if (ctaLabel != null && ctaLabel.Length > MaxCtaLabelLength)
         {
-            addError($"CTA label must be {MaxCtaLabelLength} characters or fewer.");
+            addError($"CTA label must be {MaxCtaLabelLength} characters or fewer.", ["ctaLabelExpression"]);
             isValid = false;
         }
 
         if (ctaUrl != null && ctaUrl.Length > MaxCtaUrlLength)
         {
-            addError($"CTA URL must be {MaxCtaUrlLength} characters or fewer.");
+            addError($"CTA URL must be {MaxCtaUrlLength} characters or fewer.", ["ctaUrlExpression"]);
             isValid = false;
         }
 
         if (footerCopy != null && footerCopy.Length > MaxFooterCopyLength)
         {
-            addError($"Footer copy must be {MaxFooterCopyLength} characters or fewer.");
+            addError($"Footer copy must be {MaxFooterCopyLength} characters or fewer.", ["footerCopyExpression"]);
             isValid = false;
         }
 

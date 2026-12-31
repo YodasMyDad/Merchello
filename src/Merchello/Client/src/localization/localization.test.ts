@@ -171,6 +171,11 @@ describe("Backoffice localization parity and runtime resolution", () => {
   const daFlat = flattenedPacks.find(([c]) => c === "da")![1];
   const nlFlat = flattenedPacks.find(([c]) => c === "nl")![1];
   const arFlat = flattenedPacks.find(([c]) => c === "ar")![1];
+  // Read once, before the tests: on a busy computer the disk is slow, and that is not what they check.
+  const sources = collectFiles(SRC_ROOT, (p) => p.endsWith(".ts") && !p.endsWith(".test.ts")).map((file) => ({
+    file,
+    content: fs.readFileSync(file, "utf8"),
+  }));
 
   afterEach(() => {
     setLocalizationManager(undefined);
@@ -187,7 +192,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
   });
 
   it("maintains 100% key parity, non-empty values, and placeholder parity across all 27 full languages", () => {
-    const enKeys = [...enFlat.keys()].sort();
+    const enKeys = [...enFlat.keys()];
     expect(enKeys.length).toBeGreaterThan(7000);
 
     const emptyEnKeys: string[] = [];
@@ -201,8 +206,8 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(emptyEnKeys, "en keys must be non-empty").toEqual([]);
 
     for (const [lang, flat] of flattenedPacks) {
-      const langKeys = [...flat.keys()].sort();
-      expect(langKeys, `${lang} keys must exactly match en`).toEqual(enKeys);
+      expect(enKeys.filter((key) => !flat.has(key)), `${lang} must have every key of en`).toEqual([]);
+      expect([...flat.keys()].filter((key) => !enFlat.has(key)), `${lang} must have no other keys than en`).toEqual([]);
 
       const emptyKeys: string[] = [];
       const placeholderMismatches: string[] = [];
@@ -226,7 +231,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
       // Every full language must genuinely translate the vast majority of keys
       expect(translatedCount, `${lang} must be genuinely translated`).toBeGreaterThan(Math.floor(enKeys.length * 0.9));
     }
-  }, 15_000);
+  });
 
   it("keeps en-US as a strict delta subset of en with matching placeholders", () => {
     expect(enUsFlat.size).toBeGreaterThan(0);
@@ -249,16 +254,13 @@ describe("Backoffice localization parity and runtime resolution", () => {
   });
 
   it("ensures every #key and {#key} referenced in manifest files resolves in en", () => {
-    const manifestFiles = collectFiles(
-      SRC_ROOT,
-      (p) => /manifest.*\.ts$/i.test(path.basename(p)) && !p.endsWith(".test.ts"),
-    );
+    const manifestSources = sources.filter(({ file }) => /manifest.*\.ts$/i.test(path.basename(file)));
+    expect(manifestSources.length).toBeGreaterThan(20);
 
     const missing: string[] = [];
     const tokenRegex = /(?:"|'|`|\{)#(\w+)/g;
 
-    for (const file of manifestFiles) {
-      const content = fs.readFileSync(file, "utf8");
+    for (const { file, content } of manifestSources) {
       let match: RegExpExecArray | null;
       while ((match = tokenRegex.exec(content)) !== null) {
         const key = match[1];
@@ -272,16 +274,12 @@ describe("Backoffice localization parity and runtime resolution", () => {
   });
 
   it("ensures every localizeTerm() key in source files resolves in en", () => {
-    const sourceFiles = collectFiles(
-      SRC_ROOT,
-      (p) => p.endsWith(".ts") && !p.endsWith(".test.ts"),
-    );
+    expect(sources.length).toBeGreaterThan(400);
 
     const missing: string[] = [];
     const callRegex = /localizeTerm\(\s*[^,]+,\s*["']([^"']+)["']/g;
 
-    for (const file of sourceFiles) {
-      const content = fs.readFileSync(file, "utf8");
+    for (const { file, content } of sources) {
       let match: RegExpExecArray | null;
       while ((match = callRegex.exec(content)) !== null) {
         const key = match[1];

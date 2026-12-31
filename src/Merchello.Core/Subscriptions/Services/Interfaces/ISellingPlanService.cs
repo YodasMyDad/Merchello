@@ -2,6 +2,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Services.Parameters;
 
 namespace Merchello.Core.Subscriptions.Services.Interfaces;
 
@@ -31,6 +32,14 @@ public interface ISellingPlanService
         Guid productRootId,
         List<Guid> sellingPlanGroupIds,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Adds or removes single selling plan groups of a product. Groups that are not named stay as they are.
+    /// </summary>
+    Task<CrudResult<ProductSellingPlansDto>> ChangeProductSellingPlanGroupsAsync(
+        ChangeProductSellingPlansParameters parameters,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException("This selling plan service cannot change single selling plan groups.");
 
     Task<SellingPlan?> GetActivePlanByIdAsync(Guid sellingPlanId, CancellationToken ct = default);
 

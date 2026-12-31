@@ -12,7 +12,7 @@ public class StageTaxSetupMcpTool(IMcpProposalService proposalService) : IMcpToo
     public string Name => "stage_tax_setup";
 
     public string Description =>
-        "Stages creation or updates of tax groups, regional tax rates, shipping tax overrides, and non-sensitive manual tax provider settings for human review and APPLY TAX confirmation in Backoffice.";
+        "Stages creation or updates of tax groups, regional tax rates, shipping tax overrides, and non-sensitive manual tax provider settings for human review and APPLY TAX confirmation in Backoffice. When updating, fields you leave out stay as they are and null clears a value. The reviewer sees every changed field.";
 
     public string RequiredScope => McpScopes.SetupStage;
 
@@ -21,9 +21,9 @@ public class StageTaxSetupMcpTool(IMcpProposalService proposalService) : IMcpToo
     public bool IsStageTool => true;
 
     public string InputSchemaJson =>
-        """{"type":"object","properties":{"taxGroups":{"type":"array","items":{"type":"object","required":["name","taxPercentage"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100},"rates":{"type":"array","items":{"type":"object","required":["countryCode","taxPercentage"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100}}}}}}},"shippingTaxOverrides":{"type":"array","items":{"type":"object","required":["countryCode"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"shippingTaxGroupId":{"type":"string"},"shippingTaxGroupName":{"type":"string"}}}},"manualProviderSettings":{"type":"object","properties":{"activateManualProvider":{"type":"boolean"},"isShippingTaxable":{"type":"boolean"},"shippingTaxGroupId":{"type":"string"},"shippingTaxGroupName":{"type":"string"}}}}}""";
+        """{"type":"object","properties":{"taxGroups":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","description":"Existing tax group ID. A group is also found by its name."},"name":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100,"description":"At most 4 decimals, for example 8.875."},"rates":{"type":"array","items":{"type":"object","required":["countryCode","taxPercentage"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100,"description":"At most 4 decimals, for example 8.875."}}},"description":"Rates to add or change. Rates you do not list stay as they are."}}}},"shippingTaxOverrides":{"type":"array","items":{"type":"object","required":["countryCode"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"shippingTaxGroupId":{"type":["string","null"],"description":"null means shipping to this destination is never taxed."},"shippingTaxGroupName":{"type":"string"}}}},"manualProviderSettings":{"type":"object","properties":{"activateManualProvider":{"type":"boolean"},"isShippingTaxable":{"type":"boolean"},"shippingTaxGroupId":{"type":["string","null"]},"shippingTaxGroupName":{"type":"string"}}}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

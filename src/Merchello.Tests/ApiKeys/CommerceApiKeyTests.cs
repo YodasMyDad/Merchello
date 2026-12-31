@@ -233,6 +233,9 @@ public class CommerceApiKeyTests : IAsyncLifetime
         var assignable = _apiKeyService.GetAssignablePermissions(admin);
         assignable.ShouldNotContain(p => p.Verb == MerchelloPermissions.Payments.Refund);
         assignable.ShouldContain(p => p.Verb == MerchelloPermissions.Orders.Read);
+        assignable.ShouldContain(p => p.Verb == MerchelloPermissions.GiftCards.Manage);
+        assignable.ShouldContain(p => p.Verb == MerchelloPermissions.GiftCards.ViewCodes);
+        _apiKeyService.GetAssignablePermissions(limitedUser).ShouldNotContain(p => p.Verb == MerchelloPermissions.GiftCards.ViewCodes);
     }
 
     [Fact]

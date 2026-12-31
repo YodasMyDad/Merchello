@@ -1,6 +1,6 @@
 namespace Merchello.Core.ConfigSync.Dtos;
 
-public class ConfigSyncReturnReasonDto
+public class ConfigSyncReturnReasonDto : ConfigSyncSectionDto
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;

@@ -27,7 +27,7 @@ public class DiscountFactory
 
         var discount = new Discount
         {
-            Id = GuidExtensions.NewSequentialGuid,
+            Id = parameters.RequestedId ?? GuidExtensions.NewSequentialGuid,
             Name = parameters.Name.Trim(),
             Description = parameters.Description?.Trim(),
             ShowInFeed = parameters.ShowInFeed,

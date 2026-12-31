@@ -148,4 +148,71 @@ describe("webhook subscription modal element", () => {
     expect(isValid).toBe(false);
     expect((element as any)._errors.headers).toContain("Duplicate");
   });
+
+  describe("a header with a saved value", () => {
+    function openWithSavedHeaders(): MerchelloWebhookSubscriptionModalElement {
+      const element = new MerchelloWebhookSubscriptionModalElement();
+      (element as any).data = {
+        subscription: {
+          id: "sub-1",
+          name: "ERP",
+          topic: "order.created",
+          targetUrl: "https://example.com/webhook",
+          authType: WebhookAuthType.HmacSha256,
+          hasAuthHeaderValue: false,
+          timeoutSeconds: 30,
+          isActive: true,
+          headers: { "X-Api-Key": "********", "X-Source": "********" },
+        },
+        topics: [],
+      };
+      (element as any).modalContext = { submit: vi.fn(), reject: vi.fn() };
+      document.body.appendChild(element);
+      updateWebhookSubscription.mockResolvedValue({ data: {} });
+      return element;
+    }
+
+    it("opens with an empty value and keeps the saved one", async () => {
+      const element = openWithSavedHeaders();
+      expect((element as any)._headers.map((h: { value: string }) => h.value)).toEqual(["", ""]);
+
+      await (element as any)._handleSave();
+
+      expect(updateWebhookSubscription.mock.calls[0][1].headers).toEqual({
+        "X-Api-Key": "********",
+        "X-Source": "********",
+      });
+      element.remove();
+    });
+
+    it("asks for the value when its name changes", async () => {
+      const element = openWithSavedHeaders();
+      (element as any)._handleHeaderChange(0, "key", "X-ERP-Key");
+
+      await (element as any)._handleSave();
+
+      expect(updateWebhookSubscription).not.toHaveBeenCalled();
+      expect((element as any)._errors.headers).toBe("Enter the value of header X-ERP-Key again");
+
+      (element as any)._handleHeaderChange(0, "value", "secret");
+      await (element as any)._handleSave();
+
+      expect(updateWebhookSubscription.mock.calls[0][1].headers).toEqual({
+        "X-ERP-Key": "secret",
+        "X-Source": "********",
+      });
+      element.remove();
+    });
+
+    it("does not drop the header when its name is cleared", async () => {
+      const element = openWithSavedHeaders();
+      (element as any)._handleHeaderChange(0, "key", "");
+
+      await (element as any)._handleSave();
+
+      expect(updateWebhookSubscription).not.toHaveBeenCalled();
+      expect((element as any)._errors.headers).toBeTruthy();
+      element.remove();
+    });
+  });
 });

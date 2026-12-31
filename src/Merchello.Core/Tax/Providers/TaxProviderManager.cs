@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
-using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Models;
@@ -102,18 +101,36 @@ public class TaxProviderManager(
                         continue;
                     }
 
-                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                    var (setting, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+                        settings,
+                        metadata.Alias,
+                        cacheKey,
+                        provider.GetConfigurationFieldsAsync,
+                        DecryptSettingsJson,
+                        followsGlobalSwitch: false,
+                        cancellationToken,
+                        isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
 
                     try
                     {
                         TaxProviderConfiguration? configuration = null;
-                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        if (settingsSource != null && !string.IsNullOrWhiteSpace(settingsSource.SettingsJson))
                         {
-                            var settingsJson = DecryptSettingsJson(setting.SettingsJson);
+                            var settingsJson = DecryptSettingsJson(settingsSource.SettingsJson);
                             configuration = new TaxProviderConfiguration(settingsJson);
                         }
 
                         await provider.ConfigureAsync(configuration, cancellationToken);
+
+                        if (configuration != null && setting != settingsSource)
+                        {
+                            // Callers merge this into what they save for the store, so it must not hold global secrets.
+                            configuration = new TaxProviderConfiguration(await ProviderCredentialResolver.WithoutSecretsAsync(
+                                configuration.GetAll(),
+                                provider.GetConfigurationFieldsAsync,
+                                cancellationToken));
+                        }
+
                         registeredProviders.Add(new RegisteredTaxProvider(provider, setting, configuration));
                     }
                     catch (Exception ex)
@@ -167,7 +184,7 @@ public class TaxProviderManager(
             ?? providers.FirstOrDefault(p => p.IsActive);
         if (active != null)
         {
-            return active;
+            return active.Setting is { CannotRun: true } ? null : active;
         }
 
         // Never overwrite an already-persisted active tax provider (for example, if it failed
@@ -216,7 +233,7 @@ public class TaxProviderManager(
             ?? providers.FirstOrDefault(p => p.IsActive);
         if (active != null)
         {
-            return false;
+            return active.Setting is { CannotRun: true };
         }
 
         return await HasPersistedActiveProviderSettingAsync(cacheKey, cancellationToken);
@@ -256,11 +273,12 @@ public class TaxProviderManager(
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()
@@ -270,6 +288,7 @@ public class TaxProviderManager(
                 var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
                 foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
+                    rowWriter.RecordSettingsInUse(setting);
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                 }
@@ -293,12 +312,11 @@ public class TaxProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                // Never clone global credentials into a store shadow or override row.
-                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
                             };
+                            rowWriter.UseGlobal(shadow);
                             db.ProviderConfigurations.Add(shadow);
                             scopedSettings.Add(shadow);
                         }
@@ -319,21 +337,21 @@ public class TaxProviderManager(
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        // Never clone global credentials into a store shadow or override row.
-                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     };
+                    rowWriter.UseGlobal(target);
                     db.ProviderConfigurations.Add(target);
                 }
                 else
                 {
+                    rowWriter.RecordSettingsInUse(target);
                     target.IsEnabled = true;
                     target.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -359,6 +377,21 @@ public class TaxProviderManager(
         return success;
     }
 
+    /// <inheritdoc />
+    public async Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default)
+    {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        if (string.IsNullOrWhiteSpace(alias) || !targetStoreId.HasValue)
+        {
+            return false;
+        }
+
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        await rowWriter.UseGlobalAsync<TaxProviderSetting>(efCoreScopeProvider, targetStoreId.Value, alias, cancellationToken);
+        await RefreshCacheAsync(targetStoreId, CancellationToken.None);
+        return true;
+    }
+
     public async Task<bool> SaveProviderSettingsAsync(
         string alias,
         Dictionary<string, string> settings,
@@ -371,14 +404,14 @@ public class TaxProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
         var json = new TaxProviderConfiguration(settings).ToJson();
-        var protectedJson = _settingsProtector.Protect(json);
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()
@@ -396,23 +429,24 @@ public class TaxProviderManager(
                             .AsNoTracking()
                             .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
                         : null;
-                    db.ProviderConfigurations.Add(new TaxProviderSetting
+                    var added = new TaxProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = protectedJson,
                         IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
-                    });
+                    };
+                    rowWriter.SetSettings(added, json, isNewRow: true);
+                    db.ProviderConfigurations.Add(added);
                 }
                 else
                 {
-                    existing.SettingsJson = protectedJson;
+                    rowWriter.SetSettings(existing, json, isNewRow: false);
                     existing.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -456,6 +490,15 @@ public class TaxProviderManager(
 
         return configuration ?? ShippingTaxConfigurationResult.NotTaxed();
     }
+
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Alias, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            _settingsProtector.Protect,
+            DecryptSettingsJson,
+            cancellationToken);
 
     private string DecryptSettingsJson(string settingsJson)
     {

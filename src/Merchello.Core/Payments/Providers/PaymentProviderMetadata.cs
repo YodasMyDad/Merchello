@@ -45,6 +45,14 @@ public class PaymentProviderMetadata
     public bool SupportsPartialRefunds { get; init; } = true;
 
     /// <summary>
+    /// Whether a refund that is sent twice with the same <c>RefundRequest.IdempotencyKey</c> is paid only once. Set it to
+    /// true only when the refund request really sends the key to the gateway, and the gateway documents that it recognises
+    /// the key for at least one hour. When false, staff have to check the gateway before a refund without a clear answer can
+    /// be sent again.
+    /// </summary>
+    public bool SupportsRefundIdempotency { get; init; } = false;
+
+    /// <summary>
     /// Whether this provider supports authorization-then-capture.
     /// </summary>
     public bool SupportsAuthAndCapture { get; init; } = false;

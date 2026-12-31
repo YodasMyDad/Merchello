@@ -4,7 +4,7 @@
 }
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/reviews-carousel.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/reviews-carousel.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-reviews-carousel class="@Model.CssClass"
                             api-base="@Model.ApiBase"

@@ -1,10 +1,13 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Inventory
+@using Merchello.Core.Warehouses.Services.Interfaces
 @using Merchello.Email.Extensions
+@inject IWarehouseService WarehouseService
 @model EmailModel<LowStockNotification>
 @{
     var n = Model.Notification;
     var productName = !string.IsNullOrWhiteSpace(n.ProductName) ? n.ProductName : n.ProductId.ToString();
+    var warehouseName = (await WarehouseService.GetWarehouseByIdAsync(n.WarehouseId))?.Name;
 }
 
 @Html.Mjml().EmailStart(
@@ -37,10 +40,13 @@
         <td style="padding: 6px 0; color: #666666;">Low Stock Threshold</td>
         <td style="padding: 6px 0; text-align: right;">@n.Threshold</td>
       </tr>
+      @if (!string.IsNullOrWhiteSpace(warehouseName))
+      {
       <tr>
-        <td style="padding: 6px 0; color: #666666;">Warehouse ID</td>
-        <td style="padding: 6px 0; text-align: right; font-family: monospace; font-size: 12px;">@n.WarehouseId</td>
+        <td style="padding: 6px 0; color: #666666;">Warehouse</td>
+        <td style="padding: 6px 0; text-align: right;">@warehouseName</td>
       </tr>
+      }
     </mj-table>
   </mj-column>
 </mj-section>

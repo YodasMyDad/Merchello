@@ -40,4 +40,10 @@ public class OrderTaxResult
     /// Indicates whether the calculation ran in tax-inclusive (gross) mode.
     /// </summary>
     public bool PricesIncludedTax { get; init; }
+
+    /// <summary>
+    /// Tax on items whose own prices do not include it, in an order that counts as tax inclusive.
+    /// Part of <see cref="LineItemTax"/>. Zero when every item is priced the same way.
+    /// </summary>
+    public decimal AddedLineItemTax { get; init; }
 }

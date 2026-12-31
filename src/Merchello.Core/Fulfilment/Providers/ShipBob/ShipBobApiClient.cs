@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
@@ -24,8 +25,17 @@ public sealed class ShipBobApiClient : IDisposable
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        // A field without a value is left out: on updates ShipBob only changes the fields it receives.
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+
+    /// <summary>
+    /// Orders asked for in one call. ShipBob allows 250 per page; fewer keeps the URL short.
+    /// </summary>
+    private const int OrderBatchSize = 100;
+
+    private const string RetryAfterHeader = "x-retry-after";
 
     /// <summary>
     /// Creates a new ShipBobApiClient with internal HttpClient.
@@ -84,15 +94,68 @@ public sealed class ShipBobApiClient : IDisposable
     }
 
     /// <summary>
+    /// Gets orders by ID, many per call. ShipBob allows 150 calls a minute.
+    /// </summary>
+    public async Task<ShipBobApiResult<IReadOnlyList<ShipBobOrderResponse>>> GetOrdersByIdsAsync(
+        IEnumerable<int> orderIds,
+        CancellationToken cancellationToken = default)
+    {
+        return await GetOrdersAsync(
+            "IDs",
+            orderIds.Select(id => id.ToString(CultureInfo.InvariantCulture)),
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Gets orders by reference IDs.
     /// </summary>
     public async Task<ShipBobApiResult<IReadOnlyList<ShipBobOrderResponse>>> GetOrdersByReferenceIdsAsync(
         IEnumerable<string> referenceIds,
         CancellationToken cancellationToken = default)
     {
-        var refIds = string.Join(",", referenceIds);
-        var url = $"/{_settings.ApiVersion}/order?ReferenceIds={Uri.EscapeDataString(refIds)}";
-        return await GetAsync<IReadOnlyList<ShipBobOrderResponse>>(url, cancellationToken);
+        return await GetOrdersAsync("ReferenceIds", referenceIds, cancellationToken);
+    }
+
+    private async Task<ShipBobApiResult<IReadOnlyList<ShipBobOrderResponse>>> GetOrdersAsync(
+        string filter,
+        IEnumerable<string> values,
+        CancellationToken cancellationToken)
+    {
+        var orders = new List<ShipBobOrderResponse>();
+        ShipBobApiError? error = null;
+
+        foreach (var batch in values.Chunk(OrderBatchSize))
+        {
+            // Without a limit ShipBob returns 50 orders and leaves the rest out.
+            var url = $"/{_settings.ApiVersion}/order?{filter}={Uri.EscapeDataString(string.Join(",", batch))}&Limit={OrderBatchSize}";
+            var result = await GetAsync<IReadOnlyList<ShipBobOrderResponse>>(url, cancellationToken);
+            if (!result.Success)
+            {
+                error = result.Error;
+                break;
+            }
+
+            orders.AddRange(result.Data ?? []);
+        }
+
+        // Orders already read are kept when a later call fails.
+        return new ShipBobApiResult<IReadOnlyList<ShipBobOrderResponse>>
+        {
+            Success = error == null,
+            Data = orders,
+            Error = error
+        };
+    }
+
+    /// <summary>
+    /// Gets one shipment (parcel) by ID.
+    /// </summary>
+    public async Task<ShipBobApiResult<ShipBobShipment>> GetShipmentAsync(
+        int shipmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var url = $"/{_settings.ApiVersion}/shipment/{shipmentId}";
+        return await GetAsync<ShipBobShipment>(url, cancellationToken);
     }
 
     /// <summary>
@@ -174,9 +237,25 @@ public sealed class ShipBobApiClient : IDisposable
         IEnumerable<string> skus,
         CancellationToken cancellationToken = default)
     {
-        var skuList = string.Join(",", skus);
-        var url = $"/{_settings.ApiVersion}/product?Skus={Uri.EscapeDataString(skuList)}";
-        return await GetAsync<IReadOnlyList<ShipBobProductResponse>>(url, cancellationToken);
+        var products = new List<ShipBobProductResponse>();
+
+        // ShipBob's filter takes one SKU per call.
+        foreach (var sku in skus)
+        {
+            var result = await GetAllPagesAsync<ShipBobProductsResponse, ShipBobProductResponse>(
+                $"/{_settings.ApiVersion}/product?SKU={Uri.EscapeDataString(sku)}",
+                page => page.Products,
+                page => page.NextPage,
+                cancellationToken);
+            if (!result.Success)
+            {
+                return result;
+            }
+
+            products.AddRange(result.Data ?? []);
+        }
+
+        return new ShipBobApiResult<IReadOnlyList<ShipBobProductResponse>> { Success = true, Data = products };
     }
 
     #endregion
@@ -184,37 +263,17 @@ public sealed class ShipBobApiClient : IDisposable
     #region Inventory
 
     /// <summary>
-    /// Gets inventory levels for all products.
+    /// Gets inventory levels for all products, split by fulfillment center.
     /// </summary>
     public async Task<ShipBobApiResult<IReadOnlyList<ShipBobInventoryLevelResponse>>> GetInventoryLevelsAsync(
         int pageSize = 250,
         CancellationToken cancellationToken = default)
     {
-        var allInventory = new List<ShipBobInventoryLevelResponse>();
-        var page = 1;
-        bool hasMore;
-
-        do
-        {
-            var url = $"/{_settings.ApiVersion}/inventory?Page={page}&Limit={pageSize}";
-            var result = await GetAsync<IReadOnlyList<ShipBobInventoryLevelResponse>>(url, cancellationToken);
-
-            if (!result.Success || result.Data == null)
-            {
-                return result;
-            }
-
-            allInventory.AddRange(result.Data);
-            hasMore = result.Data.Count == pageSize;
-            page++;
-        }
-        while (hasMore);
-
-        return new ShipBobApiResult<IReadOnlyList<ShipBobInventoryLevelResponse>>
-        {
-            Success = true,
-            Data = allInventory
-        };
+        return await GetAllPagesAsync<ShipBobInventoryLevelsResponse, ShipBobInventoryLevelResponse>(
+            $"/{_settings.ApiVersion}/inventory-level/locations?PageSize={pageSize}",
+            page => page.Inventory,
+            page => page.NextPage,
+            cancellationToken);
     }
 
     #endregion
@@ -249,7 +308,8 @@ public sealed class ShipBobApiClient : IDisposable
             Topic = topic,
             SubscriptionUrl = subscriptionUrl
         };
-        return await PostAsync<ShipBobWebhookSubscriptionRequest, ShipBobWebhookSubscription>(url, request, cancellationToken);
+        var result = await PostAsync<ShipBobWebhookSubscriptionRequest, ShipBobWebhookSubscription>(url, request, cancellationToken);
+        return result with { Data = result.Data == null ? null : FillSingleValues(result.Data) };
     }
 
     /// <summary>
@@ -259,14 +319,13 @@ public sealed class ShipBobApiClient : IDisposable
         CancellationToken cancellationToken = default)
     {
         var url = $"/{_settings.ApiVersion}/webhook";
-        var result = await GetAsync<ShipBobWebhookSubscriptionsResponse>(url, cancellationToken);
+        var result = await GetAllPagesAsync<ShipBobWebhookSubscriptionsResponse, ShipBobWebhookSubscription>(
+            url,
+            page => page.Webhooks,
+            page => page.NextPage,
+            cancellationToken);
 
-        return new ShipBobApiResult<IReadOnlyList<ShipBobWebhookSubscription>>
-        {
-            Success = result.Success,
-            Data = result.Data?.Webhooks ?? [],
-            Error = result.Error
-        };
+        return result with { Data = (result.Data ?? []).Select(FillSingleValues).ToList() };
     }
 
     /// <summary>
@@ -276,13 +335,96 @@ public sealed class ShipBobApiClient : IDisposable
         int webhookId,
         CancellationToken cancellationToken = default)
     {
-        var url = $"/{_settings.ApiVersion}/webhook/{webhookId}";
+        return await DeleteWebhookSubscriptionAsync(
+            webhookId.ToString(CultureInfo.InvariantCulture),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Deletes a webhook subscription.
+    /// </summary>
+    public async Task<ShipBobApiResult<bool>> DeleteWebhookSubscriptionAsync(
+        string subscriptionId,
+        CancellationToken cancellationToken = default)
+    {
+        var url = $"/{_settings.ApiVersion}/webhook/{Uri.EscapeDataString(subscriptionId)}";
         return await DeleteAsync(url, cancellationToken);
     }
+
+    private static ShipBobWebhookSubscription FillSingleValues(ShipBobWebhookSubscription subscription) =>
+        subscription with
+        {
+            Id = int.TryParse(subscription.SubscriptionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : 0,
+            Topic = subscription.Topics?.FirstOrDefault()
+        };
 
     #endregion
 
     #region HTTP Methods
+
+    /// <summary>
+    /// Reads a list that ShipBob splits into pages, following its "next" links.
+    /// </summary>
+    private async Task<ShipBobApiResult<IReadOnlyList<TItem>>> GetAllPagesAsync<TPage, TItem>(
+        string firstUrl,
+        Func<TPage, IReadOnlyList<TItem>?> getItems,
+        Func<TPage, string?> getNext,
+        CancellationToken cancellationToken)
+    {
+        var items = new List<TItem>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        string? url = firstUrl;
+
+        while (url != null && visited.Add(url))
+        {
+            var result = await GetAsync<TPage>(url, cancellationToken);
+            if (!result.Success)
+            {
+                return new ShipBobApiResult<IReadOnlyList<TItem>> { Success = false, Error = result.Error };
+            }
+
+            if (result.Data == null)
+            {
+                break;
+            }
+
+            items.AddRange(getItems(result.Data) ?? []);
+
+            var next = getNext(result.Data);
+            url = ToRelativePageUrl(next);
+            if (url == null && !string.IsNullOrWhiteSpace(next))
+            {
+                _logger?.LogWarning("ShipBob sent a next page link that cannot be followed; {Count} items were read", items.Count);
+            }
+        }
+
+        return new ShipBobApiResult<IReadOnlyList<TItem>> { Success = true, Data = items };
+    }
+
+    /// <summary>
+    /// Keeps only the path and query of a "next" link, so the access token is never sent to another host.
+    /// </summary>
+    private string? ToRelativePageUrl(string? next)
+    {
+        if (string.IsNullOrWhiteSpace(next))
+        {
+            return null;
+        }
+
+        var pathAndQuery = Uri.TryCreate(next, UriKind.Absolute, out var absolute) &&
+                           absolute.Scheme is "http" or "https"
+            ? absolute.PathAndQuery
+            : next;
+
+        if (!pathAndQuery.StartsWith('/') || pathAndQuery.StartsWith("//", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return pathAndQuery.StartsWith($"/{_settings.ApiVersion}/", StringComparison.OrdinalIgnoreCase)
+            ? pathAndQuery
+            : $"/{_settings.ApiVersion}{pathAndQuery}";
+    }
 
     private async Task<ShipBobApiResult<TResponse>> GetAsync<TResponse>(
         string url,
@@ -467,10 +609,13 @@ public sealed class ShipBobApiClient : IDisposable
     private static ShipBobApiError ParseError(HttpResponseMessage response, string responseBody)
     {
         TimeSpan? retryAfter = null;
-        if (response.StatusCode == HttpStatusCode.TooManyRequests &&
-            response.Headers.RetryAfter?.Delta != null)
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            retryAfter = response.Headers.RetryAfter.Delta;
+            retryAfter = response.Headers.TryGetValues(RetryAfterHeader, out var values) &&
+                         double.TryParse(values.FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
+                         seconds is >= 0 and <= 86400
+                ? TimeSpan.FromSeconds(seconds)
+                : response.Headers.RetryAfter?.Delta;
         }
 
         try
@@ -479,7 +624,8 @@ public sealed class ShipBobApiClient : IDisposable
             return new ShipBobApiError
             {
                 StatusCode = (int)response.StatusCode,
-                Message = errorResponse?.Message ?? response.ReasonPhrase,
+                Message = errorResponse?.Message ??
+                          (errorResponse?.Errors is { Count: > 0 } ? response.ReasonPhrase : GetErrorText(response, responseBody)),
                 Type = errorResponse?.Type,
                 ValidationErrors = errorResponse?.Errors ?? [],
                 RetryAfter = retryAfter
@@ -490,10 +636,25 @@ public sealed class ShipBobApiClient : IDisposable
             return new ShipBobApiError
             {
                 StatusCode = (int)response.StatusCode,
-                Message = string.IsNullOrWhiteSpace(responseBody) ? response.ReasonPhrase : responseBody,
+                Message = GetErrorText(response, responseBody),
                 RetryAfter = retryAfter
             };
         }
+    }
+
+    /// <summary>
+    /// ShipBob sends some errors as a list of messages per field; those are shown as they arrive.
+    /// </summary>
+    private static string? GetErrorText(HttpResponseMessage response, string responseBody)
+    {
+        const int maxLength = 500;
+        if (string.IsNullOrWhiteSpace(responseBody))
+        {
+            return response.ReasonPhrase;
+        }
+
+        var text = responseBody.Trim();
+        return text.Length <= maxLength ? text : text[..maxLength];
     }
 
     #endregion

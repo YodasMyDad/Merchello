@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -27,6 +28,9 @@ public class InvoiceReminderJob(
     private readonly InvoiceReminderSettings _settings = settings.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(5);
 
+    /// <summary>So that tests do not have to wait.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
 
@@ -47,7 +51,7 @@ public class InvoiceReminderJob(
         // Wait for migrations to complete before first check
         try
         {
-            await Task.Delay(_initialDelay, stoppingToken);
+            await Delay(_initialDelay, stoppingToken);
         }
         catch (OperationCanceledException)
         {
@@ -60,7 +64,7 @@ public class InvoiceReminderJob(
             {
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                    await Delay(TimeSpan.FromSeconds(5), stoppingToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -87,6 +91,11 @@ public class InvoiceReminderJob(
             {
                 break;
             }
+            catch (StoreSettingsUnavailableException ex)
+            {
+                logger.LogWarning(ex, "Skipping this invoice reminder run because the store settings could not be read. Trying again in a minute.");
+                checkInterval = TimeSpan.FromMinutes(1);
+            }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
                 logger.LogDebug("Database not ready yet, skipping invoice reminder check");
@@ -98,7 +107,7 @@ public class InvoiceReminderJob(
 
             try
             {
-                await Task.Delay(checkInterval, stoppingToken);
+                await Delay(checkInterval, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -147,23 +156,10 @@ public class InvoiceReminderJob(
 
     private async Task<InvoiceReminderSettings> GetEffectiveSettingsAsync(CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-            if (storeSettingsService == null)
-            {
-                return _settings;
-            }
-
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.InvoiceReminders;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed invoice reminder settings, falling back to appsettings.");
-            return _settings;
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        return storeSettingsService == null
+            ? _settings
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).InvoiceReminders;
     }
 }

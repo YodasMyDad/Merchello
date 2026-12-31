@@ -89,7 +89,7 @@ public class UcpFlowTestServiceTests
             DryRun = true,
             Request = new UcpFlowTestCompleteSessionPayloadDto
             {
-                PaymentHandlerId = "manual:manual"
+                PaymentHandlerId = "manual:purchaseorder"
             }
         };
 

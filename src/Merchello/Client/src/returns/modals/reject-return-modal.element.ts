@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -85,6 +86,7 @@ export class MerchelloRejectReturnModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloReturns_rejectionReasonLabel", "Rejection Reason (Visible to Customer)")}
                   </uui-label>
                   <uui-textarea
+                    ${umbFocus()}
                     id="reject-reason"
                     rows="3"
                     required

@@ -23,7 +23,7 @@ public class StageReleaseSupplierFulfilmentMcpTool(IMcpProposalService proposalS
     public string InputSchemaJson =>
         """{"type":"object","required":["orderId"],"properties":{"orderId":{"type":"string","description":"Order GUID to release for Supplier Direct fulfilment."}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

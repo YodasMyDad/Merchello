@@ -583,7 +583,9 @@ public class AuditBatchB11CheckoutRacesAndCsrfTests : IClassFixture<ServiceTestF
             Id = invoiceId,
             CurrencyCode = "USD",
             StoreCurrencyCode = "USD",
-            Total = 0m
+            Total = 0m,
+            BillingAddress = session.BillingAddress,
+            ShippingAddress = session.ShippingAddress
         };
 
         var providerMock = new Mock<IPaymentProvider>();
@@ -749,7 +751,9 @@ public class AuditBatchB11CheckoutRacesAndCsrfTests : IClassFixture<ServiceTestF
             Id = invoiceId,
             CurrencyCode = "USD",
             StoreCurrencyCode = "USD",
-            Total = 0m
+            Total = 0m,
+            BillingAddress = session.BillingAddress,
+            ShippingAddress = session.ShippingAddress
         };
 
         var providerMock = new Mock<IPaymentProvider>();

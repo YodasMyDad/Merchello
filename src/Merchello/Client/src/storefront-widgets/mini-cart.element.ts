@@ -39,6 +39,8 @@ export interface MiniCartItem {
   formattedDisplayLineTotalWithAddons?: string | null;
   formattedLineTotal?: string | null;
   imageUrl?: string | null;
+  isAutoAdded?: boolean;
+  autoAddedForProductName?: string | null;
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;
@@ -47,6 +49,7 @@ export interface MiniCartItem {
   isZeroUpfrontTrial?: boolean;
   subscriptionTrialDays?: number | null;
   formattedDisplayRecurringLineTotal?: string | null;
+  renewalShipping?: string | null;
 }
 
 export interface MiniCartAppliedDiscount {
@@ -879,6 +882,9 @@ export class MerchelloMiniCartElement extends LitElement {
                                     <div class="item-info">
                                       <div class="item-details">
                                         <strong>${title}</strong>
+                                        ${item.isAutoAdded && item.autoAddedForProductName
+                                          ? html`<div class="item-meta">${this._t("checkout.autoAddedWith", "1 added automatically with {0}", item.autoAddedForProductName)}</div>`
+                                          : nothing}
                                         ${item.isSubscription
                                           ? html`
                                               <div class="item-meta">
@@ -889,6 +895,11 @@ export class MerchelloMiniCartElement extends LitElement {
                                                 ${item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal
                                                   ? ` • ${this._t("cart.thenRecurring", "then {0}", item.formattedDisplayRecurringLineTotal)}`
                                                   : ""}
+                                                ${item.renewalShipping === "Free"
+                                                  ? ` • ${this._t("checkout.renewalFreeShipping", "Free shipping on renewals")}`
+                                                  : item.renewalShipping === "Charged"
+                                                    ? ` • ${this._t("checkout.renewalPlusShipping", "Plus shipping on each renewal")}`
+                                                    : ""}
                                               </div>
                                             `
                                           : nothing}
@@ -1014,28 +1025,7 @@ export class MerchelloMiniCartElement extends LitElement {
                                 class="feedback ${this._messageType === "error" ? "feedback-error" : this._messageType === "success" ? "feedback-success" : "muted"}"
                                 role=${this._messageType === "error" ? "alert" : "status"}
                               >
-                                ${visiblePendingDiscountCode
-                          ? html`
-                              <div class="pending-discount-banner" part="pending-discount" role="status">
-                                <span>
-                                  ${this._t(
-                                    "checkout.pendingDiscountCodeNotice",
-                                    'Discount code "{0}" will apply automatically once eligibility requirements are met.',
-                                    visiblePendingDiscountCode,
-                                  )}
-                                </span>
-                                <button
-                                  type="button"
-                                  class="pending-discount-dismiss"
-                                  aria-label=${this._t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
-                                  @click=${() => {
-                                    this._dismissedPendingDiscountCode = visiblePendingDiscountCode;
-                                  }}
-                                >×</button>
-                              </div>
-                            `
-                          : nothing}
-                        ${this._message}
+                                ${this._message}
                               </p>
                             `
                           : nothing}

@@ -200,7 +200,8 @@ public class AuditBatchB09B2bAuthAndAccountLinkingTests : IClassFixture<ServiceT
             .ReturnsAsync(session);
 
         var statementServiceMock = new Mock<IStatementService>();
-        statementServiceMock.Setup(s => s.GetOutstandingBalanceAsync(b2bCustomer.Id, It.IsAny<CancellationToken>()))
+        statementServiceMock.Setup(s => s.GetOutstandingBalanceDuringCheckoutAsync(
+                b2bCustomer.Id, It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new OutstandingBalanceDto
             {
                 TotalOutstanding = 60m,

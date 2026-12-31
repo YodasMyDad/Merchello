@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Automate.Bridge.Notifications;
+using Merchello.Automate.Configuration;
+using Umbraco.Automate.Core.StepTypes;
 using Umbraco.Automate.Core.Triggers;
 
 namespace Merchello.Automate.Triggers.Base;
@@ -17,6 +19,24 @@ public abstract class MerchelloNotificationTriggerBase<TSettings, TOutput, TBrid
     where TOutput : class
     where TBridgeNotification : MerchelloAutomateBridgeNotificationBase
 {
+    /// <summary>
+    /// Reads the stored filters. One that refers to an empty configuration value keeps its stored text, which matches
+    /// nothing. Without it, the trigger would run for every store.
+    /// </summary>
+    object? IStepType.ResolveSettings(Dictionary<string, object?> settings)
+    {
+        var resolved = ResolveSettings(settings);
+        if (resolved is not null)
+        {
+            foreach (var (setting, stored) in EmptySettingReferences.Find(resolved, settings).ToList())
+            {
+                setting.SetValue(resolved, stored);
+            }
+        }
+
+        return resolved;
+    }
+
     bool ITrigger.CanHandle(object output, object? settings)
     {
         if (output is not TOutput typedOutput)

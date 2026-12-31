@@ -57,6 +57,56 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
         _fixture.ResetMocks();
     }
 
+    /// <summary>Shopify's webhook was faster than the answer to the charge, which has the ID that refunds need.</summary>
+    [Fact]
+    public async Task S06_05_ShopPay_WebhookBeforeTheCheckoutAnswer_IsTheSamePayment()
+    {
+        var payments = _fixture.GetService<IPaymentService>();
+        var builder = _fixture.CreateDataBuilder();
+        var invoice = builder.CreateInvoice(total: 100m);
+        await builder.SaveChangesAsync();
+
+        await RecordAsync("chk_1", isWebhook: true, order: "gid://shopify/Order/1");
+        await RecordAsync("rcpt_1", isWebhook: false, order: "gid://shopify/Order/1");
+        await RecordAsync("chk_1", isWebhook: true, order: "gid://shopify/Order/1"); // The same news again
+        (await PaymentsAsync()).ShouldHaveSingleItem().TransactionId.ShouldBe("rcpt_1");
+
+        // A second charge stays visible
+        await RecordAsync("rcpt_2", isWebhook: false, order: "gid://shopify/Order/2");
+        (await PaymentsAsync()).Select(p => p.TransactionId).ShouldBe(["rcpt_1", "rcpt_2"], ignoreOrder: true);
+
+        // Without an Admin API token the answer does not name the order. Nothing proves that the two are one charge.
+        await RecordAsync("chk_3", isWebhook: true, order: "gid://shopify/Order/3");
+        await RecordAsync("rcpt_3", isWebhook: false, order: null);
+        (await PaymentsAsync()).Select(p => p.TransactionId).ShouldBe(["rcpt_1", "rcpt_2", "chk_3", "rcpt_3"], ignoreOrder: true);
+        await using var context = _fixture.CreateDbContext();
+        (await context.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id)).Notes
+            .ShouldContain(n => n.Description!.Contains("chk_3 and rcpt_3") && n.Description.Contains("one charge that was reported twice"));
+
+        async Task RecordAsync(string transactionId, bool isWebhook, string? order)
+        {
+            _fixture.DbContext.ChangeTracker.Clear();
+            var result = await payments.RecordPaymentAsync(new RecordPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = "shoppay",
+                TransactionId = transactionId,
+                GatewayReference = order,
+                WebhookEventId = isWebhook ? $"evt-{Guid.NewGuid()}" : null,
+                IdempotencyKey = isWebhook ? null : $"key-{transactionId}",
+                Amount = 100m,
+                CurrencyCode = invoice.CurrencyCode
+            });
+            result.Success.ShouldBeTrue(result.Messages.FirstOrDefault()?.Message);
+        }
+
+        async Task<List<Payment>> PaymentsAsync()
+        {
+            await using var db = _fixture.CreateDbContext();
+            return await db.Payments.AsNoTracking().Where(p => p.InvoiceId == invoice.Id).ToListAsync();
+        }
+    }
+
     [Fact]
     public async Task S06_01_ShopPay_SyncPaymentFollowedByOrdersPaidWebhook_ReconcilesSinglePaymentWithoutOverpaying()
     {
@@ -286,9 +336,11 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
     [InlineData("CancelAuthorize", 891, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 490, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 190, WebhookEventType.PaymentCancelled)]
-    [InlineData("Refund", 490, WebhookEventType.Unknown)]
-    [InlineData("Refund", 890, WebhookEventType.Unknown)]
+    [InlineData("Refund", 490, WebhookEventType.RefundFailed)]
+    [InlineData("Refund", 890, WebhookEventType.RefundFailed)]
     [InlineData("Refund", 190, WebhookEventType.RefundCompleted)]
+    [InlineData("Refund", 791, WebhookEventType.Unknown)]
+    [InlineData("Refund", 999, WebhookEventType.RefundUnclear)]
     public async Task S06_04_Buckaroo_SecondaryOperationNon190Pushes_MapToUnknownWithoutVoidingOrFailing(
         string action,
         int statusCode,
@@ -541,6 +593,135 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
         var refundRows = allPayments.Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund).ToList();
         refundRows.Count.ShouldBe(1);
         refundRows.Sum(r => Math.Abs(r.Amount)).ShouldBe(500m);
+    }
+
+    [Theory]
+    [InlineData("stripe", "paybybank", true)]
+    [InlineData("stripe", "paypal", false)]
+    [InlineData("manual", "manual", false)]
+    public async Task UpdateMethodSetting_SwitchingOnAnOptInMethod_ShowsItInCheckoutButNeverUnsupportedMethods(
+        string providerAlias,
+        string methodAlias,
+        bool expectedInCheckout)
+    {
+        var setting = new PaymentProviderSetting
+        {
+            Id = Guid.NewGuid(),
+            ProviderKey = providerAlias,
+            DisplayName = providerAlias,
+            IsEnabled = true,
+            IsTestMode = true
+        };
+        _fixture.DbContext.ProviderConfigurations.Add(setting);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        using var manager = new PaymentProviderManager(
+            _fixture.GetService<Merchello.Core.Shared.Reflection.ExtensionManager>(),
+            _fixture.GetService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            NullLogger<PaymentProviderManager>.Instance);
+        async Task<bool> IsInCheckoutAsync() => (await manager.GetCheckoutPaymentMethodsAsync())
+            .Concat(await manager.GetExpressCheckoutMethodsAsync())
+            .Any(m => m.ProviderAlias == providerAlias && m.MethodAlias == methodAlias);
+
+        (await IsInCheckoutAsync()).ShouldBeFalse();
+        await manager.UpdateMethodSettingAsync(setting.Id, methodAlias, new() { IsEnabled = true });
+        (await IsInCheckoutAsync()).ShouldBe(expectedInCheckout);
+        await manager.UpdateMethodSettingAsync(setting.Id, methodAlias, new() { IsEnabled = false });
+        (await IsInCheckoutAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RecordWebhookRefundFailure_ReopensRefundableAmountOnceAndNotesInvoice()
+    {
+        var paymentService = _fixture.GetService<IPaymentService>();
+        var builder = _fixture.CreateDataBuilder();
+        var invoice = builder.CreateInvoice("refund-failed@example.com", total: 100m);
+        invoice.CurrencyCode = "GBP";
+        invoice.StoreCurrencyCode = "GBP";
+        var original = builder.CreatePayment(invoice, amount: 100m, paymentMethod: "truelayer");
+        original.TransactionId = "tl-pay-1";
+        original.PaymentProviderAlias = "truelayer";
+        _fixture.DbContext.Payments.Add(new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            ParentPaymentId = original.Id,
+            Amount = -100m,
+            CurrencyCode = "GBP",
+            PaymentType = PaymentType.Refund,
+            PaymentMethod = "truelayer",
+            PaymentProviderAlias = "truelayer",
+            TransactionId = "tl-ref-1",
+            PaymentSuccess = true,
+            DateCreated = DateTime.UtcNow
+        });
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await paymentService.GetInvoicePaymentStatusAsync(invoice.Id)).ShouldBe(InvoicePaymentStatus.Refunded);
+
+        var parameters = new RecordWebhookRefundFailureParameters
+        {
+            ProviderAlias = "truelayer",
+            RefundTransactionId = "tl-ref-1",
+            OriginalTransactionId = "tl-pay-1",
+            Reason = "insufficient_funds"
+        };
+        (await paymentService.RecordWebhookRefundFailureAsync(parameters)).ResultObject!.PaymentSuccess.ShouldBeFalse();
+        (await paymentService.RecordWebhookRefundFailureAsync(parameters)).Success.ShouldBeTrue();
+
+        (await paymentService.GetInvoicePaymentStatusAsync(invoice.Id)).ShouldBe(InvoicePaymentStatus.Paid);
+        _fixture.DbContext.ChangeTracker.Clear();
+        var reloaded = await _fixture.DbContext.Invoices.FindAsync(invoice.Id);
+        reloaded!.Notes.Count(n => n.Description!.Contains("insufficient_funds")).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("nets-ref-1,nets-ref-2")]
+    [InlineData("an-id-the-gateway-does-not-know")]
+    public async Task RecordWebhookRefundFailure_ForPartOfASplitOrUnknownRefund_AddsOneNoteAndKeepsTheRefund(string storedRefundId)
+    {
+        var paymentService = _fixture.GetService<IPaymentService>();
+        var builder = _fixture.CreateDataBuilder();
+        var invoice = builder.CreateInvoice("split-refund@example.com", total: 100m);
+        invoice.CurrencyCode = "SEK";
+        invoice.StoreCurrencyCode = "SEK";
+        var original = builder.CreatePayment(invoice, amount: 100m, paymentMethod: "netseasy");
+        original.TransactionId = "nets-pay-1";
+        original.PaymentProviderAlias = "netseasy";
+        _fixture.DbContext.Payments.Add(new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            ParentPaymentId = original.Id,
+            Amount = -100m,
+            CurrencyCode = "SEK",
+            PaymentType = PaymentType.Refund,
+            PaymentMethod = "netseasy",
+            PaymentProviderAlias = "netseasy",
+            TransactionId = storedRefundId,
+            PaymentSuccess = true,
+            DateCreated = DateTime.UtcNow
+        });
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // The webhook names a charge we never stored, so only the invoice it carries can match it
+        var parameters = new RecordWebhookRefundFailureParameters
+        {
+            ProviderAlias = "netseasy",
+            RefundTransactionId = "nets-ref-2",
+            OriginalTransactionId = "nets-charge-2",
+            InvoiceId = invoice.Id,
+            Reason = "account_closed"
+        };
+        await paymentService.RecordWebhookRefundFailureAsync(parameters);
+        await paymentService.RecordWebhookRefundFailureAsync(parameters);
+
+        (await paymentService.GetInvoicePaymentStatusAsync(invoice.Id)).ShouldBe(InvoicePaymentStatus.Refunded);
+        _fixture.DbContext.ChangeTracker.Clear();
+        var reloaded = await _fixture.DbContext.Invoices.FindAsync(invoice.Id);
+        reloaded!.Notes.Count(n => n.Description!.Contains("account_closed")).ShouldBe(1);
     }
 
     [Fact]

@@ -263,7 +263,7 @@ public class PostAuditResidualFixesTests
         var globalTestAttempt = await payController.TestProvider(paySettingId, new TestPaymentProviderDto { Amount = 10m });
         globalTestAttempt.ShouldBeOfType<ForbidResult>();
 
-        // 4. Fulfilment controller rejects Global->Store update with configuration: null when Global has secrets
+        // 4. Renaming an inherited fulfilment provider in a store saves no settings, so no global secret is copied
         var fulConfigId = Guid.NewGuid();
         var fulConfig = new FulfilmentProviderConfiguration
         {
@@ -280,15 +280,20 @@ public class PostAuditResidualFixesTests
         var fulManagerMock = new Mock<IFulfilmentProviderManager>();
         fulManagerMock.Setup(m => m.GetConfiguredProviderAsync(fulConfigId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredFulfilmentProvider(fulProviderMock.Object, fulConfig));
+        fulManagerMock.Setup(m => m.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredFulfilmentProvider(fulProviderMock.Object, fulConfig));
         var fulController = new FulfilmentProvidersApiController(
             fulManagerMock.Object,
             Mock.Of<IFulfilmentService>(),
             Mock.Of<IFulfilmentSyncService>(),
             secondaryStoreContext);
         (await fulController.UpdateProviderConfiguration(fulConfigId, new UpdateFulfilmentProviderDto { DisplayName = "Renamed", Configuration = null }))
-            .ShouldBeOfType<BadRequestObjectResult>();
+            .ShouldBeOfType<OkObjectResult>();
+        fulManagerMock.Verify(m => m.SaveConfigurationAsync(
+            It.Is<FulfilmentProviderConfiguration>(c => c.DisplayName == "Renamed" && c.SettingsJson == null),
+            It.IsAny<CancellationToken>()), Times.Once);
 
-        // 5. Shipping controller rejects Global->Store update with configuration: null when Global has secrets
+        // 5. Renaming an inherited shipping provider in a store saves no settings, so no global secret is copied
         var shipConfigId = Guid.NewGuid();
         var shipConfig = new ShippingProviderConfiguration
         {
@@ -305,6 +310,8 @@ public class PostAuditResidualFixesTests
         var shipManagerMock = new Mock<IShippingProviderManager>();
         shipManagerMock.Setup(m => m.GetProvidersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([new RegisteredShippingProvider(shipProviderMock.Object, shipConfig)]);
+        shipManagerMock.Setup(m => m.GetProviderAsync("ups", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredShippingProvider(shipProviderMock.Object, shipConfig));
         var shipController = new ShippingProvidersApiController(
             shipManagerMock.Object,
             Mock.Of<IWarehouseService>(),
@@ -312,7 +319,10 @@ public class PostAuditResidualFixesTests
             _fixture.GetService<IOptions<MerchelloSettings>>(),
             storeContext: secondaryStoreContext);
         (await shipController.UpdateProviderConfiguration(shipConfigId, new UpdateShippingProviderDto { DisplayName = "Renamed", Configuration = null }))
-            .ShouldBeOfType<BadRequestObjectResult>();
+            .ShouldBeOfType<OkObjectResult>();
+        shipManagerMock.Verify(m => m.SaveConfigurationAsync(
+            It.Is<ShippingProviderConfiguration>(c => c.DisplayName == "Renamed" && c.SettingsJson == null),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -411,12 +421,12 @@ public class PostAuditResidualFixesTests
         var ov = doc.RootElement.GetProperty("overview");
 
         ov.GetProperty("ProductRootCount").GetInt32().ShouldBe(12);
-        ov.GetProperty("CustomerCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("CustomerAddressCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("TotalInvoiceCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ImportedInvoiceCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ShippingOptionCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ReviewCount").GetInt32().ShouldBe(0);
+        ov.GetProperty("CustomerCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("CustomerAddressCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("TotalInvoiceCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ImportedInvoiceCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ShippingOptionCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ReviewCount").ValueKind.ShouldBe(JsonValueKind.Null);
         ov.GetProperty("activeRun").ValueKind.ShouldBe(JsonValueKind.Null);
         ov.GetProperty("recentRuns").GetArrayLength().ShouldBe(1);
     }

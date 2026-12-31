@@ -302,6 +302,11 @@ public class McpProposalEngineTests : IClassFixture<ServiceTestFixture>
 
         public string? BuildConfirmationPhrase(McpProposalPreview preview) => confirmPhrase;
 
+        public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default) =>
+            Task.FromResult<McpProposalState?>(McpProposalState.ForNew(
+                "Store",
+                [new McpProposalChangeItem { Entity = "Store", Field = "Name", OldValue = "Old", NewValue = "New" }]));
+
         public Task<CrudResult<McpStagedProposalData>> StageAsync(
             McpProposalStageContext context,
             JsonElement arguments,
@@ -318,8 +323,7 @@ public class McpProposalEngineTests : IClassFixture<ServiceTestFixture>
                     PayloadJson = arguments.GetRawText(),
                     Preview = new McpProposalPreview
                     {
-                        AffectedCount = 1,
-                        Changes = [new McpProposalChangeItem { Entity = "Store", Field = "Name", OldValue = "Old", NewValue = "New" }]
+                        AffectedCount = 1
                     },
                     TargetIds = ["default"],
                     SnapshotHash = McpCryptoHelper.ComputeSha256Hex(CurrentSnapshotValue),

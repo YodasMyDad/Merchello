@@ -105,15 +105,99 @@ public class PaymentWebhookControllerTests
         var controller = CreateController("""{"id":"evt_1"}""", new Dictionary<string, string>
         {
             ["X-Merchello-Skip-Validation"] = "true",
+            ["X-Merchello-Internal-Request-Path"] = "/spoofed/path",
             ["Stripe-Signature"] = "t=1,v1=bad"
         });
+        controller.HttpContext.Request.Path = "/umbraco/merchello/webhooks/payments/stripe";
 
         var result = await controller.HandleWebhook("stripe");
 
         result.ShouldBeOfType<BadRequestObjectResult>();
         capturedHeaders.ShouldNotBeNull();
         capturedHeaders!.ContainsKey("X-Merchello-Skip-Validation").ShouldBeFalse();
+        capturedHeaders["X-Merchello-Internal-Request-Path"].ShouldBe("/umbraco/merchello/webhooks/payments/stripe");
         capturedHeaders.ContainsKey("Stripe-Signature").ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HandleWebhook_RefundFailed_ReconcilesTheRecordedRefund()
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock
+            .Setup(x => x.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        providerMock
+            .Setup(x => x.ProcessWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebhookProcessingResult.Successful(
+                WebhookEventType.RefundFailed,
+                transactionId: "tl-ref-1",
+                originalTransactionId: "tl-pay-1",
+                reason: "insufficient_funds"));
+        _paymentServiceMock
+            .Setup(x => x.RecordWebhookRefundFailureAsync(It.IsAny<RecordWebhookRefundFailureParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<Payment?>());
+        _securityServiceMock
+            .Setup(x => x.TryMarkAsProcessingAsync("truelayer", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        SetupProvider(providerMock, "truelayer");
+
+        var result = await CreateController("{}").HandleWebhook("truelayer");
+
+        result.ShouldBeOfType<OkObjectResult>();
+        _paymentServiceMock.Verify(x => x.RecordWebhookRefundFailureAsync(
+            It.Is<RecordWebhookRefundFailureParameters>(p =>
+                p.ProviderAlias == "truelayer" &&
+                p.RefundTransactionId == "tl-ref-1" &&
+                p.OriginalTransactionId == "tl-pay-1" &&
+                p.Reason == "insufficient_funds"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandleWebhook_WhenOurSideFails_Returns500SoTheGatewayRetries(bool failsDuringValidation)
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        var validation = providerMock.Setup(x => x.ValidateWebhookAsync(
+            It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()));
+        if (failsDuringValidation)
+        {
+            validation.ThrowsAsync(new HttpRequestException("Certificate host unreachable"));
+        }
+        else
+        {
+            validation.ReturnsAsync(true);
+        }
+
+        providerMock
+            .Setup(x => x.ProcessWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebhookProcessingResult.Failure("Could not look the payment up."));
+        SetupProvider(providerMock);
+
+        var result = await CreateController("""{"id":"evt_1"}""").HandleWebhook("stripe");
+
+        result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("?token=abc", true)]
+    public async Task HandleWebhook_EmptyBody_IsOnlyAcceptedWhenTheUrlIdentifiesTheOrder(string query, bool reachesProvider)
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock
+            .Setup(x => x.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        SetupProvider(providerMock);
+        var controller = CreateController(string.Empty);
+        controller.HttpContext.Request.QueryString = new QueryString(query);
+
+        (await controller.HandleWebhook("stripe")).ShouldBeOfType<BadRequestObjectResult>();
+
+        providerMock.Verify(
+            x => x.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()),
+            reachesProvider ? Times.Once : Times.Never);
     }
 
     [Fact]

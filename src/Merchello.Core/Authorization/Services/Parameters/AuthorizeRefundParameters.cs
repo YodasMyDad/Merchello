@@ -16,4 +16,10 @@ public class AuthorizeRefundParameters
     /// When <see langword="null"/>, defaults to the payment's full remaining refundable balance.
     /// </summary>
     public decimal? RequestedAmount { get; set; }
+
+    /// <summary>
+    /// The refund that is asked for, by its idempotency key. When it was sent before without a clear answer, it is not
+    /// counted twice.
+    /// </summary>
+    internal string? ExceptRefundKey { get; init; }
 }

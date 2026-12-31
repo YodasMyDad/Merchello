@@ -44,9 +44,7 @@ public sealed class StockAdjustedTrigger(TriggerInfrastructure infrastructure)
             output,
             notification.ProductId,
             notification.WarehouseId,
-            notification.PreviousStock,
-            notification.NewStock,
-            notification.AdjustedAtUtc,
+            notification.EventId,
             notification.StoreId);
     }
 

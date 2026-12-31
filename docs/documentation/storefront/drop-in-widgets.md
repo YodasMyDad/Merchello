@@ -31,7 +31,7 @@ Deep-link directly to any tab via `?tab=` (`orders`, `returns`, `subscriptions`,
 3. **Subscriptions (`?tab=subscriptions`):** View recurring plans across Stripe, PayPal, and Braintree; pause, resume, cancel, skip next delivery, update item quantity, update delivery shipping address, switch saved payment method, or launch the hosted provider billing portal.
 4. **Addresses (`?tab=addresses`):** Create, edit, delete, and set default shipping/billing addresses with populated Country & Region/State dropdowns plus company, line 2, and phone fields, reused automatically in `/checkout`.
 5. **Profile & Account Security (`?tab=profile`):** Update member contact details, manage marketing preferences (including resending marketing double opt-in confirmation emails when pending), and change password directly in-portal; sign out cleanly from the portal header (with optional `logout-redirect-url` and automatic safe `returnUrl` preservation on sign-in links).
-6. **Gift Cards (`?tab=gift-cards`):** View customer-assigned gift cards, Available Store Credit summary banner (grouped by currency with Store Credit / Gift Card badges), balances, and expiration dates.
+6. **Gift Cards (`?tab=gift-cards`):** View customer-assigned gift cards and [cards sent to a confirmed address](../products/gift-cards.md#1-click-store-credit-at-checkout-account-portal), Available Store Credit summary banner (grouped by currency with Store Credit / Gift Card badges), balances, and expiration dates.
 7. **Digital Downloads (`?tab=downloads`):** Re-download purchased digital products via signed HMAC tokens.
 8. **Saved Payment Methods (`?tab=payment-methods`):** Add new cards/wallets (Stripe SetupIntent, Braintree Drop-in, PayPal Vault redirect, or custom providers), set default, and remove saved methods with inline confirmation (see [Saved Payment Methods](../payments/saved-payment-methods.md)).
 
@@ -65,7 +65,7 @@ Deep-link directly to any tab via `?tab=` (`orders`, `returns`, `subscriptions`,
 
 ### Setup & Security Notes
 
-1. **Umbraco Member Login:** Enable Umbraco Member authentication for your storefront. When a visitor is unauthenticated, `/api/merchello/account/*` returns **`401` JSON** (never an HTML redirect) and `<merchello-account-portal>` displays a sign-in link to `login-url`.
+1. **Umbraco Member Login:** Enable Umbraco Member authentication for your storefront. When a visitor is unauthenticated, `/api/merchello/account/*` returns **`401` JSON** (never an HTML redirect) and `<merchello-account-portal>` displays a sign-in link to `login-url`. A signed-in member without a customer record (nothing ordered yet) gets **`404`** with `code: "no_customer"`, and the portal shows an empty account.
 2. **Cross-Origin SPAs:** Configure `Merchello:Cookies` (`SameSite: "None"`), CORS with `.AllowCredentials()`, and Umbraco's `ConfigureApplicationCookie` over HTTPS, then pass `credentials="include"` ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 3. **28 Languages & Native RTL:** Strings and `dir="rtl"` resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + all 28 Umbraco languages), or via `culture="..."`.
 4. **Multi-Store:** Automatically reads `store-key`, `window.merchelloStore.storeKey`, `<meta name="merchello-store">`, or `?storeId=` and sends `X-Merchello-Store` on every API request.
@@ -73,13 +73,24 @@ Deep-link directly to any tab via `?tab=` (`orders`, `returns`, `subscriptions`,
 !!! warning "CSRF Protection on Mutating Requests (`StorefrontCsrfValidator`)"
     Every mutating (`POST`, `PUT`, `DELETE`) endpoint under `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` enforces `StorefrontCsrfValidator`. Custom fetch clients and headless SPAs **must** send a non-simple CSRF header (`X-Requested-With: fetch` or `X-Merchello-Csrf`) from a trusted `Origin` / `Referer` (the request's own host, the active store's configured Website URL origin, or an explicit CORS policy with `.AllowCredentials()`). Requests missing the custom header or arriving from an untrusted origin are rejected with **`403 Forbidden`**. The built-in `<merchello-account-portal>` web component adds `X-Requested-With: fetch` automatically.
 
+### Orders Placed Without Signing In
+
+Anybody can create an account with somebody else's email address. So an order that was placed **without signing in** (guest checkout, staff, a draft order or an import) is linked to the account with the same address, but the portal, its totals, its returns, its downloads, its subscriptions and the order confirmation leave it out until the member has **confirmed the address**. The buyer still has the order confirmation, the order status link and the download links in their emails.
+
+- A member confirms the address by setting a password with a link that was emailed to it: an account activation invite or a password reset. The portal offers an **Email me a link** button (`POST /confirm-email`) as long as the profile says `isEmailConfirmed: false`. The **Password Reset** email must be enabled: without it, the answer has `isEmailSent: false` and the portal asks the member to contact you.
+- Only orders placed with exactly the confirmed address appear, apart from upper and lower case. An address that a database takes for the same, such as `jo@straße.example` for `jo@strasse.example`, belongs to somebody else. Such an order has a note for you and never appears in the account.
+- Until then the account also gets no "verified buyer" mark for such an order, and does not learn about the customer's credit limit.
+- Orders placed while signed in are always shown. Orders from before this rule was added stay visible too.
+- When you [merge two customers](../customers/gdpr-and-privacy.md#2-execute-merge), the orders of the merged customer appear in the account of the kept customer.
+- Keep the email address of the Umbraco member and of the customer the same. A member whose address differs from the customer's cannot confirm it. The profile then says `canConfirmEmail: false` and the portal does not offer the link.
+
 ## Account Portal REST API (`/api/merchello/account`)
 
 All routes enforce authenticated Umbraco Member identity and strict customer-ownership checks (`IsAnonymized == false`, `CustomerId` isolation), and all mutating routes enforce `StorefrontCsrfValidator` + per-customer/IP rate limiting:
 
 | Area | Endpoints |
 | --- | --- |
-| **Profile & Auth** | `GET /profile`, `PUT /profile`, `POST /profile/resend-marketing-confirmation`, `POST /change-password`, `POST /sign-out` |
+| **Profile & Auth** | `GET /profile`, `PUT /profile`, `POST /profile/resend-marketing-confirmation`, `POST /confirm-email`, `POST /change-password`, `POST /sign-out` |
 | **Orders** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` |
 | **Returns (RMA)** | `GET /returns` *(returns `X-Total-Count` & `X-Has-More` headers)*, `GET /returns/{id}`, `GET /return-reasons`, `GET /orders/{invoiceId}/return-eligibility`, `POST /orders/{invoiceId}/returns`, `POST /returns/{id}/tracking`, `POST /returns/{id}/cancel` |
 | **Addresses** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` |

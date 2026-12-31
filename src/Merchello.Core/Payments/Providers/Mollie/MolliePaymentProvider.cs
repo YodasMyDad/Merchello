@@ -29,11 +29,12 @@ namespace Merchello.Core.Payments.Providers.Mollie;
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/mollie
 /// </remarks>
-public class MolliePaymentProvider(
+public partial class MolliePaymentProvider(
     ILogger<MolliePaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
 {
+    private const int MaxSkuLength = 64;
     private const string ProviderAlias = "mollie";
     private const string HttpClientName = "Mollie";
     private const string ApiBaseUrl = "https://api.mollie.com/v2/";
@@ -114,6 +115,7 @@ public class MolliePaymentProvider(
         Description = "Accept European and global payments via Mollie. Supports Mollie Checkout, iDEAL, Bancontact, Credit Cards, Klarna, SEPA Bank Transfer, EPS, and Przelewy24.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = true,
@@ -411,7 +413,7 @@ public class MolliePaymentProvider(
                 CaptureMode = useManualCapture ? "manual" : null,
                 ProfileId = isOAuthToken ? config.ProfileId : null,
                 Testmode = isOAuthToken && config.IsTestMode ? true : null,
-                Lines = isKlarna ? BuildMollieLines(request.OrderLines, request.Currency) : null,
+                Lines = isKlarna ? BuildMollieLines(request) : null,
                 BillingAddress = isKlarna ? BuildMollieBillingAddress(request) : null
             };
 
@@ -478,10 +480,13 @@ public class MolliePaymentProvider(
 
         try
         {
-            var (payment, errorMessage, errorCode) = await FetchPaymentAsync(paymentId, config, cancellationToken);
+            var (payment, errorMessage, errorCode, isUnconfirmed) = await FetchPaymentAsync(paymentId, config, cancellationToken);
             if (payment is null)
             {
-                return PaymentResult.Failed(errorMessage ?? "Failed to retrieve Mollie payment.", errorCode);
+                errorMessage ??= "Failed to retrieve Mollie payment.";
+                return isUnconfirmed
+                    ? PaymentResult.TransientFailure(errorMessage, errorCode)
+                    : PaymentResult.Failed(errorMessage, "payment_not_found");
             }
 
             // Validate invoice correlation — fail closed if invoiceId metadata is missing or mismatched (S05-03)
@@ -495,7 +500,11 @@ public class MolliePaymentProvider(
                         payment.Id,
                         request.InvoiceId,
                         metadataInvoiceId);
-                    return PaymentResult.Failed("Mollie payment does not match this invoice.", "invoice_mismatch");
+                    return metadataInvoiceId.HasValue
+                        ? PaymentResult.Failed("Mollie payment does not match this invoice.", "invoice_mismatch")
+                        : PaymentMismatch.CreateWithoutReference(
+                            payment.Status?.Trim().ToLowerInvariant() is "canceled" or "failed" or "expired",
+                            payment.Id ?? paymentId);
                 }
             }
 
@@ -510,7 +519,7 @@ public class MolliePaymentProvider(
                     payment.Id,
                     request.CurrencyCode,
                     paymentCurrency);
-                return PaymentResult.Failed("Mollie payment currency does not match invoice currency.", "currency_mismatch");
+                return PaymentMismatch.Create(IsMoneyTaken(payment), "Mollie payment currency does not match invoice currency.", "currency_mismatch", payment.Id);
             }
 
             var resolvedId = string.IsNullOrWhiteSpace(payment.Id) ? paymentId : payment.Id;
@@ -535,7 +544,7 @@ public class MolliePaymentProvider(
                         expectedRounded,
                         roundingCurrency,
                         actualRounded);
-                    return PaymentResult.Failed("Mollie payment amount does not match invoice amount.", "amount_mismatch");
+                    return PaymentMismatch.Create(IsMoneyTaken(payment), "Mollie payment amount does not match invoice amount.", "amount_mismatch", payment.Id);
                 }
             }
 
@@ -548,9 +557,9 @@ public class MolliePaymentProvider(
                 "authorized" => PaymentResult.Authorized(resolvedId, amount),
                 "open" or "pending" => PaymentResult.Pending(resolvedId, amount),
                 "canceled" => PaymentResult.Cancelled("Payment was cancelled by customer."),
-                "failed" => PaymentResult.Failed("Mollie payment failed.", "failed"),
-                "expired" => PaymentResult.Failed("Mollie payment expired.", "expired"),
-                _ => PaymentResult.Failed($"Unexpected Mollie payment status: {payment.Status}", payment.Status)
+                "failed" => PaymentResult.Declined("Mollie payment failed.", "failed"),
+                "expired" => PaymentResult.Declined("Mollie payment expired.", "expired"),
+                _ => PaymentResult.TransientFailure($"Unexpected Mollie payment status: {payment.Status}", payment.Status)
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -560,12 +569,12 @@ public class MolliePaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Mollie API while processing payment {PaymentId}", paymentId);
-            return PaymentResult.Failed($"Network error communicating with Mollie: {ex.Message}");
+            return PaymentResult.TransientFailure($"Network error communicating with Mollie: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing Mollie payment {PaymentId}", paymentId);
-            return PaymentResult.Failed(ex.Message);
+            return PaymentResult.TransientFailure("The Mollie payment status could not be confirmed.");
         }
     }
 
@@ -581,12 +590,19 @@ public class MolliePaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Mollie is not configured.");
@@ -615,7 +631,7 @@ public class MolliePaymentProvider(
                 var resolvedCurrency = currencyCode;
                 if (string.IsNullOrWhiteSpace(resolvedCurrency))
                 {
-                    var (payment, fetchError, fetchCode) = await FetchPaymentAsync(transactionId, config, cancellationToken);
+                    var (payment, fetchError, fetchCode, _) = await FetchPaymentAsync(transactionId, config, cancellationToken);
                     if (payment is null)
                     {
                         return PaymentCaptureResult.Failure(
@@ -641,7 +657,7 @@ public class MolliePaymentProvider(
                 relativeUri,
                 config.ApiKey,
                 json,
-                idempotencyKey: Guid.NewGuid().ToString());
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString());
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -650,7 +666,7 @@ public class MolliePaymentProvider(
                 var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning("Mollie capture failed for {TransactionId}: {StatusCode} - {Error}",
                     transactionId, response.StatusCode, errorMessage);
-                return PaymentCaptureResult.Failure(errorMessage, errorCode);
+                return CaptureFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var capture = JsonSerializer.Deserialize<MollieCaptureResponse>(responseBody, MollieJsonOptions.Default);
@@ -679,12 +695,12 @@ public class MolliePaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Mollie API while capturing payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure($"Network error communicating with Mollie: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Network error communicating with Mollie: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Mollie payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -734,7 +750,7 @@ public class MolliePaymentProvider(
             // check isCancelable and fall back to DELETE /v2/payments/{id}.
             if (releaseResponse.StatusCode is HttpStatusCode.UnprocessableEntity or HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
             {
-                var (payment, _, _) = await FetchPaymentAsync(transactionId, config, cancellationToken);
+                var (payment, _, _, _) = await FetchPaymentAsync(transactionId, config, cancellationToken);
                 if (payment is not null &&
                     string.Equals(payment.Status, "open", StringComparison.OrdinalIgnoreCase) &&
                     payment.IsCancelable == true)
@@ -791,19 +807,20 @@ public class MolliePaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Mollie is not configured.");
+            return RefundResult.Refused("Mollie is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for refund.");
+            return RefundResult.Refused("Transaction ID is required for refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var refundAmount = request.Amount;
@@ -813,28 +830,26 @@ public class MolliePaymentProvider(
             // If either is omitted (e.g., full refund), fetch the payment to resolve remaining refundable amount and currency.
             if (!refundAmount.HasValue || string.IsNullOrWhiteSpace(currency))
             {
-                var (payment, fetchError, fetchCode) = await FetchPaymentAsync(request.TransactionId, config, cancellationToken);
+                var (payment, fetchError, fetchCode, _) = await FetchPaymentAsync(request.TransactionId, config, cancellationToken);
                 if (payment is null)
                 {
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         fetchError ?? "Failed to retrieve Mollie payment details for refund.",
                         fetchCode);
                 }
 
                 currency ??= payment.AmountRemaining?.Currency ?? payment.Amount?.Currency;
-                refundAmount ??= ParseMollieAmount(payment.AmountRemaining?.Value)
-                    ?? ParseMollieAmount(payment.Amount?.Value)
-                    ?? request.OriginalAmount;
+                refundAmount ??= ResolveFullRefundAmount(payment) ?? request.OriginalAmount;
             }
 
             if (string.IsNullOrWhiteSpace(currency))
             {
-                return RefundResult.Failure("Currency code is required for Mollie refunds.");
+                return RefundResult.Refused("Currency code is required for Mollie refunds.");
             }
 
             if (!refundAmount.HasValue || refundAmount.Value <= 0m)
             {
-                return RefundResult.Failure("Unable to determine a valid refund amount.");
+                return RefundResult.Refused("Unable to determine a valid refund amount.");
             }
 
             var isOAuthToken = IsOAuthOrOrgAccessToken(config.ApiKey);
@@ -844,7 +859,7 @@ public class MolliePaymentProvider(
                 Description = string.IsNullOrWhiteSpace(request.Reason)
                     ? null
                     : TruncateDescription(request.Reason),
-                Metadata = request.Metadata,
+                Metadata = BuildRefundMetadata(request.Metadata),
                 Testmode = isOAuthToken && config.IsTestMode ? true : null
             };
 
@@ -855,6 +870,7 @@ public class MolliePaymentProvider(
                 : Guid.NewGuid().ToString();
             using var httpRequest = CreateHttpRequest(HttpMethod.Post, relativeUri, config.ApiKey, json, idempotencyKey);
 
+            isSent = true;
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -863,10 +879,17 @@ public class MolliePaymentProvider(
                 var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning("Mollie refund failed for {TransactionId}: {StatusCode} - {Error}",
                     request.TransactionId, response.StatusCode, errorMessage);
-                return RefundResult.Failure(errorMessage, errorCode);
+                return RefundFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var refund = JsonSerializer.Deserialize<MollieRefundResponse>(responseBody, MollieJsonOptions.Default);
+            if (IsFailedRefundStatus(refund?.Status))
+            {
+                logger.LogWarning("Mollie refund {RefundId} for {TransactionId} was returned with status {Status}",
+                    refund?.Id, request.TransactionId, refund?.Status);
+                return RefundResult.Refused("Mollie could not complete the refund.", refund?.Status);
+            }
+
             var refundedAmount = ParseMollieAmount(refund?.Amount?.Value) ?? refundAmount.Value;
             var refundResponseId = refund?.Id;
             var refundId = !string.IsNullOrWhiteSpace(refundResponseId)
@@ -882,12 +905,12 @@ public class MolliePaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Mollie API while refunding payment {TransactionId}", request.TransactionId);
-            return RefundResult.Failure($"Network error communicating with Mollie: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with Mollie: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Mollie payment {TransactionId}", request.TransactionId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 
@@ -1095,7 +1118,7 @@ public class MolliePaymentProvider(
                 return paymentLink is not null && string.Equals(paymentLink.Id, resourceId, StringComparison.Ordinal);
             }
 
-            var (payment, _, _) = await FetchPaymentAsync(resourceId, config, cancellationToken);
+            var (payment, _, _, _) = await FetchPaymentAsync(resourceId, config, cancellationToken);
             return payment is not null && string.Equals(payment.Id, resourceId, StringComparison.Ordinal);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1161,14 +1184,38 @@ public class MolliePaymentProvider(
                 return WebhookProcessingResult.Failure("Invalid Mollie webhook payload: missing payment id.");
             }
 
-            var (payment, errorMessage, _) = await FetchPaymentAsync(resourceId, config, cancellationToken);
+            var (payment, errorMessage, _, _) = await FetchPaymentAsync(resourceId, config, cancellationToken, embedRefunds: true);
             if (payment is null)
             {
                 return WebhookProcessingResult.Failure(
                     errorMessage ?? $"Failed to fetch Mollie payment '{resourceId}'.");
             }
 
-            return MapPaymentToWebhookResult(payment, eventIdOverride: null, eventTypeHint: null);
+            if (FindFailedRefundsToReport(payment) is [var newest, ..] failedRefunds)
+            {
+                var failure = new WebhookProcessingResult
+                {
+                    Success = true,
+                    EventType = WebhookEventType.RefundFailed,
+                    TransactionId = newest.Id,
+                    OriginalTransactionId = payment.Id ?? resourceId,
+                    InvoiceId = TryExtractInvoiceId(payment.Metadata),
+                    Amount = ParseMollieAmount(newest.Amount?.Value),
+                    CurrencyCode = newest.Amount?.Currency,
+                    EventId = string.Join(',', failedRefunds.Select(r => $"{r.Id}:{r.Status?.Trim().ToLowerInvariant()}")),
+                    RefundEntries = failedRefunds
+                        .Select(r => new WebhookRefundEntry
+                        {
+                            TransactionId = r.Id!,
+                            Amount = ParseMollieAmount(r.Amount?.Value) ?? 0m,
+                            CurrencyCode = r.Amount?.Currency
+                        })
+                        .ToList()
+                };
+                return await AddChargebacksAsync(failure, payment, config, eventIdOverride: null, cancellationToken);
+            }
+
+            return await MapPaymentWithChargebacksAsync(payment, config, eventIdOverride: null, eventTypeHint: null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1248,9 +1295,9 @@ public class MolliePaymentProvider(
             {
                 EventType = "chargeback.received",
                 DisplayName = "Chargeback Received",
-                Description = "Fired when a customer disputes a Mollie payment and a chargeback is opened.",
+                Description = "Fired when a Mollie payment is charged back. Mollie has then taken the money from your balance.",
                 Category = WebhookEventCategory.Dispute,
-                MerchelloEventType = WebhookEventType.DisputeOpened
+                MerchelloEventType = WebhookEventType.DisputeResolved
             },
             new()
             {
@@ -1317,6 +1364,7 @@ public class MolliePaymentProvider(
                         id = chargebackId,
                         paymentId = parentPaymentId,
                         amount = formattedAmount,
+                        createdAt,
                         reason = new
                         {
                             code = "AM04",
@@ -1489,7 +1537,14 @@ public class MolliePaymentProvider(
                     embedded.Id = webhookEvent.EntityId;
                 }
 
-                return MapPaymentToWebhookResult(embedded, webhookEvent.Id, webhookEvent.Type);
+                if (IsChargeback(embedded, webhookEvent.Type))
+                {
+                    return MapChargebackToWebhookResult(embedded, webhookEvent);
+                }
+
+                return allowNetworkFetch && config is not null
+                    ? await MapPaymentWithChargebacksAsync(embedded, config, webhookEvent.Id, webhookEvent.Type, cancellationToken)
+                    : MapPaymentToWebhookResult(embedded, webhookEvent.Id, webhookEvent.Type);
             }
 
             // Thin Next-Gen chargeback event without embedded entity: fetch authoritative chargeback details when possible
@@ -1501,6 +1556,11 @@ public class MolliePaymentProvider(
                 if (allowNetworkFetch && config is not null)
                 {
                     chargebackEntity = await FetchChargebackAsync(webhookEvent.EntityId, config, cancellationToken);
+                    if (chargebackEntity is null)
+                    {
+                        // Without it nobody knows which payment lost its money. Mollie sends the event again.
+                        return WebhookProcessingResult.Failure($"Failed to fetch Mollie chargeback '{webhookEvent.EntityId}'.");
+                    }
                 }
 
                 chargebackEntity ??= new MolliePaymentResponse
@@ -1519,7 +1579,17 @@ public class MolliePaymentProvider(
                     chargebackEntity.Id = webhookEvent.EntityId;
                 }
 
-                return MapPaymentToWebhookResult(chargebackEntity, webhookEvent.Id, webhookEvent.Type);
+                return MapChargebackToWebhookResult(chargebackEntity, webhookEvent);
+            }
+
+            // Thin Next-Gen refund failure: the refund ID is all that is needed to reverse the recorded refund
+            if (webhookEvent.EntityId?.StartsWith("re_", StringComparison.Ordinal) == true &&
+                IsFailedRefundStatus(DeriveRefundStatusFromEventType(webhookEvent.Type)))
+            {
+                return MapPaymentToWebhookResult(
+                    new MolliePaymentResponse { Resource = "refund", Id = webhookEvent.EntityId },
+                    webhookEvent.Id,
+                    webhookEvent.Type);
             }
 
             // Thin Next-Gen event without embedded entity: fetch authoritative payment from Mollie API
@@ -1528,14 +1598,14 @@ public class MolliePaymentProvider(
                 !string.IsNullOrWhiteSpace(webhookEvent.EntityId) &&
                 IsValidMolliePaymentId(webhookEvent.EntityId))
             {
-                var (fetchedPayment, fetchError, _) = await FetchPaymentAsync(webhookEvent.EntityId, config, cancellationToken);
+                var (fetchedPayment, fetchError, _, _) = await FetchPaymentAsync(webhookEvent.EntityId, config, cancellationToken);
                 if (fetchedPayment is null)
                 {
                     return WebhookProcessingResult.Failure(
                         fetchError ?? $"Failed to fetch Mollie payment '{webhookEvent.EntityId}'.");
                 }
 
-                return MapPaymentToWebhookResult(fetchedPayment, webhookEvent.Id, webhookEvent.Type);
+                return await MapPaymentWithChargebacksAsync(fetchedPayment, config, webhookEvent.Id, webhookEvent.Type, cancellationToken);
             }
 
             return WebhookProcessingResult.Failure("Mollie webhook payload did not include a recognizable payment entity.");
@@ -1578,12 +1648,144 @@ public class MolliePaymentProvider(
                     : $"{paymentLinkId}:no_payments");
         }
 
-        return MapPaymentToWebhookResult(
+        return await MapPaymentWithChargebacksAsync(
             selectedPayment,
+            config,
             eventIdOverride,
             eventTypeHint: null,
+            cancellationToken,
             fallbackInvoiceId: TryExtractInvoiceIdFromDescription(fallbackDescription));
     }
+
+    /// <summary>
+    /// Maps a payment with its refunds and its chargebacks. Mollie sends the same webhook for both.
+    /// </summary>
+    private async Task<WebhookProcessingResult> MapPaymentWithChargebacksAsync(
+        MolliePaymentResponse payment,
+        MollieConfiguration config,
+        string? eventIdOverride,
+        string? eventTypeHint,
+        CancellationToken cancellationToken,
+        Guid? fallbackInvoiceId = null)
+    {
+        var mapped = MapPaymentToWebhookResult(payment, eventIdOverride, eventTypeHint, fallbackInvoiceId);
+        if (mapped.EventType == WebhookEventType.DisputeOpened && ParseMollieAmount(payment.AmountRefunded?.Value) is > 0m)
+        {
+            var refund = MapPaymentToWebhookResult(payment, eventIdOverride, "payment.refunded", fallbackInvoiceId);
+            var withChargebacks = await AddChargebacksAsync(refund, payment, config, eventIdOverride, cancellationToken);
+            // Without its chargebacks the payment stays an open dispute
+            return withChargebacks is { Success: true, DisputeEntries: null } ? mapped : withChargebacks;
+        }
+
+        return await AddChargebacksAsync(mapped, payment, config, eventIdOverride, cancellationToken);
+    }
+
+    /// <summary>
+    /// A payment that was charged back only has the total, so its chargebacks are read as well: each is reported under its
+    /// own ID, the same one that chargeback events have, so no chargeback is ever recorded twice. A refund stays in the result.
+    /// </summary>
+    private async Task<WebhookProcessingResult> AddChargebacksAsync(
+        WebhookProcessingResult mapped,
+        MolliePaymentResponse payment,
+        MollieConfiguration config,
+        string? eventIdOverride,
+        CancellationToken cancellationToken)
+    {
+        var isRefund = mapped.EventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed;
+        // Mollie does not say whether a reversed chargeback leaves the total. The link tells that there was one.
+        var isChargedBack = ParseMollieAmount(payment.AmountChargedBack?.Value) is > 0m ||
+            ((isRefund || mapped.EventType == WebhookEventType.PaymentCompleted) && !string.IsNullOrWhiteSpace(payment.Links?.Chargebacks?.Href));
+        if (!isChargedBack || payment.Id is not { Length: > 0 } paymentId)
+        {
+            return mapped;
+        }
+
+        var chargebacks = await FetchChargebacksAsync($"payments/{Uri.EscapeDataString(paymentId)}/chargebacks?limit=250", paymentId, config, cancellationToken);
+        if (chargebacks is null)
+        {
+            return WebhookProcessingResult.Failure($"Failed to fetch the chargebacks of Mollie payment '{paymentId}'.");
+        }
+
+        var entries = chargebacks
+            .Where(c => !string.IsNullOrWhiteSpace(c.Id))
+            .Select(c => new WebhookDisputeEntry
+            {
+                DisputeId = c.Id!,
+                Outcome = GetChargebackOutcome(c, eventType: null),
+                Amount = ParseMollieAmount(c.Amount?.Value),
+                CurrencyCode = c.Amount?.Currency,
+                Reason = ExtractReason(c.Reason),
+                OccurredAtUtc = ParseMollieTime(c.ReversedAt ?? c.CreatedAt)
+            })
+            .ToList();
+        if (entries.Count == 0)
+        {
+            // Nobody can tell what happened to the money, so this stays an open dispute
+            return mapped;
+        }
+
+        // A chargeback that comes or goes is a new event, also when the totals stay the same
+        var chargebackState = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(',', entries.Select(e => $"{e.DisputeId}={e.Outcome}")))));
+        if (isRefund)
+        {
+            return new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = mapped.EventType,
+                TransactionId = mapped.TransactionId,
+                OriginalTransactionId = mapped.OriginalTransactionId,
+                InvoiceId = mapped.InvoiceId,
+                Amount = mapped.Amount,
+                CurrencyCode = mapped.CurrencyCode,
+                IsCumulativeRefundAmount = mapped.IsCumulativeRefundAmount,
+                RefundEntries = mapped.RefundEntries,
+                EventId = !string.IsNullOrWhiteSpace(eventIdOverride) ? eventIdOverride : $"{mapped.EventId}:chargebacks:{chargebackState}",
+                DisputeEntries = entries
+            };
+        }
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.DisputeResolved,
+            TransactionId = entries[0].DisputeId,
+            OriginalTransactionId = paymentId,
+            InvoiceId = mapped.InvoiceId,
+            Amount = entries[0].Amount,
+            CurrencyCode = entries[0].CurrencyCode ?? mapped.CurrencyCode,
+            Reason = entries[0].Reason,
+            DisputeOutcome = entries[0].Outcome,
+            OccurredAtUtc = entries[0].OccurredAtUtc,
+            EventId = !string.IsNullOrWhiteSpace(eventIdOverride) ? eventIdOverride : $"{paymentId}:chargebacks:{chargebackState}",
+            DisputeEntries = entries
+        };
+    }
+
+    private static bool IsChargeback(MolliePaymentResponse entity, string? eventType) =>
+        string.Equals(entity.Resource, "chargeback", StringComparison.OrdinalIgnoreCase) ||
+        eventType?.StartsWith("chargeback.", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static WebhookProcessingResult MapChargebackToWebhookResult(MolliePaymentResponse chargeback, MollieWebhookEvent webhookEvent)
+    {
+        var result = MapPaymentToWebhookResult(chargeback, webhookEvent.Id, webhookEvent.Type);
+        result.OccurredAtUtc ??= ParseMollieTime(webhookEvent.CreatedAt);
+        return result;
+    }
+
+    /// <summary>
+    /// Mollie takes the money from the balance when it receives a chargeback, and gives it back when the chargeback is
+    /// reversed. It has no state in between.
+    /// </summary>
+    private static string GetChargebackOutcome(MolliePaymentResponse chargeback, string? eventType) =>
+        !string.IsNullOrWhiteSpace(chargeback.ReversedAt) ||
+        string.Equals(eventType, "chargeback.reversed", StringComparison.OrdinalIgnoreCase)
+            ? "won"
+            : "lost";
+
+    private static DateTime? ParseMollieTime(string? time) =>
+        DateTime.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
 
     private static WebhookProcessingResult MapPaymentToWebhookResult(
         MolliePaymentResponse payment,
@@ -1592,11 +1794,7 @@ public class MolliePaymentProvider(
         Guid? fallbackInvoiceId = null)
     {
         // 1. Next-Gen chargeback entity (chargeback.received / chargeback.reversed)
-        var isChargebackEntity = string.Equals(payment.Resource, "chargeback", StringComparison.OrdinalIgnoreCase) ||
-                                 (!string.IsNullOrWhiteSpace(eventTypeHint) &&
-                                  eventTypeHint.StartsWith("chargeback.", StringComparison.OrdinalIgnoreCase));
-
-        if (isChargebackEntity)
+        if (IsChargeback(payment, eventTypeHint))
         {
             var chargebackId = !string.IsNullOrWhiteSpace(payment.Id) ? payment.Id : payment.PaymentId;
             if (string.IsNullOrWhiteSpace(chargebackId))
@@ -1604,8 +1802,7 @@ public class MolliePaymentProvider(
                 return WebhookProcessingResult.Failure("Mollie chargeback webhook payload did not contain a chargeback ID.");
             }
 
-            var isReversed = string.Equals(eventTypeHint, "chargeback.reversed", StringComparison.OrdinalIgnoreCase) ||
-                             !string.IsNullOrWhiteSpace(payment.ReversedAt);
+            var outcome = GetChargebackOutcome(payment, eventTypeHint);
             var disputeInvoiceId = TryExtractInvoiceId(payment.Metadata)
                 ?? TryExtractInvoiceIdFromDescription(payment.Description)
                 ?? fallbackInvoiceId;
@@ -1614,10 +1811,10 @@ public class MolliePaymentProvider(
             var disputeReason = ExtractReason(payment.Reason);
             var disputeEventId = !string.IsNullOrWhiteSpace(eventIdOverride)
                 ? eventIdOverride
-                : $"{chargebackId}:{(isReversed ? "reversed" : "received")}";
+                : $"{chargebackId}:{(outcome == "won" ? "reversed" : "received")}";
 
-            return WebhookProcessingResult.Successful(
-                eventType: isReversed ? WebhookEventType.DisputeResolved : WebhookEventType.DisputeOpened,
+            var chargebackResult = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeResolved,
                 transactionId: chargebackId,
                 invoiceId: disputeInvoiceId,
                 amount: disputeAmount,
@@ -1625,7 +1822,10 @@ public class MolliePaymentProvider(
                 currencyCode: disputeCurrency,
                 originalTransactionId: !string.IsNullOrWhiteSpace(payment.PaymentId) ? payment.PaymentId : null,
                 reason: disputeReason,
-                disputeOutcome: isReversed ? "won" : null);
+                disputeOutcome: outcome);
+            // When the chargeback got to this state, so that an event that arrives late does not undo a newer one
+            chargebackResult.OccurredAtUtc = ParseMollieTime(outcome == "won" ? payment.ReversedAt : payment.CreatedAt);
+            return chargebackResult;
         }
 
         // 2. Next-Gen refund entity (resource == "refund", id = re_*, paymentId = tr_*)
@@ -1651,7 +1851,9 @@ public class MolliePaymentProvider(
                 : $"{refundId}:{refundStatus ?? "unknown"}";
 
             return WebhookProcessingResult.Successful(
-                eventType: isCompletedRefund ? WebhookEventType.RefundCompleted : WebhookEventType.Unknown,
+                eventType: isCompletedRefund
+                    ? WebhookEventType.RefundCompleted
+                    : IsFailedRefundStatus(refundStatus) ? WebhookEventType.RefundFailed : WebhookEventType.Unknown,
                 transactionId: refundId,
                 invoiceId: refundInvoiceId,
                 amount: refundAmount,
@@ -1788,12 +1990,78 @@ public class MolliePaymentProvider(
         };
     }
 
-    private async Task<(MolliePaymentResponse? Payment, string? ErrorMessage, string? ErrorCode)> FetchPaymentAsync(
+    /// <summary>
+    /// Mollie reports refund progress only by re-sending the payment ID, so failed refunds have to be looked for.
+    /// Walks from the newest refund and stops at the first one created outside Merchello that did not fail,
+    /// because that one still has to be recorded from amountRefunded.
+    /// </summary>
+    private static List<MollieRefundResponse> FindFailedRefundsToReport(MolliePaymentResponse payment)
+    {
+        if (payment.Embedded?.Refunds is not { Count: > 0 } refunds)
+        {
+            return [];
+        }
+
+        List<MollieRefundResponse> failed = [];
+        foreach (var refund in refunds.OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal))
+        {
+            if (IsFailedRefundStatus(refund.Status) && !string.IsNullOrWhiteSpace(refund.Id))
+            {
+                failed.Add(refund);
+            }
+            else if (!IsMerchelloRefund(refund))
+            {
+                break;
+            }
+        }
+
+        return failed;
+    }
+
+    private static bool IsFailedRefundStatus(string? status) =>
+        status?.Trim().ToLowerInvariant() is "failed" or "canceled" or "cancelled";
+
+    private static bool IsMerchelloRefund(MollieRefundResponse refund) =>
+        refund.Metadata is { ValueKind: JsonValueKind.Object } metadata &&
+        metadata.TryGetProperty("source", out var source) &&
+        source.ValueKind == JsonValueKind.String &&
+        string.Equals(source.GetString(), "merchello", StringComparison.Ordinal);
+
+    private static Dictionary<string, string> BuildRefundMetadata(Dictionary<string, string>? metadata) =>
+        new(metadata ?? []) { ["source"] = "merchello" };
+
+    // amountRemaining can exceed what the customer paid (Mollie allows goodwill refunds on top for some methods).
+    private static decimal? ResolveFullRefundAmount(MolliePaymentResponse payment)
+    {
+        var remaining = ParseMollieAmount(payment.AmountRemaining?.Value);
+        if (ParseMollieAmount(payment.Amount?.Value) is not { } paid)
+        {
+            return remaining;
+        }
+
+        var unrefunded = paid - (ParseMollieAmount(payment.AmountRefunded?.Value) ?? 0m);
+        return remaining.HasValue ? Math.Min(remaining.Value, unrefunded) : unrefunded;
+    }
+
+    private static bool IsMoneyTaken(MolliePaymentResponse payment) =>
+        payment.Status?.Trim().ToLowerInvariant() is "paid" or "authorized" or "pending";
+
+    private static bool IsUnconfirmedLookupStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.Unauthorized
+            or HttpStatusCode.Forbidden
+            or HttpStatusCode.RequestTimeout
+            or HttpStatusCode.TooManyRequests ||
+        (int)statusCode >= 500;
+
+    private async Task<(MolliePaymentResponse? Payment, string? ErrorMessage, string? ErrorCode, bool IsUnconfirmed)> FetchPaymentAsync(
         string paymentId,
         MollieConfiguration config,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool embedRefunds = false)
     {
-        var relativeUri = AppendTestModeQueryIfNeeded($"payments/{Uri.EscapeDataString(paymentId)}", config);
+        var relativeUri = AppendTestModeQueryIfNeeded(
+            $"payments/{Uri.EscapeDataString(paymentId)}{(embedRefunds ? "?embed=refunds" : string.Empty)}",
+            config);
         using var httpRequest = CreateHttpRequest(HttpMethod.Get, relativeUri, config.ApiKey);
         using var response = await SendAsync(httpRequest, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1803,16 +2071,16 @@ public class MolliePaymentProvider(
             var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
             logger.LogWarning("Mollie payment lookup failed for {PaymentId}: {StatusCode} - {Error}",
                 paymentId, response.StatusCode, errorMessage);
-            return (null, errorMessage, errorCode);
+            return (null, errorMessage, errorCode, IsUnconfirmedLookupStatus(response.StatusCode));
         }
 
         var payment = JsonSerializer.Deserialize<MolliePaymentResponse>(responseBody, MollieJsonOptions.Default);
         if (payment is null)
         {
-            return (null, "Mollie returned an empty payment response.", null);
+            return (null, "Mollie returned an empty payment response.", null, true);
         }
 
-        return (payment, null, null);
+        return (payment, null, null, false);
     }
 
     private async Task<(MolliePaymentLinkResponse? PaymentLink, string? ErrorMessage, string? ErrorCode)> FetchPaymentLinkAsync(
@@ -1845,11 +2113,20 @@ public class MolliePaymentProvider(
     private async Task<MolliePaymentResponse?> FetchChargebackAsync(
         string chargebackId,
         MollieConfiguration config,
+        CancellationToken cancellationToken) =>
+        (await FetchChargebacksAsync("chargebacks?limit=250", chargebackId, config, cancellationToken))?
+        .FirstOrDefault(c => string.Equals(c.Id, chargebackId, StringComparison.Ordinal));
+
+    /// <returns>Null when Mollie could not be read.</returns>
+    private async Task<List<MolliePaymentResponse>?> FetchChargebacksAsync(
+        string uri,
+        string resourceId,
+        MollieConfiguration config,
         CancellationToken cancellationToken)
     {
         try
         {
-            var relativeUri = AppendTestModeQueryIfNeeded("chargebacks?limit=250", config);
+            var relativeUri = AppendTestModeQueryIfNeeded(uri, config);
             using var httpRequest = CreateHttpRequest(HttpMethod.Get, relativeUri, config.ApiKey);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1858,16 +2135,15 @@ public class MolliePaymentProvider(
             {
                 var (errorMessage, _) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning(
-                    "Mollie chargebacks lookup failed while resolving {ChargebackId}: {StatusCode} - {Error}",
-                    chargebackId,
+                    "Mollie chargebacks lookup failed while resolving {ResourceId}: {StatusCode} - {Error}",
+                    resourceId,
                     response.StatusCode,
                     errorMessage);
                 return null;
             }
 
             var list = JsonSerializer.Deserialize<MolliePaymentListResponse>(responseBody, MollieJsonOptions.Default);
-            return list?.Embedded?.Chargebacks?
-                .FirstOrDefault(c => string.Equals(c.Id, chargebackId, StringComparison.Ordinal));
+            return list?.Embedded?.Chargebacks ?? [];
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1875,7 +2151,7 @@ public class MolliePaymentProvider(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to fetch Mollie chargeback details for {ChargebackId}.", chargebackId);
+            logger.LogWarning(ex, "Failed to fetch Mollie chargeback details for {ResourceId}.", resourceId);
             return null;
         }
     }
@@ -1945,13 +2221,17 @@ public class MolliePaymentProvider(
         };
     }
 
-    private List<MolliePaymentLine>? BuildMollieLines(
-        IReadOnlyList<PaymentRequestLineItem>? orderLines,
-        string currencyCode)
+    private List<MolliePaymentLine> BuildMollieLines(PaymentRequest request)
     {
-        if (orderLines is not { Count: > 0 })
+        var currencyCode = request.Currency;
+        var amount = currencyService.Round(request.Amount, currencyCode);
+        var orderLines = request.OrderLines;
+
+        // Order lines are absent for part payments (deposits, gift card remainders), but Klarna requires lines
+        // that add up to the payment amount, so those are sent as a single line.
+        if (orderLines is not { Count: > 0 } || orderLines.Sum(l => l.TotalAmount) != amount)
         {
-            return null;
+            return [BuildSingleMollieLine(request, amount)];
         }
 
         var lines = new List<MolliePaymentLine>(orderLines.Count);
@@ -1969,20 +2249,78 @@ public class MolliePaymentProvider(
                 Quantity = Math.Max(1, line.Quantity),
                 UnitPrice = BuildMollieAmount(line.UnitPrice, currencyCode),
                 TotalAmount = BuildMollieAmount(line.TotalAmount, currencyCode),
-                VatRate = line.TaxRate.ToString("F2", CultureInfo.InvariantCulture),
-                VatAmount = BuildMollieAmount(line.TaxAmount, currencyCode),
-                Sku = string.IsNullOrWhiteSpace(line.Sku) ? null : line.Sku.Trim()
+                VatRate = FormatMollieVatRate(line.TaxRate),
+                VatAmount = BuildMollieVatAmount(line.TotalAmount, line.TaxRate, currencyCode),
+                Sku = TruncateSku(line.Sku)
             });
         }
 
         return lines;
     }
 
+    private MolliePaymentLine BuildSingleMollieLine(PaymentRequest request, decimal amount)
+    {
+        decimal? vatRate = request.TaxAmount is { } tax && tax > 0m && tax < amount
+            ? Math.Round(tax / (amount - tax) * 100m, 2, MidpointRounding.AwayFromZero)
+            : null;
+
+        return new MolliePaymentLine
+        {
+            Type = "physical",
+            Description = TruncateDescription(string.IsNullOrWhiteSpace(request.Description) ? "Order" : request.Description),
+            Quantity = 1,
+            UnitPrice = BuildMollieAmount(amount, request.Currency),
+            TotalAmount = BuildMollieAmount(amount, request.Currency),
+            VatRate = vatRate.HasValue ? FormatMollieVatRate(vatRate.Value) : null,
+            VatAmount = vatRate.HasValue ? BuildMollieVatAmount(amount, vatRate.Value, request.Currency) : null
+        };
+    }
+
+    // Mollie documents rates with 2 decimals only, such as "21.00", and does not say whether it takes more
+    private static decimal RoundMollieVatRate(decimal vatRate) => Math.Round(vatRate, 2, MidpointRounding.AwayFromZero);
+
+    private static string FormatMollieVatRate(decimal vatRate) =>
+        RoundMollieVatRate(vatRate).ToString("F2", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Mollie refuses a vatAmount other than totalAmount × (vatRate / (100 + vatRate)), so it is worked out from the rate that
+    /// is sent. It can differ a little from the tax on the invoice, for a rate such as 8.875. The amount to pay does not change.
+    /// https://docs.mollie.com/reference/create-payment
+    /// </summary>
+    private MollieAmount BuildMollieVatAmount(decimal totalAmount, decimal vatRate, string currencyCode)
+    {
+        var rate = RoundMollieVatRate(vatRate);
+        return BuildMollieAmount(totalAmount * rate / (100m + rate), currencyCode);
+    }
+
+    private static string? TruncateSku(string? sku)
+    {
+        var trimmed = sku?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return null;
+        }
+
+        return trimmed.Length > MaxSkuLength ? trimmed[..MaxSkuLength] : trimmed;
+    }
+
+    // Mollie rejects the whole payment when the optional phone number is not E.164.
+    private static string? NormalizePhone(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone))
+        {
+            return null;
+        }
+
+        var normalized = string.Concat(phone.Where(c => c == '+' || char.IsAsciiDigit(c)));
+        return Regex.IsMatch(normalized, "^\\+[1-9][0-9]{6,14}$", RegexOptions.CultureInvariant) ? normalized : null;
+    }
+
     private static MollieAddress? BuildMollieBillingAddress(PaymentRequest request)
     {
         var (givenName, familyName) = SplitCustomerName(request.CustomerName);
         var email = string.IsNullOrWhiteSpace(request.CustomerEmail) ? null : request.CustomerEmail.Trim();
-        var phone = string.IsNullOrWhiteSpace(request.BillingPhone) ? null : request.BillingPhone.Trim();
+        var phone = NormalizePhone(request.BillingPhone);
         var streetAndNumber = string.IsNullOrWhiteSpace(request.BillingAddressOne) ? null : request.BillingAddressOne.Trim();
         var streetAdditional = string.IsNullOrWhiteSpace(request.BillingAddressTwo) ? null : request.BillingAddressTwo.Trim();
         var postalCode = string.IsNullOrWhiteSpace(request.BillingPostalCode) ? null : request.BillingPostalCode.Trim();
@@ -2030,7 +2368,8 @@ public class MolliePaymentProvider(
         var spaceIndex = trimmed.IndexOf(' ');
         if (spaceIndex <= 0)
         {
-            return (trimmed, null);
+            // Klarna requires both names, so a single name is used for each.
+            return (trimmed, trimmed);
         }
 
         var givenName = trimmed[..spaceIndex].Trim();

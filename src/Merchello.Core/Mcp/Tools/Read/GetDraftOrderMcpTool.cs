@@ -33,13 +33,15 @@ public class GetDraftOrderMcpTool(IDraftOrderService draftOrderService) : IMcpTo
             return McpToolResult.Error("not_found", $"Draft order '{draftOrderId}' was not found.");
         }
 
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         return McpToolResult.Ok(new
         {
             draft.Id,
             draft.DraftNumber,
             status = draft.Status.ToString(),
             draft.CustomerId,
-            customerName = draft.BillingAddress?.Name,
+            customerName = canReadCustomers ? draft.BillingAddress?.Name : null,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             maskedCustomerEmail = SearchCustomersMcpTool.MaskEmail(draft.CustomerEmail),
             billingCountryCode = draft.BillingAddress?.CountryCode,
             shippingCountryCode = draft.ShippingAddress?.CountryCode,

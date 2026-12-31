@@ -109,6 +109,7 @@ public class EnterpriseConfigFixesTests
         var attachmentStorageMock = new Mock<IEmailAttachmentStorageService>();
         var templateRendererMock = new Mock<IEmailTemplateRenderer>();
         var emailSenderMock = new Mock<IEmailSender>();
+        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         var sampleFactoryMock = new Mock<ISampleNotificationFactory>();
 
         EmailModel<DummyEmailNotification>? capturedModel = null;
@@ -384,6 +385,26 @@ public class EnterpriseConfigFixesTests
             "mollie",
             isTestMode: false,
             """{"apiKey":"live_abc123"}""").ShouldBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: true,
+            """{"clientId":"live-store-1234"}""").ShouldNotBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: false,
+            """{"clientId":"sandbox-store-1234"}""").ShouldNotBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: true,
+            """{"clientId":"sandbox-store-1234"}""").ShouldBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: false,
+            """{"clientId":"live-store-1234"}""").ShouldBeNull();
     }
 
     [Fact]
@@ -441,9 +462,11 @@ public class EnterpriseConfigFixesTests
         var shirtsType = builder.CreateProductType("Shirts", "shirts");
         var mugsType = builder.CreateProductType("Mugs", "mugs");
         var shirtRoot = builder.CreateProductRoot("Cotton Shirt", productType: shirtsType);
+        builder.AddWarehouseToProductRoot(shirtRoot, warehouse);
         var shirt = builder.CreateProduct("Cotton Shirt M", shirtRoot, price: 25m);
         builder.CreateProductWarehouse(shirt, warehouse, stock: 7, trackStock: true); // <= 8 => LowStock!
         var mugRoot = builder.CreateProductRoot("Coffee Mug", productType: mugsType);
+        builder.AddWarehouseToProductRoot(mugRoot, warehouse);
         var mug = builder.CreateProduct("Coffee Mug", mugRoot, price: 12m);
         builder.CreateProductWarehouse(mug, warehouse, stock: 50, trackStock: true);
         await builder.SaveChangesAsync();

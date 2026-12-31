@@ -21,6 +21,11 @@ public class GetPriceListMcpTool(IPriceListService priceListService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var priceListId = McpToolJsonHelper.GetOptionalGuid(arguments, "priceListId");
         if (!priceListId.HasValue)
         {

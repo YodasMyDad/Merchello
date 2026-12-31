@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -9,14 +10,10 @@ using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
-public class ManageProductTypeProposalHandler(IProductTypeService productTypeService) : IMcpProposalHandler
+public class ManageProductTypeProposalHandler(
+    IProductTypeService productTypeService,
+    SlugHelper? slugHelper = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.ManageProductType;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -34,80 +31,81 @@ public class ManageProductTypeProposalHandler(IProductTypeService productTypeSer
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        ProductTypePayload? payload;
-        try
+        if (!McpProposalArguments<ProductTypePayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<ProductTypePayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid product type arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || string.IsNullOrWhiteSpace(payload.Name))
+        var payload = args.Value;
+        if (string.IsNullOrWhiteSpace(payload.Name))
         {
-            result.AddErrorMessage("name is required.");
-            return result;
+            return McpProposalResult.Rejected("name is required.");
         }
 
-        payload.Name = payload.Name.Trim();
-        var existingTypes = await productTypeService.GetProductTypes(ct);
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
-
+        ProductType? existing = null;
         if (payload.Id.HasValue)
         {
-            var existing = existingTypes.FirstOrDefault(t => t.Id == payload.Id.Value);
+            existing = (await productTypeService.GetProductTypes(ct)).FirstOrDefault(t => t.Id == payload.Id.Value);
             if (existing == null)
             {
-                result.AddErrorMessage($"ProductType '{payload.Id}' was not found.");
-                return result;
+                return McpProposalResult.Rejected($"ProductType '{payload.Id}' was not found.");
             }
-
-            targetIds.Add($"productType:{existing.Id:D}");
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ProductType",
-                Field = "Name",
-                Operation = "update",
-                OldValue = existing.Name,
-                NewValue = payload.Name
-            });
-        }
-        else
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ProductType",
-                Field = "Name",
-                Operation = "create",
-                NewValue = payload.Name
-            });
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        IReadOnlyList<string> targetIds = existing != null ? [$"productType:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(existing != null ? args.ToChangePayload() : args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = payload.Id.HasValue ? $"Update Product Type: {payload.Name}" : $"Create Product Type: {payload.Name}",
-            Summary = $"{(payload.Id.HasValue ? "Update" : "Create")} product type '{payload.Name}'.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Update Product Type: {McpProposalText.Quote(payload.Name)}" : $"Create Product Type: {McpProposalText.Quote(payload.Name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} product type {McpProposalText.Quote(payload.Name)}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<ProductTypePayload>(McpProposalJson.Options)!;
+        if (!change.Id.HasValue)
+        {
+            return McpProposalState.ForNew($"ProductType: {change.Name}");
+        }
+
+        var existing = (await productTypeService.GetProductTypes(ct)).FirstOrDefault(t => t.Id == change.Id.Value);
+        if (existing == null)
+        {
+            return null;
+        }
+
+        var label = $"ProductType: {existing.Name}";
+        var newAlias = (slugHelper ?? new SlugHelper()).GenerateSlug(change.Name);
+        return McpProposalState.ForExisting(
+            label,
+            McpProposalJson.ToObject(new ProductTypePayload { Id = existing.Id, Name = existing.Name ?? string.Empty }),
+            newAlias == existing.Alias
+                ? null
+                :
+                [
+                    new McpProposalChangeItem
+                    {
+                        Entity = label,
+                        Field = "Alias",
+                        OldValue = existing.Alias,
+                        NewValue = newAlias,
+                        Note = "The alias is made from the name."
+                    }
+                ]);
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -116,7 +114,7 @@ public class ManageProductTypeProposalHandler(IProductTypeService productTypeSer
         CancellationToken ct = default)
     {
         var all = await productTypeService.GetProductTypes(ct);
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(all.OrderBy(t => t.Id).Select(t => new { t.Id, t.Name }).ToList(), JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(all.OrderBy(t => t.Id).Select(t => new { t.Id, t.Name }).ToList()));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -124,27 +122,14 @@ public class ManageProductTypeProposalHandler(IProductTypeService productTypeSer
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<ProductTypePayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid product type payload.");
-            return result;
-        }
-
+        var payload = JsonSerializer.Deserialize<ProductTypePayload>(proposal.PayloadJson ?? "{}", McpProposalJson.Options)!;
         var op = payload.Id.HasValue
             ? await productTypeService.UpdateProductType(payload.Id.Value, payload.Name, ct)
             : await productTypeService.CreateProductType(payload.Name, ct);
 
-        if (!op.Success || op.ResultObject == null)
-        {
-            foreach (var msg in op.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Product type operation failed.");
-            return result;
-        }
-
-        result.ResultObject = new { id = op.ResultObject.Id, name = op.ResultObject.Name, alias = op.ResultObject.Alias };
-        return result;
+        return op.Success && op.ResultObject != null
+            ? McpProposalResult.Applied(new { id = op.ResultObject.Id, name = op.ResultObject.Name, alias = op.ResultObject.Alias })
+            : McpProposalResult.NotApplied(op, "Product type operation failed.");
     }
 
     private sealed class ProductTypePayload

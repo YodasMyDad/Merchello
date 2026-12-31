@@ -31,6 +31,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         _fixture = fixture;
         _fixture.ResetDatabase();
         _fixture.MockHttpContext.ClearSession();
+        _fixture.OfferPurchaseOrderInCheckout();
         _adapter = fixture.GetService<ICommerceProtocolAdapter>();
         _checkoutService = fixture.GetService<ICheckoutService>();
         _lineItemFactory = fixture.GetService<LineItemFactory>();
@@ -141,7 +142,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var response = await _adapter.GetSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]
@@ -255,7 +256,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var response = await _adapter.CancelSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]
@@ -278,7 +279,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]

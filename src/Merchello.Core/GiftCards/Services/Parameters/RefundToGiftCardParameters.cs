@@ -10,4 +10,10 @@ public class RefundToGiftCardParameters
     public string? Description { get; set; }
     public string? TransactionReference { get; set; }
     public string? PerformedBy { get; set; }
+
+    /// <summary>
+    /// Puts back a redemption that did not become a payment. It then also goes to a suspended card, which stays suspended.
+    /// When the card cannot take it, for example because it is cancelled, staff read on the invoice what to do.
+    /// </summary>
+    internal bool IsReversal { get; init; }
 }

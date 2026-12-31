@@ -7,6 +7,7 @@ import {
 } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getCurrencySymbol, isSimpleMode } from "@api/store-settings.js";
 import { formatCurrency, formatNumber, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -87,6 +88,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
   private readonly _isSimple = isSimpleMode();
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
+  #missingChoices = new MerchelloMissingChoicesController(this);
 
   constructor() {
     super();
@@ -111,12 +113,17 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
     const [taxRes, colRes, whRes, vendorRes, tagRes] = await Promise.all([
       MerchelloApi.getTaxGroups(),
       MerchelloApi.getProductCollections(),
-      this._isSimple ? Promise.resolve({ data: [] as WarehouseListDto[] }) : MerchelloApi.getWarehousesList(),
+      this._isSimple ? Promise.resolve({ data: [] as WarehouseListDto[], error: undefined }) : MerchelloApi.getWarehousesList(),
       MerchelloApi.getProductVendors(undefined, 100),
       MerchelloApi.getProductTags(undefined, 100),
     ]);
 
     if (!this.#isConnected) return;
+    this.#missingChoices.report(
+      "lists",
+      taxRes.error ?? colRes.error ?? whRes.error ?? vendorRes.error ?? tagRes.error,
+      () => this._loadLookups(),
+    );
 
     this._taxGroups = taxRes.data ?? [];
     const allCollections = colRes.data ?? [];
@@ -772,6 +779,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
               </span>
             </div>
 
+            ${this.#missingChoices.render()}
             ${this._errorMessage
               ? html`<div class="error-banner" role="alert">${this._errorMessage}</div>`
               : nothing}

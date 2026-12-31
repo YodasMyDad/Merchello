@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { getIdChanges } from "@stores/utils/store-changes.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
@@ -26,6 +27,7 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
   #storeController = new MerchelloActiveStoreController(this);
   #notificationContext?: UmbNotificationContext;
   #loadedForProductRootId = "";
+  #loadedStoreIds: string[] = [];
 
   constructor() {
     super();
@@ -56,6 +58,7 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
     if (!this.isConnected) return;
     this._isLoading = false;
     this._assignedStoreIds = data ?? [];
+    this.#loadedStoreIds = this._assignedStoreIds;
   }
 
   private _toggleStore(storeId: string, checked: boolean): void {
@@ -72,9 +75,19 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
   private async _save(): Promise<void> {
     if (!this.productRootId || !this.canWrite || this._isSaving) return;
     this._isSaving = true;
-    const { error } = await MerchelloApi.updateProductStores(this.productRootId, this._assignedStoreIds);
+    // Only the stores the user changed: a colleague may assign this product to another store at the same time
+    const productRootId = this.productRootId;
+    const savedStoreIds = this._assignedStoreIds;
+    const { added, removed } = getIdChanges(this.#loadedStoreIds, savedStoreIds);
+    const { error } = await MerchelloApi.changeProductStores(productRootId, {
+      addStoreIds: added,
+      removeStoreIds: removed,
+    });
     if (!this.isConnected) return;
     this._isSaving = false;
+    if (!error && productRootId === this.productRootId) {
+      this.#loadedStoreIds = savedStoreIds;
+    }
 
     if (error) {
       this.#notificationContext?.peek("danger", {

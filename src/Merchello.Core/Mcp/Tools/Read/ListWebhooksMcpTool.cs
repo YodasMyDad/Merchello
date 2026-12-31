@@ -22,6 +22,11 @@ public class ListWebhooksMcpTool(IWebhookService webhookService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var page = await webhookService.QuerySubscriptionsAsync(new WebhookSubscriptionQueryParameters
         {
             Topic = McpToolJsonHelper.GetOptionalString(arguments, "topic"),

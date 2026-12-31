@@ -14,4 +14,5 @@ public record DisplayAmounts(
     decimal TaxInclusiveSubTotal = 0,
     string? TaxIncludedMessage = null,
     decimal TaxInclusiveShipping = 0,
-    decimal TaxInclusiveDiscount = 0);
+    decimal TaxInclusiveDiscount = 0,
+    decimal AdjustmentsAfterTax = 0);

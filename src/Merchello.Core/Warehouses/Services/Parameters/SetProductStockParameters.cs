@@ -39,4 +39,10 @@ public class SetProductStockParameters
     /// Optional actor name (e.g. backoffice user) recorded in the inventory ledger.
     /// </summary>
     public string? ActorName { get; init; }
+
+    /// <summary>
+    /// Optional ID for the entry in the inventory ledger. If the ledger has this ID, the stock was already changed for
+    /// this request: it stays as it is, and the result has a warning.
+    /// </summary>
+    public Guid? MovementId { get; init; }
 }

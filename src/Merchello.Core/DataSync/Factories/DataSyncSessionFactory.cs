@@ -32,4 +32,23 @@ public class DataSyncSessionFactory
             DateUpdatedUtc = now
         };
     }
+
+    /// <summary>
+    /// Not an upload: see <see cref="Services.DataSyncPendingErasures"/>. Committed, so nobody can edit or confirm it.
+    /// </summary>
+    internal DataSyncSession CreatePendingErasure(string alias, string protectedSubject, string? marksJson)
+    {
+        var now = DateTime.UtcNow;
+        return new DataSyncSession
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            EntityType = DataSyncEntityType.Customers,
+            SourceAdapterAlias = alias,
+            Status = DataSyncSessionStatus.Committed,
+            OptionsJson = protectedSubject,
+            TransformsJson = marksJson,
+            DateCreatedUtc = now,
+            DateUpdatedUtc = now
+        };
+    }
 }

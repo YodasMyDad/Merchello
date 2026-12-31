@@ -317,7 +317,7 @@ public class AuditBatchB09McpSecurityAndMultiStoreTests : IClassFixture<ServiceT
             CreatePermissionEvaluator(),
             userServiceMock.Object,
             _fixture.GetService<IRateLimiter>(),
-            Mock.Of<IMcpAuditService>(),
+            WorkingAuditService(),
             mcpOptsMock.Object,
             storeContext,
             multiStoreMock.Object);
@@ -476,7 +476,7 @@ public class AuditBatchB09McpSecurityAndMultiStoreTests : IClassFixture<ServiceT
             [new StubSettingsProposalHandler()],
             storeSettingsService,
             permEvaluator,
-            Mock.Of<IMcpAuditService>(),
+            WorkingAuditService(),
             mcpOptsMock.Object,
             NullLogger<McpProposalService>.Instance,
             storeContext,
@@ -574,6 +574,13 @@ public class AuditBatchB09McpSecurityAndMultiStoreTests : IClassFixture<ServiceT
         };
     }
 
+    private static IMcpAuditService WorkingAuditService()
+    {
+        var audit = new Mock<IMcpAuditService>();
+        audit.Setup(a => a.TryRecordAsync(It.IsAny<RecordMcpAuditParameters>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        return audit.Object;
+    }
+
     private sealed class StubSettingsProposalHandler : IMcpProposalHandler
     {
         public McpActionKind ActionKind => McpActionKind.UpdateStoreSettings;
@@ -581,6 +588,11 @@ public class AuditBatchB09McpSecurityAndMultiStoreTests : IClassFixture<ServiceT
         public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Write];
         public bool RequiresTypedConfirm => false;
         public string? BuildConfirmationPhrase(McpProposalPreview preview) => null;
+
+        public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default) =>
+            Task.FromResult<McpProposalState?>(McpProposalState.ForNew(
+                "Store",
+                [new McpProposalChangeItem { Entity = "Store", Field = "Name", OldValue = "Old", NewValue = "New" }]));
 
         public Task<CrudResult<McpStagedProposalData>> StageAsync(
             McpProposalStageContext context,

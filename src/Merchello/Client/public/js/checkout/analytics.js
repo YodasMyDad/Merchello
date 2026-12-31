@@ -6,7 +6,7 @@
  * (GTM/GA4, Facebook Pixel, Segment, Plausible, etc.)
  *
  * Usage:
- * 1. Configure CustomScriptUrl in appsettings.json to load your analytics script
+ * 1. Load your analytics script: set Merchello > Store Settings > Checkout > Flow & Recovery > Custom Script URL
  * 2. In your script, listen to events via window.MerchelloCheckout.on('event', callback)
  * 3. Use built-in helper methods to transform data for GA4 or Meta Pixel
  *
@@ -77,9 +77,10 @@
  * checkout:error
  *   Emitted on checkout errors
  *   Payload: {
- *     error_type: string,        // e.g., "payment_failed", "validation_error"
+ *     error_type: string,        // "payment_failed", "payment_refused" (not charged, e.g. the total changed),
+ *                                // "payment_unconfirmed" (nobody knows yet) or "checkout_failed"
  *     error_message: string,
- *     step: string               // current checkout step
+ *     step: string               // "payment" or "checkout"
  *   }
  *
  * Item Object Schema:

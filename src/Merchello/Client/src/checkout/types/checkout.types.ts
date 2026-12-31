@@ -56,6 +56,7 @@ export interface CheckoutLineItemDto {
   parentLineItemId?: string | null;
   imageUrl?: string | null;
   isAutoAdded?: boolean;
+  autoAddedForProductName?: string | null;
   autoAddedByUpsellRuleId?: string | null;
   customProperties?: Record<string, string> | null;
   isSubscription?: boolean;
@@ -69,6 +70,13 @@ export interface CheckoutLineItemDto {
   formattedDisplayRecurringUnitPrice?: string | null;
   displayRecurringLineTotal?: number | null;
   formattedDisplayRecurringLineTotal?: string | null;
+  /** "Free", "Charged" or "InPlanPrice"; null for a digital product. */
+  renewalShipping?: string | null;
+  renewalTotal?: number | null;
+  /** Payment providers that charge their own price for this plan, without delivery on top. */
+  renewalPlanPriceProviders?: string[] | null;
+  formattedRenewalTotal?: string | null;
+  formattedRenewalShipping?: string | null;
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;
@@ -154,16 +162,22 @@ export interface CheckoutBasketDto {
   adjustedSubTotal: number;
   tax: number;
   shipping: number;
+  isShippingPending?: boolean;
   paymentFee?: number | null;
+  adjustmentsAfterTax?: number | null;
   total: number;
   isTaxEstimated: boolean;
   taxEstimationReason?: string | null;
+  formattedChangedQuoteTax?: string | null;
+  /** What the buyer of a quote pays, or null for another basket. Goes back to the server with the payment. */
+  quoteTotal?: number | null;
   formattedSubTotal: string;
   formattedDiscount: string;
   formattedAdjustedSubTotal: string;
   formattedTax: string;
   formattedShipping: string;
   formattedPaymentFee?: string | null;
+  formattedAdjustmentsAfterTax?: string | null;
   formattedTotal: string;
   currency: string;
   currencySymbol: string;
@@ -172,12 +186,14 @@ export interface CheckoutBasketDto {
   displayTax: number;
   displayShipping: number;
   displayPaymentFee?: number | null;
+  displayAdjustmentsAfterTax?: number | null;
   displayTotal: number;
   formattedDisplaySubTotal: string;
   formattedDisplayDiscount: string;
   formattedDisplayTax: string;
   formattedDisplayShipping: string;
   formattedDisplayPaymentFee?: string | null;
+  formattedDisplayAdjustmentsAfterTax?: string | null;
   formattedDisplayTotal: string;
   displayCurrencyCode: string;
   displayCurrencySymbol: string;
@@ -283,6 +299,7 @@ export interface PaymentMethodDto {
   integrationType: number;
   requiresInvoiceBeforeSession?: boolean;
   supportsVaulting: boolean;
+  supportsSubscriptions?: boolean;
   isExpressCheckout: boolean;
   sortOrder: number;
   showInCheckout: boolean;
@@ -332,6 +349,14 @@ export interface PaymentFormFieldDto {
 export interface PaymentSessionResultDto {
   success: boolean;
   errorMessage?: string | null;
+  /** Translation key for errorMessage. */
+  errorMessageKey?: string | null;
+  /** What the order costs, when it was refused because the page showed another total. */
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
+  formattedTotal?: string | null;
+  /** True when the server has the payment-session/check endpoint for this session. */
+  supportsSessionCheck?: boolean;
   invoiceId?: string | null;
   sessionId?: string | null;
   providerAlias?: string | null;
@@ -355,12 +380,20 @@ export interface UpdatePaymentSessionVaultResultDto {
 export interface ProcessPaymentResultDto {
   success: boolean;
   status?: string | null;
+  /** True when nothing was charged for this idempotency key and nothing will be, so paying again needs a new key. */
+  isPaymentAttemptOver?: boolean;
   paymentId?: string | null;
   invoiceId?: string | null;
   transactionId?: string | null;
   redirectUrl?: string | null;
   hasPostPurchaseOffers?: boolean;
   errorMessage?: string | null;
+  /** Translation key for errorMessage. */
+  errorMessageKey?: string | null;
+  /** What the order costs, when it was refused because the page showed another total. */
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
+  formattedTotal?: string | null;
   error?: string | null;
   isFieldValidationError?: boolean;
   actionRequired?: {
@@ -373,6 +406,8 @@ export interface ProcessPaymentResultDto {
     paymentIntentId?: string | null;
   } | null;
 }
+
+export type ExpressCheckoutLayout = "Auto" | "SingleColumn" | "TwoColumns";
 
 export interface ExpressCheckoutMethodDto {
   providerAlias: string;
@@ -397,6 +432,8 @@ export interface ExpressCheckoutConfigDto {
   basketId?: string;
   isDigitalOnly?: boolean;
   requiresShipping?: boolean;
+  allowedShippingCountries?: string[] | null;
+  layout?: ExpressCheckoutLayout | string | null;
 }
 
 export interface ExpressQuoteRequestDto {
@@ -569,6 +606,8 @@ export interface CheckoutStateDto {
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
   isDigitalOnly: boolean;
+  /** An agent made this checkout. The page changes nothing about it until the buyer presses Pay. */
+  isAgentCheckout?: boolean;
   isLoggedIn: boolean;
   memberEmail?: string | null;
   hasActiveCodeDiscounts: boolean;
@@ -682,6 +721,7 @@ export interface CheckoutEngineState {
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
   isDigitalOnly: boolean;
+  isAgentCheckout: boolean;
   hasActiveCodeDiscounts: boolean;
   isBillingPhoneRequired: boolean;
   guestCheckoutPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly";

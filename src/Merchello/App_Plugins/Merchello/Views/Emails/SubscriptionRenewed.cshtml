@@ -3,6 +3,7 @@
 @using Merchello.Core.Notifications.Subscription
 @using Merchello.Core.Shared.Helpers
 @using Merchello.Core.Shared.Services.Interfaces
+@using Merchello.Core.Subscriptions.Extensions
 @using Merchello.Email.Extensions
 @inject ICurrencyService CurrencyService
 @model EmailModel<SubscriptionRenewedNotification>
@@ -19,7 +20,7 @@
         ? invoice.CurrencySymbol
         : (!string.IsNullOrWhiteSpace(effectiveCode) ? CurrencyService.GetCurrency(effectiveCode).Symbol : "$");
     var decimals = !string.IsNullOrWhiteSpace(effectiveCode) ? CurrencyService.GetDecimalPlaces(effectiveCode) : 2;
-    var effectiveAmount = invoice != null ? invoice.Total : sub.Amount * Math.Max(1, sub.Quantity);
+    var effectiveAmount = invoice != null ? invoice.Total : sub.GetRenewalTotal();
     var chargedAmount = CurrencyService.FormatWithSymbol(effectiveAmount, effectiveSymbol, decimals) +
                         (!string.IsNullOrWhiteSpace(effectiveCode) ? $" {effectiveCode}" : string.Empty);
 }

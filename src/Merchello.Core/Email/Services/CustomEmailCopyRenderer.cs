@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email.Helpers;
@@ -347,13 +348,15 @@ public class CustomEmailCopyRenderer(
 
         var allLineItems = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon)
             .ToList() ?? [];
         var parentItems = allLineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Where(li => li.LineItemType is not LineItemType.Addon)
             .ToList();
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
 
         if (parentItems.Count > 0)
         {
@@ -370,7 +373,7 @@ public class CustomEmailCopyRenderer(
             foreach (var item in parentItems)
             {
                 var addons = allLineItems.Where(li => li.IsAddonLinkedToParent(item)).ToList();
-                var lineTotal = (item.Amount * item.Quantity) + addons.Sum(a => a.Amount * a.Quantity);
+                var lineTotal = prices.LineTotal(item) + addons.Sum(prices.LineTotal);
                 var displayName = item.GetProductRootName();
                 if (string.IsNullOrWhiteSpace(displayName))
                 {
@@ -394,7 +397,7 @@ public class CustomEmailCopyRenderer(
                 {
                     var addonName = string.IsNullOrWhiteSpace(addon.Name) ? (addon.Sku ?? "Add-on") : addon.Name;
                     var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
-                    var addonAmount = Math.Abs(addon.Amount);
+                    var addonAmount = Math.Abs(prices.UnitPrice(addon));
                     sb.AppendLine(
                         $"          <div style=\"font-size: 12px; color: #666; margin-top: 2px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatMoney(addonAmount, currencyCode, symbol))})</div>");
                 }
@@ -409,26 +412,30 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("</mj-section>");
         }
 
-        var shippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+        var shippingTotal = charges.Shipping;
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
         sb.AppendLine("  <mj-column>");
         sb.AppendLine("    <mj-table>");
-        sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Subtotal</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.SubTotal, currencyCode, symbol))}</td></tr>");
-        if (invoice.Discount > 0m)
+        sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Subtotal</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(prices.SubTotal, currencyCode, symbol))}</td></tr>");
+        if (prices.Discount > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Discount</td><td style=\"padding: 4px 0; text-align: right;\">-{HtmlEncode(FormatMoney(invoice.Discount, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Discount</td><td style=\"padding: 4px 0; text-align: right;\">-{HtmlEncode(FormatMoney(prices.Discount, currencyCode, symbol))}</td></tr>");
         }
         if (shippingTotal > 0m)
         {
             sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Shipping</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(shippingTotal, currencyCode, symbol))}</td></tr>");
         }
-        if (invoice.PaymentFee is > 0m)
+        if (charges.PaymentFee > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Payment Fee</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.PaymentFee.Value, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Payment Fee</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(charges.PaymentFee, currencyCode, symbol))}</td></tr>");
         }
         if (invoice.Tax > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Tax</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.Tax, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">{(invoice.PricesIncludeTax ? "Tax (included)" : "Tax")}</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.Tax, currencyCode, symbol))}</td></tr>");
+        }
+        if (charges.AdjustmentsAfterTax != 0m)
+        {
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Adjustments</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(charges.AdjustmentsAfterTax, currencyCode, symbol))}</td></tr>");
         }
         sb.AppendLine($"      <tr style=\"border-top: 2px solid #333;\"><td style=\"padding: 8px 0; font-weight: bold;\">Total</td><td style=\"padding: 8px 0; text-align: right; font-weight: bold;\">{HtmlEncode(FormatMoney(invoice.Total, currencyCode, symbol))} {HtmlEncode(currencyCode)}</td></tr>");
         sb.AppendLine("    </mj-table>");
@@ -447,7 +454,7 @@ public class CustomEmailCopyRenderer(
             if (invoice.ShippingAddress != null)
             {
                 sb.AppendLine("  <mj-column>");
-                AppendAddressBlock(sb, isPickupInvoice ? "Pickup Location" : "Shipping Address", invoice.ShippingAddress);
+                AppendAddressBlock(sb, isPickupInvoice ? "Pickup Location" : "Shipping Address", invoice.ShippingAddress, showName: !isPickupInvoice);
                 sb.AppendLine("  </mj-column>");
             }
             if (invoice.BillingAddress != null)
@@ -514,7 +521,7 @@ public class CustomEmailCopyRenderer(
                 : "Delivery Address";
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column>");
-            AppendAddressBlock(sb, addressTitle, shipment.Address);
+            AppendAddressBlock(sb, addressTitle, shipment.Address, showName: !isPickupShipment);
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
         }
@@ -614,6 +621,14 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("      </tr>");
         }
 
+        foreach (var row in abandoned.TotalRows)
+        {
+            sb.AppendLine("      <tr>");
+            sb.AppendLine($"        <td colspan=\"2\" style=\"padding: 5px 0;\">{HtmlEncode(row.Label)}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(row.FormattedAmount)}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
         sb.AppendLine("    </mj-table>");
         sb.AppendLine("  </mj-column>");
         sb.AppendLine("</mj-section>");
@@ -693,11 +708,11 @@ public class CustomEmailCopyRenderer(
         }
     }
 
-    private static void AppendAddressBlock(StringBuilder sb, string title, Address address)
+    private static void AppendAddressBlock(StringBuilder sb, string title, Address address, bool showName = true)
     {
         sb.AppendLine($"    <mj-text font-weight=\"bold\" padding-bottom=\"4px\">{HtmlEncode(title)}</mj-text>");
         var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(address.Name)) lines.Add(address.Name);
+        if (showName && !string.IsNullOrWhiteSpace(address.Name)) lines.Add(address.Name);
         if (!string.IsNullOrWhiteSpace(address.Company)) lines.Add(address.Company);
         if (!string.IsNullOrWhiteSpace(address.AddressOne)) lines.Add(address.AddressOne);
         if (!string.IsNullOrWhiteSpace(address.AddressTwo)) lines.Add(address.AddressTwo);

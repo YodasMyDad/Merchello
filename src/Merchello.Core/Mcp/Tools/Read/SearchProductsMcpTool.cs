@@ -25,6 +25,11 @@ public class SearchProductsMcpTool(IProductService productService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var stockStatus = McpToolJsonHelper.GetOptionalString(arguments, "stockStatus")?.ToLowerInvariant() switch
         {
             "in-stock" => ProductStockStatusFilter.InStock,

@@ -157,13 +157,15 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
               shipping: 15,
               paymentFee: 2,
               tax: 8,
-              total: 115,
+              adjustmentsAfterTax: -1.25,
+              total: 113.75,
               formattedSubTotal: "$100.00",
               formattedDiscount: "$10.00",
               formattedShipping: "$15.00",
               formattedPaymentFee: "$2.00",
               formattedTax: "$8.00",
-              formattedTotal: "$115.00",
+              formattedAdjustmentsAfterTax: "-$1.25",
+              formattedTotal: "$113.75",
               paymentStatus: "Paid",
               fulfillmentStatus: "Shipped",
               itemCount: 2,
@@ -245,7 +247,7 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     expect(detailText).toContain("$15.00");
     expect(detailText).toContain("$2.00");
     expect(detailText).toContain("$8.00");
-    expect(detailText).toContain("$115.00");
+    expect(detailText).toMatch(/Tax\s*\$8\.00\s*Adjustments\s*-\$1\.25\s*Total\s*\$113\.75/);
     expect(detailText).toContain("Billing Address");
     expect(detailText).toContain("Analytical Engines Ltd");
     expect(detailText).toContain("Shipping Address");

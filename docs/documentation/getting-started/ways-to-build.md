@@ -125,7 +125,7 @@ Follow the 5-minute copy-paste walkthrough in **[Add a Store to an Existing Site
 
 - **Virtual Product Routing (`ProductContentFinder`):** Serves root-level (`/{slug}`) and localized (`/de/produkte/{slug}`) product pages through `~/Views/Products/Default.cshtml` (or per-product `ViewAlias`) with zero Umbraco content-node bloat.
 - **Canonical Pricing & Availability:** Render tax-inclusive, multi-currency, Market/Price-List-accurate prices with `<merchello-price product="product" />` or `product.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService)`—never duplicate VAT or FX math by hand.
-- **Built-In or Customized Checkout:** Keep Merchello's self-hosted `/checkout` (customized via Backoffice branding, `data-checkout-slot` snippets, or Razor view overrides in `~/Views/Checkout/`) so you inherit all 17 payment gateways, express wallets, gift cards, and subscriptions automatically.
+- **Built-In or Customized Checkout:** Keep Merchello's self-hosted `/checkout` (customized via Backoffice branding, `data-checkout-slot` snippets, or Razor view overrides in `~/Views/Checkout/`) so you inherit all 18 payment gateways, express wallets, gift cards, and subscriptions automatically.
 
 **Continue here:** [Add a Store to an Existing Site (Custom Razor Path)](./build-your-store.md#path-b-full-custom-razor-views-and-rest-apis) → [Building Product Views](../products/product-views.md) → [Customizing Checkout Views](../checkout/checkout-razor.md)
 
@@ -137,7 +137,7 @@ Follow the 5-minute copy-paste walkthrough in **[Add a Store to an Existing Site
 
 You have **two headless flavors**—and can combine them:
 
-1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**15** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
+1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**16** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
 2. **Hybrid Web-Component Headless:** Load `/App_Plugins/Merchello/js/storefront/widgets.js` inside Next.js, Nuxt, Astro, or static HTML and drop in `<merchello-mini-cart credentials="include">`, `<merchello-account-portal credentials="include">`, `<merchello-product-search>`, `<merchello-product-reviews>`, and `<merchello-gift-card-balance>`—skipping months of cart/account UI engineering.
 
 **Continue here:** [Headless & SPA Guide](./headless-spa-guide.md) → [Headless Catalog & Search API](../products/product-search.md) → [Web Components Reference](../widgets/web-components.md)
@@ -170,7 +170,7 @@ Every storefront approach above scales cleanly into multi-store, B2B, and multi-
 
     ---
 
-    Migrate products/customers/orders/reviews from Shopify or CSV via DataSync, enforce **20-verb RBAC** & Refund Caps, track changes in the Compliance Audit Trail, issue scoped M2M API Keys, promote zero-secret config with `uSync`/`Deploy`, and run in-memory integration tests.
+    Migrate products/customers/orders/reviews from Shopify or CSV via DataSync, enforce **22-verb RBAC** & Refund Caps, track changes in the Compliance Audit Trail, issue scoped M2M API Keys, promote zero-secret config with `uSync`/`Deploy`, and run in-memory integration tests.
 
     [:octicons-arrow-right-24: DataSync](../products/product-import-export.md) · [RBAC](../store-configuration/permissions-and-rbac.md) · [Audit Trail](../store-configuration/audit-trail.md) · [Config Sync](../extending/config-sync-and-devops.md)
 

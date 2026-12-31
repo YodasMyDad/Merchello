@@ -26,6 +26,13 @@ public class StorefrontBasketDto
     public decimal Discount { get; set; }
     public decimal Tax { get; set; }
     public decimal Shipping { get; set; }
+
+    /// <summary>
+    /// True when the basket has goods to deliver and their delivery cost is not known yet. Every shipping amount is then 0,
+    /// which does not mean free delivery: show for example "Calculated at checkout".
+    /// </summary>
+    public bool IsShippingPending { get; set; }
+
     public decimal Total { get; set; }
     public bool IsTaxEstimated { get; set; }
     public string? TaxEstimationReason { get; set; }

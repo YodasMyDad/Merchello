@@ -14,6 +14,20 @@ internal static class TaxLifecycleExtendedDataKeys
     public const string ProviderCoveredTotal = "TaxProviderCoveredTotal";
     public const string TaxJarExemptionType = "taxjar:exemption_type";
     public const string CommittedFingerprint = "TaxProviderCommittedFingerprint";
+    public const string CommittedAmounts = "TaxProviderCommittedAmounts";
+    public const string ReturnedTotal = "TaxProviderReturnedTotal";
+    public const string PaidInPart = "TaxProviderPaidInPart";
     public const string AmendmentSequence = "TaxProviderAmendmentSequence";
     public const string ReconciliationRequired = "TaxProviderReconciliationRequired";
+    public const string RetryAtUtc = "TaxProviderRetryAtUtc";
+    public const string RetryAttempts = "TaxProviderRetryAttempts";
+    public const string OpenRequest = "TaxProviderOpenRequest";
+    public const string NotRecordedByProvider = "TaxProviderNotRecorded";
+    /// <summary>The tax was charged without asking the provider, as for a subscription renewal.</summary>
+    public const string CollectedWithoutProvider = "TaxProviderDidNotCalculate";
+
+    /// <summary>The payment gateway reports the tax of this invoice itself, so the tax provider is not told.</summary>
+    public const string FiledByGateway = "TaxFiledByPaymentGateway";
+
+    public const string AmendmentVoidedTransactionId = "TaxProviderAmendmentVoidedTransactionId";
 }

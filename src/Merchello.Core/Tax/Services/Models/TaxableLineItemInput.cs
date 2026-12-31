@@ -52,4 +52,9 @@ public class TaxableLineItemInput
     /// Optional home-country embedded tax rate percentage for gross-pricing VAT stripping.
     /// </summary>
     public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Whether this item's amount includes tax. When null, <see cref="LineItemTaxInput.PricesIncludeTax"/> applies.
+    /// </summary>
+    public bool? PricesIncludeTax { get; init; }
 }

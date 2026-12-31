@@ -4,11 +4,19 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { AddressLookupProviderFieldDto } from '@address-lookup-providers/types/address-lookup-providers.types.js';
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import {
+  isCreatingProviderStoreOverride,
+  isMaskedProviderSecret,
+  isUsingGlobalProviderSettings,
+  toProviderSettingsPayload,
+} from "@shared/utils/provider-secret.js";
 import type {
   AddressLookupProviderConfigModalData,
   AddressLookupProviderConfigModalValue,
 } from "@address-lookup-providers/modals/address-lookup-provider-config-modal.token.js";
+import type { ProviderSettingsSourceChangeDetail } from "@shared/components/provider-settings-source.element.js";
+import "@shared/components/provider-settings-source.element.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-address-lookup-provider-config-modal")
@@ -21,6 +29,8 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
+  @state() private _useGlobalSettings = false;
   @state() private _visibleSecrets: Set<string> = new Set();
   @state() private _savedSecretKeys: Set<string> = new Set();
 
@@ -40,6 +50,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
   private async _loadFields(): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._hasLoadFailed = false;
 
     const provider = this.data?.provider;
 
@@ -49,6 +60,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
         "merchelloProviders_noProviderSpecified",
         "No provider specified",
       );
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -59,6 +71,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
     if (error) {
       this._errorMessage = error.message;
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -66,7 +79,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     this._fields = data ?? [];
 
     const existingConfig = provider.configuration ?? {};
-    const isCreatingStoreOverride = Boolean(provider.inheritsGlobal && !provider.isStoreOverride);
+    const isCreatingStoreOverride = isCreatingProviderStoreOverride(provider);
     this._values = {};
     const savedSecrets = new Set<string>();
 
@@ -82,6 +95,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
       }
     }
     this._savedSecretKeys = savedSecrets;
+    this._useGlobalSettings = isUsingGlobalProviderSettings(provider, this._fields);
 
     this._isLoading = false;
   }
@@ -106,12 +120,12 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
   private async _handleSave(): Promise<void> {
     const provider = this.data?.provider;
-    if (!provider) return;
+    if (!provider || this._isLoading || this._hasLoadFailed) return;
 
     this._isSaving = true;
     this._errorMessage = null;
 
-    for (const field of this._fields) {
+    for (const field of this._useGlobalSettings ? [] : this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
         this._errorMessage = localizeTerm(
           this,
@@ -125,9 +139,10 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     }
 
     try {
-      const { error } = await MerchelloApi.saveAddressLookupProviderSettings(provider.alias, {
-        configuration: this._values,
-      });
+      const { error } = await MerchelloApi.saveAddressLookupProviderSettings(
+        provider.alias,
+        toProviderSettingsPayload(provider, this._fields, this._useGlobalSettings, this._values),
+      );
 
       if (!this.#isConnected) return;
 
@@ -171,6 +186,32 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
         selected: currentValue === opt.value
       })) ?? [])
     ];
+  }
+
+  private _getSecretPlaceholder(field: AddressLookupProviderFieldDto, hasSavedSecret: boolean): string {
+    return hasSavedSecret
+      ? localizeTerm(this, "merchelloProviders_leaveBlankKeepSecret", "Leave blank to keep existing secret")
+      : (field.placeholder ?? "");
+  }
+
+  private _renderSecretNote(field: AddressLookupProviderFieldDto, value: string, hasSavedSecret: boolean): unknown {
+    return hasSavedSecret && !value
+      ? html`<small class="sensitive-note">
+          ${localizeTerm(
+            this,
+            "merchelloProviders_savedSecurelyNote",
+            "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+          )}
+        </small>`
+      : field.isSensitive && value
+        ? html`<small class="sensitive-note">
+            ${localizeTerm(
+              this,
+              "merchelloProviders_newValueEncryptedNote",
+              "New value will be encrypted when saved.",
+            )}
+          </small>`
+        : nothing;
   }
 
   private _renderField(field: AddressLookupProviderFieldDto): unknown {
@@ -218,13 +259,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                   label="${field.label}"
                   type="${isVisible ? "text" : "password"}"
                   .value=${value}
-                  placeholder=${hasSavedSecret
-                    ? localizeTerm(
-                        this,
-                        "merchelloProviders_leaveBlankKeepSecret",
-                        "Leave blank to keep existing secret",
-                      )
-                    : (field.placeholder ?? "")}
+                  placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
                   ?required=${field.isRequired && !hasSavedSecret}
                   @input=${(e: Event) =>
                     this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -241,49 +276,36 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                   <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
                 </uui-button>
               </div>
-              ${hasSavedSecret && !value
-                ? html`<small class="sensitive-note">
-                    ${localizeTerm(
-                      this,
-                      "merchelloProviders_savedSecurelyNote",
-                      "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-                    )}
-                  </small>`
-                : field.isSensitive && value
-                  ? html`<small class="sensitive-note">
-                      ${localizeTerm(
-                        this,
-                        "merchelloProviders_newValueEncryptedNote",
-                        "New value will be encrypted when saved.",
-                      )}
-                    </small>`
-                  : nothing}
+              ${this._renderSecretNote(field, value, hasSavedSecret)}
             </div>
           </umb-property-layout>
         `;
       }
 
-      case "Textarea":
+      case "Textarea": {
+        const hasSavedSecret = this._savedSecretKeys.has(field.key);
         return html`
           <umb-property-layout
             orientation="vertical"
             label=${field.label}
             description=${field.description ?? ""}
-            ?mandatory=${field.isRequired}
+            ?mandatory=${field.isRequired && !hasSavedSecret}
           >
             <div slot="editor">
               <uui-textarea
                 id="${field.key}"
                 label="${field.label}"
                 .value=${value}
-                placeholder="${field.placeholder ?? ""}"
-                ?required=${field.isRequired}
+                placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
+                ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
               ></uui-textarea>
+              ${this._renderSecretNote(field, value, hasSavedSecret)}
             </div>
           </umb-property-layout>
         `;
+      }
 
       case "Checkbox":
         return html`
@@ -403,36 +425,19 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                   </span>
                 </div>
               `
-            : html`
+            : this._hasLoadFailed
+              ? html`
+                  <merchello-load-error
+                    .message=${this._errorMessage ?? ""}
+                    @retry=${this._loadFields}
+                  ></merchello-load-error>
+                `
+              : html`
                 ${this._errorMessage
                   ? html`
                       <div class="error-message">
                         <uui-icon name="icon-alert"></uui-icon>
                         ${this._errorMessage}
-                      </div>
-                    `
-                  : nothing}
-
-                ${provider?.inheritsGlobal && !provider?.isStoreOverride
-                  ? html`
-                      <div class="info-banner" role="note">
-                        <uui-icon name="icon-info"></uui-icon>
-                        <div>
-                          <strong>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsHeadline",
-                              "Creating a store override",
-                            )}
-                          </strong>
-                          <p>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsMessage",
-                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
-                            )}
-                          </p>
-                        </div>
                       </div>
                     `
                   : nothing}
@@ -474,7 +479,14 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                           providerTarget,
                         )}
                       </p>
-                      ${this._fields.map((field) => this._renderField(field))}
+                      <merchello-provider-settings-source
+                        .scope=${provider}
+                        .fields=${this._fields}
+                        ?use-global-settings=${this._useGlobalSettings}
+                        @settings-source-change=${(e: CustomEvent<ProviderSettingsSourceChangeDetail>) =>
+                          (this._useGlobalSettings = e.detail.useGlobalSettings)}
+                      ></merchello-provider-settings-source>
+                      ${this._useGlobalSettings ? nothing : this._fields.map((field) => this._renderField(field))}
                     `
                   : html`
                       <p class="no-fields">
@@ -502,7 +514,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
             look="primary"
             color="positive"
             @click=${this._handleSave}
-            ?disabled=${this._isLoading || this._isSaving || this._fields.length === 0}
+            ?disabled=${this._isLoading || this._hasLoadFailed || this._isSaving || this._fields.length === 0}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
             ${localizeTerm(this, "merchelloCommon_save", "Save")}

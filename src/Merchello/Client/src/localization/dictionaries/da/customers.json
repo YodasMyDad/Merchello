@@ -171,6 +171,8 @@
     "openOrdersWarning": "Fakturaer: %0%. Hvis leveringsoplysninger renses, før ordrehåndteringen er afsluttet, kan det forhindre levering.",
     "acknowledgeOpenOrdersLabel": "Bekræft åbne ordrer og fortsæt sletningen",
     "acknowledgeOpenOrdersText": "Jeg forstår, at der er igangværende åbne ordrer, og godkender udtrykkeligt sletning af persondata nu",
+    "unansweredPaymentsWarning": "Fakturaer: %0%. Betalingsudbyderen har ikke oplyst, hvad der blev af en betaling, hævning eller refusion. Afklar det først: efter sletningen kan du ikke se, hvem den tilhørte.",
+    "acknowledgeUnansweredPayments": "Jeg forstår og godkender, at personoplysningerne slettes nu",
     "deleteLinkedMemberLabel": "Slet også tilknyttet Umbraco-medlemskonto permanent",
     "deleteLinkedMemberText": "Slet også tilknyttet Umbraco-medlemskonto permanent (%0%)",
     "deleteLinkedMemberHint": "Lad feltet stå umarkeret, hvis Umbraco-medlemmet deles med andre dele af websitet uden for e-handel. Kundens MemberKey-tilknytning ryddes altid.",

@@ -3,6 +3,8 @@ import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
 export interface FulfillmentModalData {
   invoiceId: string;
   hasOutstandingBalance?: boolean;
+  /** The customer has all their money back */
+  isRefundedInFull?: boolean;
   paymentStatusDisplay?: string;
   balanceDue?: number;
   currencyCode?: string;

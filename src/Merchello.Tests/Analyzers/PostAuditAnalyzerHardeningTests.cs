@@ -837,6 +837,21 @@ public class PostAuditAnalyzerHardeningTests
             using System.Net;
             using System.Net.Http;
 
+            namespace System.Net.Http
+            {
+                public interface IHttpClientFactory { HttpClient CreateClient(string name); }
+
+                public static class HttpClientFactoryExtensions
+                {
+                    public static HttpClient CreateClient(this IHttpClientFactory factory) => throw new NotSupportedException();
+                }
+            }
+
+            namespace Microsoft.Extensions.Options
+            {
+                public static class Options { public static readonly string DefaultName = ""; }
+            }
+
             namespace Merchello.Core.Shared.Security
             {
                 public static class UrlSecurityValidator
@@ -910,6 +925,26 @@ public class PostAuditAnalyzerHardeningTests
 
                     public HttpClient GoodInjectedHandler(HttpMessageHandler handler)
                         => new HttpClient(handler);
+
+                    public HttpClient BadDefaultClient(IHttpClientFactory factory)
+                        => factory.CreateClient(); // BAD:default-client
+
+                    public HttpClient BadDefaultClientWithEmptyName(IHttpClientFactory factory)
+                        => factory.CreateClient(""); // BAD:empty-name
+
+                    public HttpClient BadDefaultClientOfOptions(IHttpClientFactory factory)
+                        => factory.CreateClient(Microsoft.Extensions.Options.Options.DefaultName); // BAD:options-default-name
+
+                    public HttpClient GoodNamedClient(IHttpClientFactory factory, string name)
+                        => factory.CreateClient(name) ?? factory.CreateClient("Frankfurter");
+
+                    public object GoodOtherFactory(OtherFactory factory)
+                        => factory.CreateClient();
+                }
+
+                public class OtherFactory
+                {
+                    public object CreateClient() => new();
                 }
             }
             """;
@@ -922,7 +957,10 @@ public class PostAuditAnalyzerHardeningTests
             "BAD:redirecting-handler",
             "BAD:bare-sockets-handler",
             "BAD:local-sockets-handler",
-            "BAD:missing-proxy-redirect");
+            "BAD:missing-proxy-redirect",
+            "BAD:default-client",
+            "BAD:empty-name",
+            "BAD:options-default-name");
     }
 
     // ---------------------------------------------------------------------------------------------

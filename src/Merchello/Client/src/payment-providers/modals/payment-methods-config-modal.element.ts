@@ -16,6 +16,7 @@ import type {
 import { MERCHELLO_PAYMENT_METHOD_EDIT_MODAL } from "@payment-providers/modals/payment-method-edit-modal.token.js";
 import { getBrandIconSvg } from "@payment-providers/utils/brand-icons.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-payment-methods-config-modal")
@@ -27,6 +28,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
   @state() private _hasChanges = false;
 
   #isConnected = false;
@@ -77,6 +79,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
   private async _loadMethods(): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._hasLoadFailed = false;
 
     const setting = this.data?.setting;
     if (!setting) {
@@ -95,6 +98,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
 
     if (error) {
       this._errorMessage = error.message;
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -299,7 +303,16 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
               `
             : nothing}
 
-          ${!this._isLoading && this._errorMessage
+          ${!this._isLoading && this._hasLoadFailed
+            ? html`
+                <merchello-load-error
+                  .message=${this._errorMessage ?? ""}
+                  @retry=${this._loadMethods}
+                ></merchello-load-error>
+              `
+            : nothing}
+
+          ${!this._isLoading && this._errorMessage && !this._hasLoadFailed
             ? html`
                 <div class="error-message">
                   <uui-icon name="icon-alert"></uui-icon>

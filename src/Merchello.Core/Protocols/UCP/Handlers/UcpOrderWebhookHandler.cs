@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
-using System.Globalization;
-using System.Text;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
@@ -15,7 +16,6 @@ using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
 using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
-using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -29,37 +29,51 @@ using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Protocols.UCP.Handlers;
 
 /// <summary>
-/// Sends RFC 9421 + Standard Webhooks signed UCP v2026-08-25 Order lifecycle webhooks
-/// when order status, shipment status, or refund adjustments occur on UCP-sourced invoices.
+/// Queues signed UCP v2026-08-25 Order lifecycle webhooks when the order is created, and when order status, shipment status, or refund
+/// adjustments occur on UCP-sourced invoices. <see cref="IUcpWebhookDeliveryService"/> signs and sends them.
 /// </summary>
 [NotificationHandlerPriority(3000)]
 public class UcpOrderWebhookHandler(
     IInvoiceService invoiceService,
     IUcpOrderMapper orderMapper,
-    IUcpHttpMessageSigner httpMessageSigner,
-    ISigningKeyStore signingKeyStore,
-    IHttpClientFactory httpClientFactory,
+    IUcpWebhookDeliveryService webhookDeliveryService,
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<ProtocolSettings> protocolSettings,
     ILogger<UcpOrderWebhookHandler> logger,
     IOptions<MerchelloSettings>? merchelloSettings = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) :
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null) :
+    INotificationAsyncHandler<ProtocolSessionCompletedNotification>,
     INotificationAsyncHandler<OrderStatusChangedNotification>,
     INotificationAsyncHandler<ShipmentCreatedNotification>,
     INotificationAsyncHandler<ShipmentSavedNotification>,
     INotificationAsyncHandler<ShipmentStatusChangedNotification>,
-    INotificationAsyncHandler<PaymentRefundedNotification>
+    INotificationAsyncHandler<PaymentRefundedNotification>,
+    INotificationAsyncHandler<PaymentRefundFailedNotification>
 {
-    private const int MaxDeliveryAttempts = 3;
     private static readonly TimeSpan DeliveredNotificationDedupTtl = TimeSpan.FromDays(7);
     private const int MaxDeliveredNotificationDedupEntries = 50_000;
+    private const int MaxOrderReads = 20;
+    private const string DeliveredEvent = "order.delivered";
     private static readonly ConcurrentDictionary<Guid, DateTimeOffset> DeliveredShipmentNotifications = new();
+
+    /// <summary>
+    /// How long an event that could not be stored is tried again.
+    /// </summary>
+    private static readonly TimeSpan KeepUnstoredEventsFor = TimeSpan.FromDays(1);
+    private const int MaxUnstoredEvents = 1_000;
+
+    /// <summary>
+    /// Events that could not be stored. Only in memory: the database did not take them.
+    /// </summary>
+    private static readonly ConcurrentDictionary<UcpEventSource, UnstoredUcpEvent> UnstoredEvents = new();
 
     private readonly ProtocolSettings _protocolSettings = protocolSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings?.Value ?? new MerchelloSettings();
@@ -69,202 +83,296 @@ public class UcpOrderWebhookHandler(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    public async Task HandleAsync(ProtocolSessionCompletedNotification notification, CancellationToken ct)
+    {
+        if (!string.Equals(notification.Protocol, ProtocolAliases.Ucp, StringComparison.OrdinalIgnoreCase) ||
+            !Guid.TryParse(notification.OrderId, out var invoiceId))
+        {
+            return;
+        }
+
+        await SendAsync(new UcpEventSource(UcpEventSource.OrderCreated, InvoiceId: invoiceId), ct);
+    }
+
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
     {
-        try
-        {
-            var order = notification.Order;
-            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-            if (invoice == null || !IsUcpOrder(invoice))
-            {
-                return;
-            }
-
-            var eventType = MapOrderStatusToEventType(notification.NewStatus);
-            await SendOrderWebhookAsync(invoice, eventType, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Error handling OrderStatusChangedNotification for UCP webhook on order {OrderId}", notification.Order.Id);
-        }
+        await SendAsync(new UcpEventSource(MapOrderStatusToEventType(notification.NewStatus), InvoiceId: notification.Order.InvoiceId), ct);
     }
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
-        try
+        if (notification.Shipment.Status == ShipmentStatus.Cancelled)
         {
-            var shipment = notification.Shipment;
-            if (shipment.Status == ShipmentStatus.Cancelled)
-            {
-                return;
-            }
-
-            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
-            if (order == null)
-            {
-                return;
-            }
-
-            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-            if (invoice == null || !IsUcpOrder(invoice))
-            {
-                return;
-            }
-
-            var eventType = shipment.Status switch
-            {
-                ShipmentStatus.Preparing => "order.processing",
-                ShipmentStatus.ReadyForPickup => "order.processing",
-                ShipmentStatus.Delivered or ShipmentStatus.PickedUp => "order.delivered",
-                _ => "order.shipped"
-            };
-
-            if (shipment.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
-            {
-                if (IsShipmentDeliveredAlreadyNotified(shipment.Id))
-                {
-                    return;
-                }
-
-                var sent = await SendOrderWebhookAsync(invoice, eventType, ct);
-                if (sent)
-                {
-                    MarkShipmentDeliveredNotified(shipment.Id);
-                }
-                return;
-            }
-
-            await SendOrderWebhookAsync(invoice, eventType, ct);
+            return;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+
+        var eventType = notification.Shipment.Status switch
         {
-            logger.LogError(ex, "Error handling ShipmentCreatedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
-        }
+            ShipmentStatus.Preparing or ShipmentStatus.ReadyForPickup => "order.processing",
+            ShipmentStatus.Delivered or ShipmentStatus.PickedUp => DeliveredEvent,
+            _ => "order.shipped"
+        };
+        await SendAsync(ForShipment(eventType, notification.Shipment), ct);
     }
 
     public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
     {
-        try
+        var eventType = notification.NewStatus switch
         {
-            var shipment = notification.Shipment;
-            if (notification.NewStatus == notification.OldStatus)
-            {
-                return;
-            }
-
-            var eventType = notification.NewStatus switch
-            {
-                ShipmentStatus.Shipped => "order.shipped",
-                ShipmentStatus.ReadyForPickup => "order.processing",
-                ShipmentStatus.Delivered or ShipmentStatus.PickedUp => "order.delivered",
-                ShipmentStatus.Cancelled => "order.canceled",
-                _ => null
-            };
-
-            if (eventType == null)
-            {
-                return;
-            }
-
-            var isTerminalDelivery = notification.NewStatus is ShipmentStatus.Delivered or ShipmentStatus.PickedUp;
-            if (isTerminalDelivery &&
-                IsShipmentDeliveredAlreadyNotified(shipment.Id))
-            {
-                return;
-            }
-
-            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
-            if (order == null)
-            {
-                return;
-            }
-
-            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-            if (invoice == null || !IsUcpOrder(invoice))
-            {
-                return;
-            }
-
-            var sent = await SendOrderWebhookAsync(invoice, eventType, ct);
-            if (sent && isTerminalDelivery)
-            {
-                MarkShipmentDeliveredNotified(shipment.Id);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+            ShipmentStatus.Shipped => "order.shipped",
+            ShipmentStatus.ReadyForPickup => "order.processing",
+            ShipmentStatus.Delivered or ShipmentStatus.PickedUp => DeliveredEvent,
+            ShipmentStatus.Cancelled => "order.canceled",
+            _ => null
+        };
+        if (eventType == null || notification.NewStatus == notification.OldStatus)
         {
-            logger.LogError(ex, "Error handling ShipmentStatusChangedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
+            return;
         }
+
+        await SendAsync(ForShipment(eventType, notification.Shipment), ct);
     }
 
     public async Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
     {
-        try
+        if (notification.Shipment.Status is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
         {
-            var shipment = notification.Shipment;
-            if (shipment.Status is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
-            {
-                return;
-            }
-
-            if (IsShipmentDeliveredAlreadyNotified(shipment.Id))
-            {
-                return;
-            }
-
-            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
-            if (order == null)
-            {
-                return;
-            }
-
-            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-            if (invoice == null || !IsUcpOrder(invoice))
-            {
-                return;
-            }
-
-            var sent = await SendOrderWebhookAsync(invoice, "order.delivered", ct);
-            if (sent)
-            {
-                MarkShipmentDeliveredNotified(shipment.Id);
-            }
+            return;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Error handling ShipmentSavedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
-        }
+
+        await SendAsync(ForShipment(DeliveredEvent, notification.Shipment), ct);
     }
 
     public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
     {
-        try
+        await SendAsync(new UcpEventSource("order.adjusted", InvoiceId: notification.RefundPayment.InvoiceId), ct);
+    }
+
+    /// <summary>
+    /// The agent was told that the refund was made. The order now has it, or the part that failed, as failed.
+    /// </summary>
+    public async Task HandleAsync(PaymentRefundFailedNotification notification, CancellationToken ct)
+    {
+        await SendAsync(new UcpEventSource("order.adjusted", InvoiceId: notification.RefundPayment.InvoiceId), ct);
+    }
+
+    internal static bool HasUnstoredEvents => !UnstoredEvents.IsEmpty;
+
+    /// <summary>
+    /// Tries again to store the events that could not be stored on this server. Each is built from the order as it is now.
+    /// </summary>
+    internal async Task StoreUnstoredEventsAsync(TimeSpan limit, CancellationToken ct)
+    {
+        using var allStores = storeContext?.BeginAllStoresScope();
+        var started = Stopwatch.GetTimestamp();
+        foreach (var (source, unstored) in UnstoredEvents.OrderBy(e => e.Value.FirstTry))
         {
-            var invoiceId = notification.RefundPayment.InvoiceId;
-            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-            if (invoice == null || !IsUcpOrder(invoice))
+            if (Stopwatch.GetElapsedTime(started) >= limit)
             {
                 return;
             }
 
-            await SendOrderWebhookAsync(invoice, "order.adjusted", ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Error handling PaymentRefundedNotification for UCP webhook on invoice {InvoiceId}", notification.RefundPayment.InvoiceId);
+            if (DateTimeOffset.UtcNow - unstored.FirstTry > KeepUnstoredEventsFor)
+            {
+                UnstoredEvents.TryRemove(source, out _);
+                logger.LogError("UCP webhook for {Event} could not be stored for a day and is lost", source);
+                continue;
+            }
+
+            // Removed first, so that a change that fails to store in the meantime is kept as a new entry.
+            UnstoredEvents.TryRemove(source, out _);
+            try
+            {
+                await StoreAsync(source, unstored.EventId, ct);
+            }
+            catch (Exception ex)
+            {
+                UnstoredEvents.TryAdd(source, unstored);
+                if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                logger.LogWarning(ex, "UCP webhook for {Event} still cannot be stored", source);
+            }
         }
     }
 
-    private async Task<bool> SendOrderWebhookAsync(Invoice invoice, string eventType, CancellationToken ct)
+    private static UcpEventSource ForShipment(string eventType, Shipment shipment) =>
+        new(eventType, OrderId: shipment.OrderId, DeliveredShipmentId: eventType == DeliveredEvent ? shipment.Id : null);
+
+    private Task SendAsync(UcpEventSource source, CancellationToken ct) => SendAsync(source, source.CreateEventId(), ct);
+
+    /// <summary>
+    /// Stores the event, or keeps it for the delivery job when the order cannot be read or the event cannot be stored.
+    /// </summary>
+    private async Task SendAsync(UcpEventSource source, Guid eventId, CancellationToken ct)
+    {
+        Invoice? invoice = null;
+        try
+        {
+            if (source.DeliveredShipmentId is { } shipmentId && IsShipmentDeliveredAlreadyNotified(shipmentId))
+            {
+                await FinishKnownDeliveryAsync(source, ct);
+                return;
+            }
+
+            invoice = await FindUcpOrderAsync(source, ct);
+            if (invoice != null)
+            {
+                await StoreAsync(source, eventId, invoice, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            if (await TryKeepAsync(source, eventId, invoice?.StoreId, ex, ct))
+            {
+                return;
+            }
+
+            var isKept = UnstoredEvents.ContainsKey(source) || UnstoredEvents.Count < MaxUnstoredEvents;
+            if (isKept)
+            {
+                // The last change gets its own ID: the event of the change before it may be stored after all.
+                UnstoredEvents.AddOrUpdate(
+                    source,
+                    _ => new UnstoredUcpEvent(eventId, DateTimeOffset.UtcNow),
+                    (_, earlier) => earlier with { EventId = eventId });
+            }
+
+            logger.LogError(
+                ex,
+                isKept
+                    ? "UCP webhook for {Event} could not be stored. The delivery job on this server tries again, unless the application stops first."
+                    : "UCP webhook for {Event} could not be stored and is lost",
+                source);
+        }
+    }
+
+    /// <summary>
+    /// The agent has heard of this delivery, so nothing is left to do for it.
+    /// </summary>
+    private async Task FinishKnownDeliveryAsync(UcpEventSource source, CancellationToken ct)
+    {
+        try
+        {
+            var invoiceId = source.InvoiceId ??
+                (source.OrderId is { } orderId ? (await invoiceService.GetOrderWithDetailsAsync(orderId, ct))?.InvoiceId : null);
+            if (efCoreScopeProvider != null && invoiceId is { } id)
+            {
+                await UnfinishedWorkStore.FinishEntryAsync(
+                    efCoreScopeProvider,
+                    id,
+                    UnfinishedWork.UcpOrderEventKey,
+                    UcpOrderEventFollowUp.Token(source.EventType, source.DeliveredShipmentId),
+                    logger);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // The job removes the mark later, because the event is stored
+            logger.LogDebug(ex, "Could not read the order of the UCP event {Event}, which is stored already", source);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the event in the database when its content could not be read or stored.
+    /// </summary>
+    private async Task<bool> TryKeepAsync(UcpEventSource source, Guid eventId, Guid? storeId, Exception reason, CancellationToken ct)
+    {
+        if (efCoreScopeProvider == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await new UcpKeptEvents(efCoreScopeProvider, storeContext, logger).KeepAsync(eventId, source, storeId, ct);
+            logger.LogWarning(reason, "The UCP webhook for {Event} could not be stored with its content. It is kept; the background job adds its content and sends it", source);
+            return true;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "The UCP webhook for {Event} could not be kept in the database", source);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Adds the content of the events that the database holds without it.
+    /// </summary>
+    internal Task CompleteKeptEventsAsync(TimeSpan limit, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        return efCoreScopeProvider == null
+            ? Task.CompletedTask
+            : new UcpKeptEvents(efCoreScopeProvider, storeContext, logger)
+                .CompleteAsync(this, () => Stopwatch.GetElapsedTime(started) >= limit, ct);
+    }
+
+    internal async Task StoreAsync(UcpEventSource source, Guid eventId, CancellationToken ct, bool clearUnfinishedMark = true)
+    {
+        if (await FindUcpOrderAsync(source, ct) is { } invoice)
+        {
+            await StoreAsync(source, eventId, invoice, ct, clearUnfinishedMark);
+        }
+    }
+
+    private async Task StoreAsync(UcpEventSource source, Guid eventId, Invoice invoice, CancellationToken ct, bool clearUnfinishedMark = true)
+    {
+        if (await StoreOrderWebhookAsync(invoice, source.EventType, eventId, ct, clearUnfinishedMark) && source.DeliveredShipmentId is { } shipmentId)
+        {
+            MarkShipmentDeliveredNotified(shipmentId);
+        }
+    }
+
+    /// <summary>
+    /// The order to report, or null when no agent has to hear of it.
+    /// </summary>
+    private async Task<Invoice?> FindUcpOrderAsync(UcpEventSource source, CancellationToken ct)
+    {
+        if (source.DeliveredShipmentId is { } deliveredShipmentId && IsShipmentDeliveredAlreadyNotified(deliveredShipmentId))
+        {
+            return null;
+        }
+
+        var invoiceId = source.InvoiceId;
+        if (source.OrderId is { } orderId)
+        {
+            invoiceId = (await invoiceService.GetOrderWithDetailsAsync(orderId, ct))?.InvoiceId;
+        }
+
+        return invoiceId != null && await invoiceService.GetInvoiceAsync(invoiceId.Value, ct) is { } invoice && IsUcpOrder(invoice)
+            ? invoice
+            : null;
+    }
+
+    private async Task<bool> StoreOrderWebhookAsync(
+        Invoice invoice,
+        string eventType,
+        Guid webhookId,
+        CancellationToken ct,
+        bool clearUnfinishedMark = true)
     {
         var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
 
+        // Read before loading the latest order snapshot: a mutation saved after this gets a newer mark and stays.
+        var unfinishedWork = clearUnfinishedMark
+            ? UnfinishedWork.Get(invoice.ExtendedData, UnfinishedWork.UcpOrderEventKey)
+            : null;
+
         var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
-        var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings);
+        var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings, _protocolSettings);
 
         if (!effectiveUcp.Capabilities.Order)
         {
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
@@ -272,6 +380,7 @@ public class UcpOrderWebhookHandler(
         if (string.IsNullOrWhiteSpace(webhookUrl))
         {
             logger.LogDebug("No webhook URL configured for UCP order {InvoiceId}, skipping webhook", invoice.Id);
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
@@ -287,22 +396,63 @@ public class UcpOrderWebhookHandler(
                 invoice.Id,
                 webhookUrl,
                 validationError);
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
-        var webhookId = Guid.NewGuid().ToString();
-        var publicBaseUrl = ResolvePublicBaseUrl(runtimeSettings);
+        // Another server can store an event between reading the order and storing this one. The order is read again then,
+        // so that the last event always has the newest state.
+        for (var read = 1; read <= MaxOrderReads; read++)
+        {
+            var position = await webhookDeliveryService.GetPositionAsync(invoice.Id, ct);
+            invoice = await invoiceService.GetInvoiceAsync(invoice.Id, ct) ?? invoice;
+            var isStored = await QueueOrderWebhookAsync(
+                invoice,
+                eventType,
+                webhookId,
+                webhookUrl,
+                effectiveUcp,
+                runtimeSettings,
+                read < MaxOrderReads ? position : null,
+                ct);
+            if (isStored is { } result)
+            {
+                await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
+                return result;
+            }
+        }
+
+        return false;
+    }
+
+    private Task ClearUnfinishedWorkAsync(Guid invoiceId, UnfinishedWork? unfinishedWork) =>
+        unfinishedWork != null && efCoreScopeProvider != null
+            ? UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.UcpOrderEventKey, logger, unfinishedWork)
+            : Task.CompletedTask;
+
+    /// <summary>
+    /// Returns true when the event was stored, false when a handler cancelled it, and null when the order must be read again.
+    /// </summary>
+    private async Task<bool?> QueueOrderWebhookAsync(
+        Invoice invoice,
+        string eventType,
+        Guid webhookId,
+        string webhookUrl,
+        UcpSettings effectiveUcp,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        DateTime? readAtPosition,
+        CancellationToken ct)
+    {
+        var publicBaseUrl = ResolvePublicBaseUrl(runtimeSettings, _protocolSettings, _merchelloSettings);
         var orderPayloadNode = orderMapper.MapInvoiceToUcpOrder(
             invoice,
             effectiveUcp.Version,
             publicBaseUrl,
             runtimeSettings);
         orderPayloadNode["event"] = eventType;
-        orderPayloadNode["event_id"] = webhookId;
+        orderPayloadNode["event_id"] = webhookId.ToString();
         orderPayloadNode["created_time"] = DateTimeOffset.UtcNow.ToString("O");
         var payloadJson = orderPayloadNode.ToJsonString(JsonOptions);
-
-        var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
 
         // Publish cancelable "Before" notification
         var sendingNotification = new ProtocolWebhookSendingNotification(
@@ -321,117 +471,15 @@ public class UcpOrderWebhookHandler(
             return false;
         }
 
-        var finalPayload = sendingNotification.ModifiedPayload ?? payloadJson;
-        var payloadBytes = Encoding.UTF8.GetBytes(finalPayload);
-
-        var businessProfileUrl = $"{publicBaseUrl.TrimEnd('/')}{ProtocolWellKnownPaths.Ucp}";
-
-        var client = httpClientFactory.CreateClient("UcpWebhooks");
-        var timeoutSeconds = Math.Max(1, effectiveUcp.WebhookTimeoutSeconds);
-
-        var success = false;
-        int? statusCode = null;
-        string? errorMessage = null;
-        var sendAttempted = false;
-
-        try
-        {
-            for (var attempt = 1; attempt <= MaxDeliveryAttempts; attempt++)
-            {
-                var webhookTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, validatedUri);
-                request.Content = new ByteArrayContent(payloadBytes);
-                request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")
-                {
-                    CharSet = "utf-8"
-                };
-
-                // Standard Webhooks + UCP v2026-08-25 headers
-                request.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, $"profile=\"{businessProfileUrl}\"");
-                request.Headers.TryAddWithoutValidation(ProtocolHeaders.WebhookId, webhookId);
-                request.Headers.TryAddWithoutValidation(ProtocolHeaders.WebhookTimestamp, webhookTimestamp);
-                request.Headers.TryAddWithoutValidation("User-Agent", $"Merchello-UCP/{effectiveUcp.Version}");
-
-                // Sign with RFC 9421 + RFC 9530 Content-Digest over exact transmitted payload bytes
-                await httpMessageSigner.SignRequestAsync(request, payloadBytes, keyId, ct);
-
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-                sendAttempted = true;
-                try
-                {
-                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
-                    statusCode = (int)response.StatusCode;
-                    success = response.IsSuccessStatusCode;
-
-                    if (success)
-                    {
-                        logger.LogInformation(
-                            "Sent UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} (Status: {StatusCode}, Attempt: {Attempt})",
-                            eventType, invoice.Id, webhookUrl, statusCode, attempt);
-                        break;
-                    }
-
-                    errorMessage = $"HTTP {statusCode}";
-                    var isTransient = statusCode is >= 500 or 408 or 429;
-                    logger.LogWarning(
-                        "UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} failed with status {StatusCode} (Attempt {Attempt}/{MaxAttempts})",
-                        eventType, invoice.Id, webhookUrl, statusCode, attempt, MaxDeliveryAttempts);
-
-                    if (!isTransient || attempt == MaxDeliveryAttempts)
-                    {
-                        break;
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    errorMessage = ex.Message;
-                    logger.LogWarning(
-                        ex,
-                        "UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} failed on attempt {Attempt}/{MaxAttempts}",
-                        eventType, invoice.Id, webhookUrl, attempt, MaxDeliveryAttempts);
-
-                    if (attempt == MaxDeliveryAttempts)
-                    {
-                        break;
-                    }
-                }
-
-                // Short bounded exponential backoff (200ms, 800ms) for transient delivery failures
-                try
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt * attempt), ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-        }
-        finally
-        {
-            if (sendAttempted)
-            {
-                await notificationPublisher.PublishAsync(
-                    new ProtocolWebhookSentNotification(
-                        finalPayload,
-                        webhookUrl,
-                        eventType,
-                        ProtocolAliases.Ucp,
-                        success,
-                        statusCode,
-                        errorMessage),
-                    ct);
-            }
-        }
-
-        return success;
+        var isStored = await webhookDeliveryService.QueueAsync(
+            webhookId,
+            invoice,
+            eventType,
+            webhookUrl,
+            sendingNotification.ModifiedPayload ?? payloadJson,
+            readAtPosition,
+            ct);
+        return isStored ? true : null;
     }
 
     private static bool IsUcpOrder(Invoice invoice)
@@ -452,7 +500,7 @@ public class UcpOrderWebhookHandler(
         return null;
     }
 
-    private static string MapOrderStatusToEventType(OrderStatus status) => status switch
+    internal static string MapOrderStatusToEventType(OrderStatus status) => status switch
     {
         OrderStatus.Processing => "order.processing",
         OrderStatus.Shipped => "order.shipped",
@@ -463,26 +511,13 @@ public class UcpOrderWebhookHandler(
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex, "Failed to load runtime store settings for UCP webhook; falling back to appsettings.");
-            return null;
-        }
+        return storeSettingsService == null ? null : await storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
-    private UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
+    internal static UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings, ProtocolSettings protocolSettings)
     {
         var db = runtimeSettings?.Ucp;
-        var cfg = _protocolSettings.Ucp;
+        var cfg = protocolSettings.Ucp;
 
         return new UcpSettings
         {
@@ -494,7 +529,6 @@ public class UcpOrderWebhookHandler(
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
@@ -509,14 +543,17 @@ public class UcpOrderWebhookHandler(
         };
     }
 
-    private string ResolvePublicBaseUrl(MerchelloStoreRuntimeSettings? runtimeSettings)
+    internal static string ResolvePublicBaseUrl(
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        ProtocolSettings protocolSettings,
+        MerchelloSettings merchelloSettings)
     {
         var candidates = new[]
         {
             runtimeSettings?.Ucp.PublicBaseUrl,
-            _protocolSettings.PublicBaseUrl,
+            protocolSettings.PublicBaseUrl,
             runtimeSettings?.Merchello.Store.WebsiteUrl,
-            _merchelloSettings.Store.WebsiteUrl
+            merchelloSettings.Store.WebsiteUrl
         };
 
         foreach (var candidate in candidates)

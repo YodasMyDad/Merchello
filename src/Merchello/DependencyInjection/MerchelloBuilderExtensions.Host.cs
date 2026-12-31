@@ -226,6 +226,7 @@ internal static partial class MerchelloBuilderExtensions
                     app.UseMiddleware<MerchelloStoreContextMiddleware>();
                     app.UseOrderAttribution();
                     app.UseGoogleAutoDiscount();
+                    app.UseMiddleware<ShippingCountryLinkMiddleware>();
                     app.UseDiscountLinks();
                     app.UseAgentAuthentication();
                 },

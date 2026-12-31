@@ -14,6 +14,8 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Products.Services;
@@ -24,7 +26,8 @@ public class ProductBundleService(
     IMerchelloNotificationPublisher? notificationPublisher = null,
     ICacheService? cacheService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IProductBundleService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ILogger<ProductBundleService>? logger = null) : IProductBundleService
 {
     internal const int MaxBundleNestingDepth = 16;
     private const int MaxGraphNodes = 2048;
@@ -149,7 +152,8 @@ public class ProductBundleService(
                 FulfilmentMode = product.BundleFulfilmentMode,
                 ComputedComponentCogs = cogs,
                 ComputedAvailableStock = computedStock,
-                Components = components
+                Components = components,
+                HiddenComponentCount = product.BundleComponents.Count - components.Count
             };
         }
 
@@ -178,8 +182,9 @@ public class ProductBundleService(
             ? cp.ProductWarehouses.ToList()
             : cp.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList();
 
-        if (allowedWarehouseIds != null && warehouses.Count == 0)
+        if (warehouses.Count == 0)
         {
+            // Checkout only sells from a warehouse with a stock record.
             return false;
         }
 
@@ -258,10 +263,40 @@ public class ProductBundleService(
         }
 
         ProductRoot? savedProductRoot = null;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        await RetryAsync(SaveOnceAsync, "Saving a bundle");
+        if (savedProductRoot == null)
         {
+            return result;
+        }
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+        }
+
+        if (notificationPublisher != null)
+        {
+            await notificationPublisher.PublishAsync(new ProductSavedNotification(savedProductRoot), ct);
+        }
+
+        // On SQL Server this read can lose to somebody who saves the cost of a component. The bundle is already saved.
+        await RetryAsync(async () => result.ResultObject = await GetBundleConfigAsync(productId, ct: ct), "Reading a saved bundle");
+        return result;
+
+        Task RetryAsync(Func<Task> operation, string name) => TransientDatabaseRetry.ExecuteAsync(
+            operation, logger ?? NullLogger<ProductBundleService>.Instance, name, ct, retriesSqliteLocks: false);
+
+        async Task SaveOnceAsync()
+        {
+            result.Messages.Clear();
+            savedProductRoot = null;
+            ProductRoot? productRoot = null;
+            using var scope = efCoreScopeProvider.CreateScope();
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await BundleCostRollup.LockAsync(db, productId, normalizedInputs.Select(c => c.ComponentProductId), ct);
+
                 var product = await db.Products
                     .Include(p => p.ProductRoot)
                     .Include(p => p.BundleComponents)
@@ -299,10 +334,10 @@ public class ProductBundleService(
                 product.IsBundle = dto.IsBundle;
                 product.BundleFulfilmentMode = dto.FulfilmentMode;
 
-                if (product.BundleComponents.Count > 0)
-                {
-                    db.ProductBundleComponents.RemoveRange(product.BundleComponents);
-                }
+                // All stores share the bundle. Whoever saves it in this store has not seen the parts it does not list.
+                var hiddenIds = await FindPartsOutsideStoreAsync(db, product, allowedProductRootIds, ct);
+                db.ProductBundleComponents.RemoveRange(
+                    product.BundleComponents.Where(c => !hiddenIds.Contains(c.ComponentProductId)).ToList());
 
                 foreach (var comp in normalizedInputs)
                 {
@@ -318,8 +353,7 @@ public class ProductBundleService(
                 product.DateUpdated = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
 
-                // Roll up recursive leaf component COGS onto bundle when ExplodeComponents is active
-                // (also validates DAG depth & overflow before committing the transaction)
+                // Validate DAG depth & overflow before committing the transaction
                 if (dto.IsBundle && dto.FulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                 {
                     Dictionary<Guid, int> leafQuantities;
@@ -338,44 +372,45 @@ public class ProductBundleService(
                         return false;
                     }
 
-                    if (leafQuantities.Count > 0)
-                    {
-                        var leafIds = leafQuantities.Keys.ToList();
-                        var costMap = await db.Products
-                            .AsNoTracking()
-                            .Where(p => leafIds.Contains(p.Id))
-                            .ToDictionaryAsync(p => p.Id, p => p.CostOfGoods, ct);
-                        product.CostOfGoods = leafQuantities.Sum(kvp => costMap.GetValueOrDefault(kvp.Key, 0m) * kvp.Value);
-                    }
-                    else
+                    if (leafQuantities.Count == 0)
                     {
                         product.CostOfGoods = 0m;
+                        await db.SaveChangesAsync(ct);
                     }
-
-                    await db.SaveChangesAsync(ct);
                 }
 
-                savedProductRoot = product.ProductRoot;
+                // Sums the component costs for this bundle and for every bundle that contains it.
+                await BundleCostRollup.RefreshAsync(db, productId, ct);
+
+                productRoot = product.ProductRoot;
                 return true;
             });
 
-            if (!ok) return result;
-            scope.Complete();
+            if (ok)
+            {
+                scope.Complete();
+                savedProductRoot = productRoot;
+            }
         }
+    }
 
-        if (cacheService != null)
+    private static async Task<HashSet<Guid>> FindPartsOutsideStoreAsync(
+        MerchelloDbContext db,
+        Product bundle,
+        HashSet<Guid>? allowedProductRootIds,
+        CancellationToken ct)
+    {
+        if (allowedProductRootIds == null || bundle.BundleComponents.Count == 0)
         {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+            return [];
         }
 
-        if (notificationPublisher != null && savedProductRoot != null)
-        {
-            await notificationPublisher.PublishAsync(new ProductSavedNotification(savedProductRoot), ct);
-        }
-
-        result.ResultObject = await GetBundleConfigAsync(productId, ct: ct);
-        return result;
+        var partIds = bundle.BundleComponents.Select(c => c.ComponentProductId).ToList();
+        var parts = await db.Products
+            .Where(p => partIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.ProductRootId })
+            .ToListAsync(ct);
+        return parts.Where(part => !allowedProductRootIds.Contains(part.ProductRootId)).Select(part => part.Id).ToHashSet();
     }
 
     public Task<int> CalculateBundleAvailableStockAsync(
@@ -427,6 +462,9 @@ public class ProductBundleService(
             {
                 return new BundleStockCapacity(0, false, 0);
             }
+
+            var digitalParts = await BundlePhysicalParts.LoadDigitalIdsAsync(db, leafQuantities.Keys, ct);
+            leafQuantities = BundlePhysicalParts.Of(bundleProductId, leafQuantities, digitalParts);
 
             var compIds = leafQuantities.Keys.ToList();
             var stockRows = await db.ProductWarehouses
@@ -638,7 +676,17 @@ public class ProductBundleService(
             adjacency[currentId] = edges;
         }
 
-        // Step 2: Memoized DFS aggregation with cycle protection and checked arithmetic
+        return AddUpLeafQuantities(bundleProductId, adjacency, multiplier);
+    }
+
+    /// <summary>
+    /// Step 2: Memoized DFS aggregation with cycle protection and checked arithmetic
+    /// </summary>
+    internal static Dictionary<Guid, int> AddUpLeafQuantities(
+        Guid bundleProductId,
+        IReadOnlyDictionary<Guid, List<(Guid ComponentProductId, int Quantity, bool IsExplodedSubBundle)>> adjacency,
+        int multiplier)
+    {
         var memo = new Dictionary<Guid, Dictionary<Guid, long>>();
         var visiting = new HashSet<Guid>();
 

@@ -104,7 +104,15 @@ public class ShippingProviderManager(
                         continue;
                     }
 
-                    var configuration = ProviderStoreScopeHelper.SelectEffectiveSetting(configurations, metadata.Key, cacheKey);
+                    var (configuration, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+                        configurations,
+                        metadata.Key,
+                        cacheKey,
+                        provider.GetConfigurationFieldsAsync,
+                        json => UnprotectSettingsJson(json)!,
+                        followsGlobalSwitch: true,
+                        cancellationToken,
+                        isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
 
                     try
                     {
@@ -113,7 +121,27 @@ public class ShippingProviderManager(
                             configuration.SettingsJson = UnprotectSettingsJson(configuration.SettingsJson);
                         }
 
-                        await provider.ConfigureAsync(configuration, cancellationToken);
+                        if (configuration == settingsSource)
+                        {
+                            await provider.ConfigureAsync(configuration, cancellationToken);
+                        }
+                        else
+                        {
+                            // Only the store's own provider instance sees the global settings, never the registered row.
+                            await provider.ConfigureAsync(new ShippingProviderConfiguration
+                            {
+                                Id = configuration!.Id,
+                                StoreId = configuration.StoreId,
+                                ProviderKey = configuration.ProviderKey,
+                                DisplayName = configuration.DisplayName,
+                                IsEnabled = configuration.IsEnabled,
+                                SettingsJson = UnprotectSettingsJson(settingsSource?.SettingsJson),
+                                SortOrder = configuration.SortOrder,
+                                CreateDate = configuration.CreateDate,
+                                UpdateDate = configuration.UpdateDate,
+                                UsesGlobalConfiguration = true
+                            }, cancellationToken);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -191,23 +219,46 @@ public class ShippingProviderManager(
     public async Task<ShippingProviderConfiguration> SaveConfigurationAsync(ShippingProviderConfiguration configuration, CancellationToken cancellationToken = default)
     {
         var normalizedKey = configuration.ProviderKey.Trim().ToLowerInvariant();
-        var plaintextSettings = UnprotectSettingsJson(configuration.SettingsJson);
-        var protectedSettings = ProtectSettingsJson(plaintextSettings);
+        // A row that was loaded in a store with the global settings must not carry them into the store's own row.
+        var plaintextSettings = configuration.UsesGlobalConfiguration
+            ? null
+            : UnprotectSettingsJson(configuration.SettingsJson);
+        var keepsStoredSettings = configuration.HasUnreadableConfiguration && string.IsNullOrWhiteSpace(plaintextSettings);
 
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? configuration.StoreId;
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+
+        void ApplySettings(ShippingProviderConfiguration row, bool isNewRow)
+        {
+            if (!isNewRow && configuration.KeepsSettingsInUse)
+            {
+                return;
+            }
+
+            if (configuration.UsesGlobalConfiguration)
+            {
+                rowWriter.UseGlobal(row);
+            }
+            else if (!keepsStoredSettings)
+            {
+                rowWriter.SetSettings(row, plaintextSettings, isNewRow);
+            }
+        }
 
         async Task<ShippingProviderConfiguration> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
 
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allConfigs = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()
                     .Where(c => c.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
+                var isGlobalEnabled = await ProviderRowWriter.GetGlobalSwitchAsync<ShippingProviderConfiguration>(
+                    db, targetStoreId, normalizedKey, cancellationToken);
                 var existing = allConfigs.FirstOrDefault(c => c.Id == configuration.Id)
                     ?? allConfigs.FirstOrDefault(c =>
                         string.Equals(c.ProviderKey, normalizedKey, StringComparison.OrdinalIgnoreCase));
@@ -216,10 +267,11 @@ public class ShippingProviderManager(
                 {
                     existing.DisplayName = configuration.DisplayName;
                     existing.IsEnabled = configuration.IsEnabled;
-                    existing.SettingsJson = protectedSettings;
                     existing.SortOrder = configuration.SortOrder;
                     existing.UpdateDate = DateTime.UtcNow;
-                    await db.SaveChangesAsync(cancellationToken);
+                    ApplySettings(existing, isNewRow: false);
+                    rowWriter.SetEnabled(existing, configuration.IsEnabled, isGlobalEnabled);
+                    await ProviderRowWriter.SaveAsync(db, cancellationToken);
                     return existing;
                 }
 
@@ -230,13 +282,14 @@ public class ShippingProviderManager(
                     ProviderKey = normalizedKey,
                     DisplayName = configuration.DisplayName,
                     IsEnabled = configuration.IsEnabled,
-                    SettingsJson = protectedSettings,
                     SortOrder = configuration.SortOrder,
                     CreateDate = DateTime.UtcNow,
                     UpdateDate = DateTime.UtcNow
                 };
+                ApplySettings(entityToAdd, isNewRow: true);
+                rowWriter.SetEnabled(entityToAdd, configuration.IsEnabled, isGlobalEnabled);
                 db.ProviderConfigurations.Add(entityToAdd);
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return entityToAdd;
             });
 
@@ -275,10 +328,11 @@ public class ShippingProviderManager(
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
     {
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWriteWithContextAsync(async db =>
+            success = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var config = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()
@@ -297,35 +351,34 @@ public class ShippingProviderManager(
                         .FirstOrDefaultAsync(
                             c => c.StoreId == targetStoreId && c.ProviderKey == config.ProviderKey,
                             cancellationToken);
-                    if (existingOverride != null)
+                    if (existingOverride == null)
                     {
-                        existingOverride.IsEnabled = enabled;
-                        existingOverride.UpdateDate = DateTime.UtcNow;
-                    }
-                    else
-                    {
-                        db.ProviderConfigurations.Add(new ShippingProviderConfiguration
+                        existingOverride = new ShippingProviderConfiguration
                         {
                             Id = GuidExtensions.NewSequentialGuid,
                             StoreId = targetStoreId,
                             ProviderKey = config.ProviderKey,
                             DisplayName = config.DisplayName,
                             IsEnabled = enabled,
-                            // Never clone global credentials into a store shadow or override row.
-                            SettingsJson = null,
                             SortOrder = config.SortOrder,
-                            CreateDate = DateTime.UtcNow,
-                            UpdateDate = DateTime.UtcNow
-                        });
+                            CreateDate = DateTime.UtcNow
+                        };
+                        rowWriter.UseGlobal(existingOverride);
+                        db.ProviderConfigurations.Add(existingOverride);
                     }
+
+                    rowWriter.SetEnabled(existingOverride, enabled, config.IsEnabled);
+                    existingOverride.UpdateDate = DateTime.UtcNow;
                 }
                 else
                 {
-                    config.IsEnabled = enabled;
+                    var isGlobalEnabled = await ProviderRowWriter.GetGlobalSwitchAsync<ShippingProviderConfiguration>(
+                        db, config.StoreId, config.ProviderKey, cancellationToken);
+                    rowWriter.SetEnabled(config, enabled, isGlobalEnabled);
                     config.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
 
@@ -345,6 +398,7 @@ public class ShippingProviderManager(
     {
         var result = new CrudResult<bool>();
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         var idList = orderedIds.Distinct().ToList();
 
         if (idList.Count == 0)
@@ -358,7 +412,7 @@ public class ShippingProviderManager(
             bool success;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                success = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                success = await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
                 {
                     var matchingConfigs = await db.ProviderConfigurations
                         .OfType<ShippingProviderConfiguration>()
@@ -409,13 +463,12 @@ public class ShippingProviderManager(
                                     StoreId = targetStoreId,
                                     ProviderKey = config.ProviderKey,
                                     DisplayName = config.DisplayName,
-                                    IsEnabled = config.IsEnabled,
-                                    // Never clone global credentials into a store shadow or override row.
-                                    SettingsJson = null,
+                                    IsEnabled = rowWriter.IsNewRowEnabled(config),
                                     SortOrder = i,
                                     CreateDate = now,
                                     UpdateDate = now
                                 };
+                                rowWriter.UseGlobal(createdOverride);
                                 db.ProviderConfigurations.Add(createdOverride);
                                 existingStoreOverridesByKey[config.ProviderKey] = createdOverride;
                             }
@@ -427,7 +480,7 @@ public class ShippingProviderManager(
                         }
                     }
 
-                    await db.SaveChangesAsync(cancellationToken);
+                    await ProviderRowWriter.SaveAsync(db, cancellationToken);
                     result.ResultObject = true;
                     return true;
                 });
@@ -593,6 +646,15 @@ public class ShippingProviderManager(
             }
         }
     }
+
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Key, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            ProtectSettingsJson,
+            json => UnprotectSettingsJson(json)!,
+            cancellationToken);
 
     private string? ProtectSettingsJson(string? settingsJson)
     {

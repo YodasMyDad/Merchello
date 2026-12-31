@@ -11,6 +11,11 @@ public sealed record ReviewInvitationDispatchResult
 
     public string? ErrorMessage { get; init; }
 
+    /// <summary>
+    /// Set to <c>false</c> when trying again cannot help, for example because no e-mail is set up. Only read on a failure.
+    /// </summary>
+    public bool ShouldRetry { get; init; } = true;
+
     public static ReviewInvitationDispatchResult Ok(string? externalReferenceId = null) =>
         new()
         {

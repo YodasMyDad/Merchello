@@ -23,6 +23,7 @@ public class CategoryPageViewModel
     public decimal SliderMin { get; set; }
     public decimal SliderMax { get; set; }
     public decimal PriceFilterTaxRate { get; set; }
+    public decimal? PriceFilterHomeTaxRate { get; set; }
     public bool PriceFilterHasMixedTax { get; set; }
     public ProductOrderBy OrderBy { get; set; } = ProductOrderBy.PriceAsc;
     public int CurrentPage { get; set; } = 1;

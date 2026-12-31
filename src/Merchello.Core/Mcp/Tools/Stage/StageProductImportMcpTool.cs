@@ -28,7 +28,7 @@ public class StageProductImportMcpTool(
     public string Name => "stage_product_import";
 
     public string Description =>
-        "Stages a product or inventory import into an uncommitted DataSyncSession (never commits live catalog data). Accepts either structured JSON products[] or raw csvText (max 500 rows / 5 MB), runs full DataSync validation, and returns sessionId, validation counts, top 20 issues, autoFixCodes, and the Backoffice Import & Export reviewUrl where the merchant reviews and clicks Commit.";
+        "Stages a product or inventory import into an uncommitted DataSyncSession (never commits live catalog data). Accepts either structured JSON products[] or raw csvText (max 500 rows / 5 MB), runs full DataSync validation, and returns sessionId, validation counts, top 20 issues, valuesToClear, recordsToRemove, autoFixCodes, and the Backoffice Import & Export reviewUrl where the merchant reviews and starts the import. For existing products, only send the fields to change: a field that is left out stays as it is. Null or \"\" asks to clear the value, and leaving out a variant or picture of a product asks to remove it. The merchant must confirm both.";
 
     public string RequiredScope => McpScopes.CatalogStage;
 
@@ -37,10 +37,10 @@ public class StageProductImportMcpTool(
     public bool IsStageTool => true;
 
     public string InputSchemaJson =>
-        """{"type":"object","properties":{"entityType":{"type":"string","enum":["Products","Inventory"],"default":"Products"},"fileName":{"type":"string","description":"Optional filename label (defaults to mcp-products-import.csv)."},"sourceAdapterAlias":{"type":"string","description":"Optional source adapter alias (e.g. shopify-csv, merchello-extended-csv)."},"defaultWarehouseId":{"type":"string"},"warehouseCode":{"type":"string","description":"Optional warehouse code resolved to defaultWarehouseId."},"defaultTaxGroupId":{"type":"string"},"products":{"type":"array","description":"Structured JSON product definitions (converted deterministically to Merchello CSV).","items":{"type":"object","properties":{"title":{"type":"string"},"handle":{"type":"string"},"description":{"type":"string"},"vendor":{"type":"string"},"productType":{"type":"string"},"collections":{"type":"array","items":{"type":"string"}},"tags":{"type":"array","items":{"type":"string"}},"taxGroup":{"type":"string"},"sku":{"type":"string"},"price":{"type":"number"},"compareAtPrice":{"type":"number"},"cost":{"type":"number"},"stock":{"type":"integer"},"weightKg":{"type":"number"},"hsCode":{"type":"string"},"imageUrls":{"type":"array","items":{"type":"string"}},"optionNames":{"type":"array","items":{"type":"string"}},"variants":{"type":"array","items":{"type":"object"}}}}},"csvText":{"type":"string","description":"Raw UTF-8 CSV content (max 500 rows / 5 MB). Mutually exclusive with products."}}}""";
+        """{"type":"object","properties":{"entityType":{"type":"string","enum":["Products","Inventory"],"default":"Products"},"fileName":{"type":"string","description":"Optional filename label (defaults to mcp-products-import.csv)."},"sourceAdapterAlias":{"type":"string","description":"Optional source adapter alias (e.g. shopify-csv, merchello-extended-csv)."},"defaultWarehouseId":{"type":"string"},"warehouseCode":{"type":"string","description":"Optional warehouse code resolved to defaultWarehouseId."},"defaultTaxGroupId":{"type":"string"},"products":{"type":"array","description":"Structured JSON product definitions (converted deterministically to Merchello CSV). For existing products, leave out every field that must stay as it is; null or an empty string asks to clear it.","items":{"type":"object","properties":{"title":{"type":"string"},"handle":{"type":"string"},"description":{"type":"string"},"vendor":{"type":"string"},"productType":{"type":"string"},"collections":{"type":"array","items":{"type":"string"}},"tags":{"type":"array","items":{"type":"string"}},"taxGroup":{"type":"string"},"sku":{"type":"string"},"price":{"type":"number"},"compareAtPrice":{"type":"number"},"cost":{"type":"number"},"stock":{"type":"integer"},"weightKg":{"type":"number"},"hsCode":{"type":"string"},"imageUrls":{"type":"array","items":{"type":"string"}},"optionNames":{"type":"array","items":{"type":"string"}},"variants":{"type":"array","items":{"type":"object"}}}}},"csvText":{"type":"string","description":"Raw UTF-8 CSV content (max 500 rows / 5 MB). Mutually exclusive with products."}}}""";
 
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(
-        ["message", "sampleMessage", "entityReference", "originalFileName"],
+        ["message", "sampleMessage", "entityReference", "originalFileName", "column", "previewWarnings"],
         StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
@@ -222,6 +222,17 @@ public class StageProductImportMcpTool(
         return BuildSessionSummaryResult(session, context.BaseUrl);
     }
 
+    /// <summary>
+    /// Tells the assistant what it asks the merchant to approve.
+    /// </summary>
+    public static string DescribeLosses(DataSyncLossSummary losses) =>
+        $"This import would clear or remove {losses.Describe()}. " +
+        "Tell the merchant this. They must confirm it in step 4 (Dry-Run Diff Preview), or everything stays as it is. Revert cannot restore what is cleared or removed.";
+
+    private static string DescribeRevert(DataSyncEntityType entityType) => entityType == DataSyncEntityType.Inventory
+        ? "Revert can restore the previous stock figures after the import."
+        : "Revert removes the products that the import creates, but does not restore existing products that it changes.";
+
     internal static McpToolResult BuildSessionSummaryResult(DataSyncSessionDto session, string baseUrl)
     {
         var reviewPath = $"/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={session.Id:D}";
@@ -253,9 +264,14 @@ public class StageProductImportMcpTool(
             .DistinctBy(x => x.code, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var losses = new DataSyncLossSummary(session.DryRunPreview?.ValuesToClear ?? [], session.DryRunPreview?.RecordsToRemove ?? []);
         var nextStep = errorCount > 0
-            ? $"Resolve {errorCount} validation error(s) using patch_datasync_session or apply_datasync_autofix, then open {reviewUrl} in Backoffice to review and click Commit."
-            : $"Validation passed with 0 errors. Open {reviewUrl} in Umbraco Backoffice to review the import grid and click Commit (built-in Revert is available after commit).";
+            ? $"Resolve {errorCount} validation error(s) using patch_datasync_session or apply_datasync_autofix, then open {reviewUrl} in Backoffice to review and start the import."
+            : $"Validation passed with 0 errors. Open {reviewUrl} in Umbraco Backoffice to review the import grid and start the import. {DescribeRevert(session.EntityType)}";
+        if (!losses.IsEmpty)
+        {
+            nextStep += $" {DescribeLosses(losses)}";
+        }
 
         return McpToolResult.Ok(new
         {
@@ -271,6 +287,9 @@ public class StageProductImportMcpTool(
             warningCount,
             isValid = errorCount == 0,
             topIssues,
+            valuesToClear = losses.Values.Select(v => new { column = v.Column, count = v.Count }).ToList(),
+            recordsToRemove = losses.Removals.Select(r => new { kind = r.Kind.ToString(), count = r.Count }).ToList(),
+            previewWarnings = session.DryRunPreview?.Warnings ?? [],
             autoFixCodes,
             reviewPath,
             reviewUrl,

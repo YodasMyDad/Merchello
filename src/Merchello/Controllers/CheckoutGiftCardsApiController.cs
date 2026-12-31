@@ -13,6 +13,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Filters;
 using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +32,7 @@ namespace Merchello.Controllers;
 [Route("api/merchello/checkout/gift-cards")]
 [ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
 [MapToApi(Core.Constants.StorefrontApiName)]
+[AgentCheckoutContext]
 public class CheckoutGiftCardsApiController(
     IGiftCardService giftCardService,
     ICheckoutService checkoutService,

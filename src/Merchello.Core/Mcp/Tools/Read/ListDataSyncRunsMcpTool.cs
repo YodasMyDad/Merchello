@@ -23,6 +23,11 @@ public class ListDataSyncRunsMcpTool(IDataSyncService dataSyncService) : IMcpToo
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         DataSyncEntityType? entityType = null;
         var entityStr = McpToolJsonHelper.GetOptionalString(arguments, "entityType");
         if (!string.IsNullOrWhiteSpace(entityStr) && Enum.TryParse<DataSyncEntityType>(entityStr, true, out var parsed))

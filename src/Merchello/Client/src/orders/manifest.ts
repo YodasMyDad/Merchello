@@ -89,6 +89,22 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@orders/modals/cancel-invoice-modal.element.js"),
   },
 
+  // Puts an order on hold or releases it
+  {
+    type: "modal",
+    alias: "Merchello.OrderHold.Modal",
+    name: "Merchello Order Hold Modal",
+    js: () => import("@orders/modals/order-hold-modal.element.js"),
+  },
+
+  // Asks whether a custom status also changes the order status
+  {
+    type: "modal",
+    alias: "Merchello.CustomStatus.Modal",
+    name: "Merchello Custom Status Modal",
+    js: () => import("@orders/modals/custom-status-modal.element.js"),
+  },
+
   // Export modal for exporting orders to CSV
   {
     type: "modal",
@@ -143,6 +159,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     alias: "Merchello.GenerateStatement.Modal",
     name: "Merchello Generate Statement Modal",
     js: () => import("@orders/modals/generate-statement-modal.element.js"),
+  },
+
+  // Resolve payment dispute modal (manual Won / Lost resolution for Quickpay/WorldPay etc.)
+  {
+    type: "modal",
+    alias: "Merchello.ResolveDispute.Modal",
+    name: "Merchello Resolve Dispute Modal",
+    js: () => import("@orders/modals/resolve-dispute-modal.element.js"),
   },
 
   // Workspace for orders list (when clicking "Orders" in tree)

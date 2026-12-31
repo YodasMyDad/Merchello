@@ -94,6 +94,19 @@ public class PaymentSessionResultDto
     public string? ErrorMessage { get; set; }
 
     /// <summary>
+    /// Checkout translation key for <see cref="ErrorMessage"/>. Null when the message has no translation.
+    /// </summary>
+    [JsonPropertyName("errorMessageKey")]
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// True when <c>payment-session/check</c> must confirm this session before it is charged.
+    /// Missing on servers from before that endpoint existed.
+    /// </summary>
+    [JsonPropertyName("supportsSessionCheck")]
+    public bool SupportsSessionCheck { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>
@@ -106,4 +119,23 @@ public class PaymentSessionResultDto
     /// </summary>
     [JsonPropertyName("unavailableItems")]
     public List<string>? UnavailableItems { get; set; }
+
+    /// <summary>
+    /// What the order costs, when it was refused because the page showed another total. Show it, and send it as
+    /// <c>orderTotalShown</c> when the shopper pays again.
+    /// </summary>
+    [JsonPropertyName("orderTotal")]
+    public decimal? OrderTotal { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotal"/>. Send it as <c>orderCurrencyShown</c>.
+    /// </summary>
+    [JsonPropertyName("orderCurrency")]
+    public string? OrderCurrency { get; set; }
+
+    /// <summary>
+    /// <see cref="OrderTotal"/> as text, with its currency.
+    /// </summary>
+    [JsonPropertyName("formattedTotal")]
+    public string? FormattedTotal { get; set; }
 }

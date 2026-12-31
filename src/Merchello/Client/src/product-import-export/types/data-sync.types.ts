@@ -60,13 +60,13 @@ export enum DataSyncInventoryStockSource {
 
 export enum DataSyncPaymentReconciliationMode {
   TrustSourceFinancialStatus = 0,
-  StrictSourceAmounts = 1,
+  StrictLedgerBalance = 1,
 }
 
 export enum DataSyncMissingEmailPolicy {
-  SynthesizePlaceholder = 0,
+  FlagForReview = 0,
   Skip = 1,
-  FlagForReview = 2,
+  SynthesizePlaceholder = 2,
 }
 
 export interface DataSyncTargetFieldDto {
@@ -123,6 +123,7 @@ export interface DataSyncCellOverrideDto {
 export interface DataSyncImportOptionsDto {
   updateMode: DataSyncUpdateMode;
   taxPriceMode: DataSyncTaxPriceMode;
+  orderTaxMode: DataSyncTaxPriceMode;
   sourceTaxRatePercent: number | null;
   defaultTaxGroupId: string | null;
   urlMode: DataSyncUrlMode;
@@ -201,6 +202,7 @@ export interface DataSyncUrlPreviewDto {
 export interface DataSyncPricePreviewDto {
   sku: string;
   sourcePrice: number;
+  /** Includes tax when storePricesIncludeTax of the preview says so. */
   storedNetPrice: number;
   taxRatePercent: number;
 }
@@ -219,6 +221,7 @@ export interface DataSyncDryRunPreviewDto {
   detectedLocations: string[];
   sampleUrlPreviews: DataSyncUrlPreviewDto[];
   samplePricePreviews: DataSyncPricePreviewDto[];
+  storePricesIncludeTax: boolean | null;
   customerLinkRatePercent: number | null;
   autoCreateCustomerCount: number;
   blankEmailCustomerCount: number;
@@ -227,11 +230,46 @@ export interface DataSyncDryRunPreviewDto {
   legacyTitleMatchedLineItemCount: number;
   unmatchedHistoricalLineItemCount: number;
   detectedOrderTaxMode: string | null;
+  taxInclusiveOrderCount: number;
+  taxExclusiveOrderCount: number;
+  untaxedOrderCount: number;
   fxDriftOrderCount: number;
   openUnfulfilledPaidOrders: string[];
   orderNumberRange: string | null;
   warnings: string[];
+  valuesToClear: DataSyncValuesToClearDto[];
+  recordsToRemove: DataSyncRecordsToRemoveDto[];
+  /** Identifies exactly what this preview shows as cleared or removed. */
+  clearFingerprint: string;
   historicalSafetyGuarantees: string[];
+}
+
+/** Existing values in one column that blank cells would clear. */
+export interface DataSyncValuesToClearDto {
+  column: string;
+  count: number;
+}
+
+export enum DataSyncRemovalKind {
+  Variant = 0,
+  Picture = 1,
+  Rate = 2,
+  ExcludedRegion = 3,
+}
+
+/** Existing records of one kind that the file does not list. */
+export interface DataSyncRecordsToRemoveDto {
+  kind: DataSyncRemovalKind;
+  count: number;
+}
+
+export interface CommitDataSyncSessionDto {
+  /** The import only clears existing values and removes existing records when this is true. */
+  clearBlankValues: boolean;
+  /** The fingerprint of the preview that was on the screen when the person confirmed it. */
+  clearFingerprint: string | null;
+  /** The fingerprint of the session on the screen. The import does not start when someone changed the session since then. */
+  sessionFingerprint: string | null;
 }
 
 export interface DataSyncSessionDto {
@@ -252,6 +290,8 @@ export interface DataSyncSessionDto {
   fileHealth: DataSyncFileHealthDto;
   validation: DataSyncValidationResultDto | null;
   dryRunPreview: DataSyncDryRunPreviewDto | null;
+  /** Changes when someone changes what the import will do. */
+  fingerprint: string;
   dateCreatedUtc: string;
   dateUpdatedUtc: string;
 }

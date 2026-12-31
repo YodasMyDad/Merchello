@@ -310,6 +310,26 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
         provider.ResolveMerchantAccountId("JPY", out var jpyErr).ShouldBeNull();
         jpyErr.ShouldNotBeNullOrWhiteSpace();
         jpyErr.ShouldContain("JPY");
+
+        // Without a currency nobody knows which account is right, for example in the webhook of a local payment
+        provider.ResolveMerchantAccountId(null, out var missingErr).ShouldBeNull();
+        missingErr.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task BraintreePaymentProvider_WithoutAccountsByCurrency_UsesTheOneAccount()
+    {
+        var provider = new BraintreePaymentProvider(NullLogger<BraintreePaymentProvider>.Instance, _currencyService);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "test-merchant",
+            ["publicKey"] = "test-public",
+            ["privateKey"] = "test-private",
+            ["merchantAccountId"] = "default-usd-acct"
+        }));
+
+        provider.ResolveMerchantAccountId(null, out var error).ShouldBe("default-usd-acct");
+        error.ShouldBeNull();
     }
 
     [Fact]

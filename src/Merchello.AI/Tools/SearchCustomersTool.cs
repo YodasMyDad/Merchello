@@ -59,6 +59,7 @@ public sealed class SearchCustomersTool(
         var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
         var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();
 
+        var canReadOrders = authorizer.HasPermission(MerchelloPermissions.Orders.Read);
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
 
@@ -81,13 +82,14 @@ public sealed class SearchCustomersTool(
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
             storeCurrencyCode,
+            withheld = MerchelloAIToolResults.GetWithheldNote("Order counts are", canReadOrders, MerchelloPermissions.Orders.Read),
             items = result.Items.Select(c => new
             {
                 customerId = c.Id,
                 email = MerchelloAIOutputSanitizer.RedactText(c.Email),
                 firstName = MerchelloAIOutputSanitizer.WrapText(c.FirstName),
                 lastName = MerchelloAIOutputSanitizer.WrapText(c.LastName),
-                orderCount = c.OrderCount,
+                orderCount = canReadOrders ? c.OrderCount : (int?)null,
                 tags = MerchelloAIOutputSanitizer.WrapList(c.Tags),
                 isFlagged = c.IsFlagged,
                 acceptsMarketing = c.AcceptsMarketing,

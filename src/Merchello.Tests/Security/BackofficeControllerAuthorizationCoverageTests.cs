@@ -109,6 +109,8 @@ public class BackofficeControllerAuthorizationCoverageTests
         "CustomerSegmentsApiController.ValidateCriteria",
         "DocumentTemplatesApiController.PreviewDocumentTemplate",
         "EmailConfigurationApiController.PreviewDraft",
+        "GiftCardsApiController.FindGiftCardByCode",
+        "GiftCardsApiController.SearchGiftCards",
         "HealthChecksApiController.RunCheck",
         "McpAdminApiController.RunSelfTest",
         "OrdersApiController.BatchPrintOrders",

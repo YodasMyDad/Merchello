@@ -9,7 +9,7 @@ namespace Merchello.Core.Mcp.Tools.Read;
 public class GetSalesAnalyticsMcpTool(IReportingService reportingService) : IMcpTool
 {
     public string Name => "get_sales_analytics";
-    public string Description => "Gets store sales analytics summary, breakdown (gross, discounts, returns, net, shipping, taxes, total), and daily sales time series for a date range.";
+    public string Description => "Gets store sales analytics summary, breakdown (gross, discounts, returns, net, shipping, taxes, total, and the gift cards sold, which are not part of the sales), and daily sales time series for a date range.";
     public string RequiredScope => McpScopes.AnalyticsRead;
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Reports.Read];
     public bool IsStageTool => false;
@@ -21,6 +21,11 @@ public class GetSalesAnalyticsMcpTool(IReportingService reportingService) : IMcp
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var days = McpToolJsonHelper.GetInt(arguments, "days", 30, 1, 365);
         var end = McpToolJsonHelper.GetOptionalDateTimeUtc(arguments, "endDateUtc") ?? DateTime.UtcNow;
         var start = McpToolJsonHelper.GetOptionalDateTimeUtc(arguments, "startDateUtc") ?? end.AddDays(-days);

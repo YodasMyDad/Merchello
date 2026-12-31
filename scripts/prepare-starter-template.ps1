@@ -145,10 +145,11 @@ if (Test-Path $launchSettings) {
     Set-Content -Path $launchSettings -Value $lsContent -NoNewline
 }
 
-# Rewrite namespaces in .cs and .cshtml files
+# Rewrite namespaces in .cs and .cshtml files to their own placeholder (rootNamespace in template.json). The project name
+# can have a hyphen, a space or a leading digit, and a namespace cannot.
 Get-ChildItem -Path $projectDir -Recurse -Include "*.cs", "*.cshtml" | ForEach-Object {
     $content = Get-Content -Path $_.FullName -Raw
-    $updated = $content -replace 'Merchello\.Site\.', 'Merchello.Site.Web.'
+    $updated = $content -replace 'Merchello\.Site\.', 'MerchelloStarterNamespace.'
     if ($updated -ne $content) {
         Set-Content -Path $_.FullName -Value $updated -NoNewline
     }

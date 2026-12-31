@@ -59,7 +59,34 @@ public class ProcessPaymentResultDto
     public string? Status { get; set; }
 
     /// <summary>
+    /// Checkout translation key for the error message. Null when the message has no translation.
+    /// </summary>
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// Whether nothing was charged for this idempotency key and nothing will be. Only then does paying again need a new
+    /// key. In all other failures keep the key: a new one could charge the shopper twice.
+    /// </summary>
+    public bool IsPaymentAttemptOver { get; set; }
+
+    /// <summary>
     /// Additional client action required to complete payment (e.g., 3D Secure challenge).
     /// </summary>
     public PaymentActionRequiredDto? ActionRequired { get; set; }
+
+    /// <summary>
+    /// What the order costs, when it was refused because the page showed another total. Show it, and send it as
+    /// <c>orderTotalShown</c> when the shopper pays again.
+    /// </summary>
+    public decimal? OrderTotal { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotal"/>. Send it as <c>orderCurrencyShown</c>.
+    /// </summary>
+    public string? OrderCurrency { get; set; }
+
+    /// <summary>
+    /// <see cref="OrderTotal"/> as text, with its currency.
+    /// </summary>
+    public string? FormattedTotal { get; set; }
 }

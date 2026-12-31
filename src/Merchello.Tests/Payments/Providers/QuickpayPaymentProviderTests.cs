@@ -767,7 +767,7 @@ public class QuickpayPaymentProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task CaptureRefundAndVoid_WhenOperationRemainsPending_ReturnsFailure()
+    public async Task CaptureAndVoid_WhenOperationRemainsPending_ReturnsFailure()
     {
         var captureHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
@@ -781,8 +781,26 @@ public class QuickpayPaymentProviderTests : IDisposable
         var captureProvider = await CreateConfiguredProviderAsync(captureHandler);
         var captureResult = await captureProvider.CapturePaymentAsync("99685196", 40m, "DKK");
         captureResult.Success.ShouldBeFalse();
-        captureResult.ErrorCode.ShouldBe("operation_pending");
+        captureResult.ErrorCode.ShouldBe(PaymentCaptureErrorCodes.OutcomeUnknown, "a pending capture can still take the money");
 
+        var voidHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "currency": "DKK",
+                "operations": [
+                    { "id": 2, "type": "cancel", "amount": 4000, "pending": true, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+        var voidProvider = await CreateConfiguredProviderAsync(voidHandler);
+        var voidResult = await voidProvider.VoidPaymentAsync("99685196");
+        voidResult.Success.ShouldBeFalse();
+        voidResult.ErrorCode.ShouldBe("operation_pending");
+    }
+
+    [Fact]
+    public async Task Refund_WhenOperationRemainsPending_IsAccepted()
+    {
         var refundHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
                 "id": 99685196,
@@ -800,22 +818,9 @@ public class QuickpayPaymentProviderTests : IDisposable
             Amount = 40m,
             CurrencyCode = "DKK"
         });
-        refundResult.Success.ShouldBeFalse();
-        refundResult.ErrorCode.ShouldBe("operation_pending");
-
-        var voidHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
-            {
-                "id": 99685196,
-                "currency": "DKK",
-                "operations": [
-                    { "id": 2, "type": "cancel", "amount": 4000, "pending": true, "qp_status_code": "20000" }
-                ]
-            }
-            """));
-        var voidProvider = await CreateConfiguredProviderAsync(voidHandler);
-        var voidResult = await voidProvider.VoidPaymentAsync("99685196");
-        voidResult.Success.ShouldBeFalse();
-        voidResult.ErrorCode.ShouldBe("operation_pending");
+        refundResult.Success.ShouldBeTrue("Quickpay accepted it, and a second refund would pay twice");
+        refundResult.RefundTransactionId.ShouldNotBeNullOrWhiteSpace();
+        refundResult.AmountRefunded.ShouldBe(40m);
     }
 
     // =====================================================
@@ -964,7 +969,9 @@ public class QuickpayPaymentProviderTests : IDisposable
     [InlineData("authorize", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
     [InlineData("capture", true, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
     [InlineData("session", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
-    [InlineData("refund", true, "40000", WebhookEventType.Unknown, "99685196", null)]
+    [InlineData("refund", true, "40000", WebhookEventType.RefundFailed, "99685196:10", "99685196")]
+    [InlineData("refund", true, "50000", WebhookEventType.RefundUnclear, "99685196:10", "99685196")]
+    [InlineData("refund", true, "50300", WebhookEventType.RefundUnclear, "99685196:10", "99685196")]
     [InlineData("cancel", true, "40000", WebhookEventType.Unknown, "99685196", null)]
     public async Task ProcessWebhookAsync_InspectsLatestCompletedOperation(
         string opType,
@@ -1138,6 +1145,158 @@ public class QuickpayPaymentProviderTests : IDisposable
 
         handler.Requests[2].Method.ShouldBe(HttpMethod.Delete);
         handler.Requests[2].RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/88776655/link");
+    }
+
+    // =====================================================
+    // Unconfirmed lookups
+    // =====================================================
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task ProcessPaymentAsync_LookupHttpError_OnlyReportsDeclineWhenGatewayAnswered(
+        HttpStatusCode statusCode,
+        bool expectedTransient)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(statusCode, "{}"));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessPaymentAsync(CreateLookupRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_NetworkErrorTimeoutUnreadableBodyOrUnknownStatus_IsTransient()
+    {
+        Func<HttpResponseMessage>[] responders =
+        [
+            () => throw new HttpRequestException("connection reset"),
+            () => throw new TaskCanceledException("timed out"),
+            () => JsonResponse(HttpStatusCode.OK, "<html>gateway</html>"),
+            () => JsonResponse(HttpStatusCode.OK, """{ "id": 12345, "state": "something_new", "currency": "DKK", "operations": [ { "id": 1, "type": "refund", "amount": 100, "pending": false, "qp_status_code": "20000" } ] }""")
+        ];
+
+        foreach (var responder in responders)
+        {
+            var provider = await CreateConfiguredProviderAsync(new StubHttpMessageHandler((_, _) => responder()));
+
+            var result = await provider.ProcessPaymentAsync(CreateLookupRequest());
+
+            result.Success.ShouldBeFalse();
+            result.IsTransientFailure.ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_WhenCallerCancels_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var provider = await CreateConfiguredProviderAsync(
+            new StubHttpMessageHandler((_, _) => throw new TaskCanceledException()));
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => provider.ProcessPaymentAsync(CreateLookupRequest(), cts.Token));
+    }
+
+    private static ProcessPaymentRequest CreateLookupRequest() => new()
+    {
+        InvoiceId = Guid.Empty,
+        ProviderAlias = "quickpay",
+        SessionId = "12345"
+    };
+
+    // =====================================================
+    // Klarna basket
+    // =====================================================
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_Klarna_SendsBasketMatchingThePaymentAmount()
+    {
+        var root = await CaptureCreatePaymentRequestAsync("klarna", 150m, null,
+        [
+            new PaymentRequestLineItem { Name = "Lamp", Sku = "LAMP", Quantity = 2, UnitPrice = 62.50m, TotalAmount = 125m, TaxAmount = 25m, TaxRate = 25m },
+            new PaymentRequestLineItem { Name = "Shipping", UnitPrice = 25m, TotalAmount = 25m, TaxAmount = 5m, TaxRate = 25m, Type = "shipping_fee" }
+        ]);
+
+        var basket = root.GetProperty("basket");
+        basket.GetArrayLength().ShouldBe(2);
+        basket[0].GetProperty("qty").GetInt32().ShouldBe(2);
+        basket[0].GetProperty("item_no").GetString().ShouldBe("LAMP");
+        basket[0].GetProperty("item_name").GetString().ShouldBe("Lamp");
+        basket[0].GetProperty("item_price").GetInt64().ShouldBe(6250);
+        basket[0].GetProperty("vat_rate").GetDecimal().ShouldBe(0.25m);
+        basket[1].GetProperty("item_no").GetString().ShouldBe("2");
+        basket[1].GetProperty("item_price").GetInt64().ShouldBe(2500);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreatePaymentSessionAsync_KlarnaWithDiscountOrNoLines_SendsOneBasketLine(bool withDiscount)
+    {
+        IReadOnlyList<PaymentRequestLineItem>? lines = withDiscount
+            ?
+            [
+                new PaymentRequestLineItem { Name = "Lamp", UnitPrice = 125m, TotalAmount = 125m, TaxAmount = 25m, TaxRate = 25m },
+                new PaymentRequestLineItem { Name = "Voucher", UnitPrice = -25m, TotalAmount = -25m, TaxAmount = -5m, TaxRate = 25m, Type = "discount" }
+            ]
+            : null;
+
+        var root = await CaptureCreatePaymentRequestAsync("klarna", 100m, 20m, lines);
+
+        var basket = root.GetProperty("basket");
+        basket.GetArrayLength().ShouldBe(1);
+        basket[0].GetProperty("qty").GetInt32().ShouldBe(1);
+        basket[0].GetProperty("item_price").GetInt64().ShouldBe(10000);
+        basket[0].GetProperty("vat_rate").GetDecimal().ShouldBe(0.25m);
+    }
+
+    [Theory]
+    [InlineData("creditcard")]
+    [InlineData("mobilepay")]
+    [InlineData("viabill")]
+    public async Task CreatePaymentSessionAsync_OtherMethods_OmitBasket(string methodAlias)
+    {
+        var root = await CaptureCreatePaymentRequestAsync(methodAlias, 100m, null, null);
+
+        root.TryGetProperty("basket", out _).ShouldBeFalse();
+    }
+
+    private async Task<JsonElement> CaptureCreatePaymentRequestAsync(
+        string methodAlias,
+        decimal amount,
+        decimal? taxAmount,
+        IReadOnlyList<PaymentRequestLineItem>? orderLines)
+    {
+        var handler = new StubHttpMessageHandler((req, _) => req.Method == HttpMethod.Post
+            ? JsonResponse(HttpStatusCode.Created, """{ "id": 12345, "state": "initial", "currency": "DKK" }""")
+            : JsonResponse(HttpStatusCode.OK, """{ "url": "https://payment.quickpay.net/payments/12345" }"""));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = methodAlias,
+            Amount = amount,
+            TaxAmount = taxAmount,
+            Currency = "DKK",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel",
+            OrderLines = orderLines
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(handler.Requests[0].Body!);
+        return doc.RootElement.Clone();
     }
 
     // =====================================================

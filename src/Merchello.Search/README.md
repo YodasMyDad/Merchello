@@ -20,7 +20,7 @@ Native [Umbraco Search (`Umbraco.Cms.Search.Core`)](https://github.com/umbraco/U
 | `Umbraco.Community.Merchello.Search` | Target Framework | Umbraco CMS | `Umbraco.Cms.Search.Core` |
 | --- | --- | --- | --- |
 | **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.2.0, 18.0.0)` |
-| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.0.0, 19.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.2.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | Built into Umbraco 19 Core |
 
 ## Installation & Setup

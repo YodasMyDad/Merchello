@@ -23,6 +23,12 @@ public class GetOrCreateCustomerParameters
     public Address? BillingAddress { get; set; }
 
     /// <summary>
+    /// Set to false when the billing address was typed by somebody who did not sign in. The name is then not copied to a
+    /// customer who has an account, because it may be another person's.
+    /// </summary>
+    public bool IsFromAccountHolder { get; set; } = true;
+
+    /// <summary>
     /// Whether the customer accepts marketing communications.
     /// Explicitly assigning this property enables updating an existing customer's preference
     /// (both opt-in and opt-out) unless <see cref="UpdateMarketingPreference"/> is explicitly set to <c>false</c>.

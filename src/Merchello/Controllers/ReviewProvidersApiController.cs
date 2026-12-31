@@ -172,54 +172,31 @@ public class ReviewProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var existingConfiguration = provider.Configuration?.GetAll();
-        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            provider.Setting?.StoreId,
-            storeContext);
-        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-            filteredSubmitted,
-            existingConfiguration,
-            fields);
-
-        if (crossingGlobalToStore &&
-            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfiguration, sensitiveKeys)))
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            Submitted = request.Configuration,
+            UseGlobalConfiguration = request.UseGlobalConfiguration ?? false,
+            Setting = provider.Setting,
+            Stored = provider.Configuration?.GetAll(),
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [],
+            StoreContext = storeContext
+        });
+        if (change.Error != null || change.KeepsStored)
+        {
+            return BadRequest(change.Error ?? "No settings were sent, so nothing was saved.");
         }
 
-        if (crossingGlobalToStore)
+        if (change.UsesGlobal)
         {
-            var missingRequiredSensitive = fields
-                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
-                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
-                            string.IsNullOrWhiteSpace(submittedVal) ||
-                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
-                .Select(f => f.Label)
-                .ToList();
-
-            if (missingRequiredSensitive.Count > 0)
+            if (!await providerManager.UseGlobalSettingsAsync(alias, cancellationToken))
             {
-                return BadRequest(
-                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+                return BadRequest("Failed to save provider settings.");
             }
+
+            return Ok(new { message = "This store now uses the global settings." });
         }
 
-        if (targetChanged &&
-            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfiguration, sensitiveKeys)))
-        {
-            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-        }
-
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            filteredSubmitted,
-            (crossingGlobalToStore || targetChanged) ? null : existingConfiguration,
-            sensitiveKeys);
+        var mergedConfiguration = change.Values;
 
         var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
         if (!success)
@@ -246,7 +223,7 @@ public class ReviewProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -274,19 +251,11 @@ public class ReviewProvidersApiController(
         CancellationToken cancellationToken)
     {
         var meta = registered.Metadata;
-        Dictionary<string, string>? config = null;
-
-        var configurationValues = registered.Configuration?.GetAll();
-        if (configurationValues is { Count: > 0 })
-        {
-            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(configurationValues, sensitiveKeys);
-        }
-
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
-        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
+        var view = ProviderConfigurationView.Create(
+            registered.Setting,
+            registered.Configuration?.GetAll(),
+            await registered.Provider.GetConfigurationFieldsAsync(cancellationToken),
+            storeContext);
 
         return new ReviewProviderDto
         {
@@ -302,10 +271,16 @@ public class ReviewProvidersApiController(
             SupportsPhotoUploads = meta.SupportsPhotoUploads,
             SetupInstructions = meta.SetupInstructions,
             IsActive = isEffectiveActive,
-            IsConfigured = registered.IsConfigured || meta.SupportsNativeReviews,
-            IsStoreOverride = isStoreOverride,
-            InheritsGlobal = inheritsGlobal,
-            Configuration = config
+            IsConfigured = registered.IsConfigured || meta.SupportsNativeReviews || view.FilledInKeys.Count > 0,
+            IsStoreOverride = view.IsStoreOverride,
+            InheritsGlobal = view.InheritsGlobal,
+            UsesGlobalConfiguration = view.UsesGlobalConfiguration,
+            HasUnreadableConfiguration = view.HasUnreadableConfiguration,
+            NeedsSettingsChoice = view.NeedsSettingsChoice,
+            HasGlobalConfiguration = view.HasGlobalConfiguration,
+            GlobalConfigurationKeys = view.GlobalConfigurationKeys,
+            MissingConfigurationFields = view.MissingConfigurationFields,
+            Configuration = view.Configuration
         };
     }
 

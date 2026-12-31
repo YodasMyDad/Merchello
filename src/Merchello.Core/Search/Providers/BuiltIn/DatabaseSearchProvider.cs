@@ -3,8 +3,10 @@ using Merchello.Core.Data;
 using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -178,7 +180,7 @@ public class DatabaseSearchProvider(
                                 .ThenBy(pr => pr.Id);
 
                         winningIds = await orderedSql
-                            .Skip((page - 1) * pageSize)
+                            .Skip(PagingHelper.GetSkip(page, pageSize))
                             .Take(pageSize)
                             .Select(pr => pr.Id)
                             .ToListAsync(ct);
@@ -239,7 +241,7 @@ public class DatabaseSearchProvider(
                             featuredByRoot,
                             ratingsByRoot);
 
-                        var skip = (page - 1) * pageSize;
+                        var skip = PagingHelper.GetSkip(page, pageSize);
                         if (skip >= orderedScored.Count)
                         {
                             winningIds = [];
@@ -577,38 +579,14 @@ public class DatabaseSearchProvider(
         if (query.InStockOnly == true)
         {
             var bundleIdList = inStockExplodedBundleIds.ToList();
-            if (allowedWarehouseIds == null)
-            {
-                q = q.Where(pr =>
-                    pr.IsDigitalProduct ||
-                    pr.Products.Any(p =>
-                        p.AvailableForPurchase && p.CanPurchase &&
-                        ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                            ? bundleIdList.Contains(p.Id)
-                            : (!p.ProductWarehouses.Any() ||
-                               p.ProductWarehouses.Any(pw => !pw.TrackStock || pw.Stock > pw.ReservedStock) ||
-                               pr.ProductRootWarehouses.Any(prw => !p.ProductWarehouses.Any(pw => pw.WarehouseId == prw.WarehouseId))))));
-            }
-            else if (allowedWarehouseIds.Count == 0)
-            {
-                q = q.Where(pr => pr.IsDigitalProduct);
-            }
-            else
-            {
-                var allowedWarehouseList = allowedWarehouseIds.ToList();
-                q = q.Where(pr =>
-                    pr.IsDigitalProduct ||
-                    pr.Products.Any(p =>
-                        p.AvailableForPurchase && p.CanPurchase &&
-                        ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                            ? bundleIdList.Contains(p.Id)
-                            : (p.ProductWarehouses.Any(pw =>
-                                   allowedWarehouseList.Contains(pw.WarehouseId) &&
-                                   (!pw.TrackStock || pw.Stock > pw.ReservedStock)) ||
-                               pr.ProductRootWarehouses.Any(prw =>
-                                   allowedWarehouseList.Contains(prw.WarehouseId) &&
-                                   !p.ProductWarehouses.Any(pw => pw.WarehouseId == prw.WarehouseId))))));
-            }
+            var canSell = SellableStockRule.CanSell(allowedWarehouseIds, countsBackorders: false);
+            q = q.Where(pr =>
+                pr.IsDigitalProduct ||
+                pr.Products.Any(p =>
+                    p.AvailableForPurchase && p.CanPurchase &&
+                    ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                        ? bundleIdList.Contains(p.Id)
+                        : p.ProductWarehouses.AsQueryable().Any(canSell))));
         }
 
         if (query.MinPrice.HasValue)

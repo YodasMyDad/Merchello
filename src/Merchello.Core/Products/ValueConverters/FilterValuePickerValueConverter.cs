@@ -34,7 +34,7 @@ public class FilterValuePickerValueConverter(IServiceScopeFactory serviceScopeFa
         => typeof(IEnumerable<ProductFilter>);
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
-        => PropertyCacheLevel.Element;
+        => PropertyCacheLevel.None; // The page does not change when the shop does. See PickedItems.
 
     public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.None;
@@ -103,31 +103,13 @@ public class FilterValuePickerValueConverter(IServiceScopeFactory serviceScopeFa
         }).ToList();
     }
 
-    private static List<ProductFilter> LoadOrderedFilters(IServiceProvider serviceProvider, List<Guid> ids)
-    {
-        var productFilterService = serviceProvider.GetRequiredService<IProductFilterService>();
-
-        // Fetch filters using batch method to avoid N+1 queries
-        // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
-        List<ProductFilter> filters;
-        using (System.Threading.ExecutionContext.SuppressFlow())
-        {
-            filters = Task.Run(() => productFilterService.GetFiltersByIds(ids)).GetAwaiter().GetResult();
-        }
-
-        // Preserve the original order from the stored value
-        List<ProductFilter> orderedFilters = new(ids.Count);
-        foreach (var id in ids)
-        {
-            var filter = filters.Find(f => f.Id == id);
-            if (filter != null)
-            {
-                orderedFilters.Add(filter);
-            }
-        }
-
-        return orderedFilters;
-    }
+    private static List<ProductFilter> LoadOrderedFilters(IServiceProvider serviceProvider, List<Guid> ids) =>
+        PickedItems.Load(
+            serviceProvider,
+            "filter",
+            ids,
+            item => item.Id,
+            ct => serviceProvider.GetRequiredService<IProductFilterService>().GetFiltersByIds(ids, ct));
 
     private static List<Guid> ParseIds(string? value)
     {

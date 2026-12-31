@@ -35,7 +35,7 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
         => typeof(IEnumerable<ProductCollection>);
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
-        => PropertyCacheLevel.Element;
+        => PropertyCacheLevel.None; // The page does not change when the shop does. See PickedItems.
 
     public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.None;
@@ -112,31 +112,13 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
         }).ToList();
     }
 
-    private static List<ProductCollection> LoadOrderedCollections(IServiceProvider serviceProvider, List<Guid> ids)
-    {
-        var productCollectionService = serviceProvider.GetRequiredService<IProductCollectionService>();
-
-        // Fetch collections using batch method to avoid N+1 queries
-        // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
-        List<ProductCollection> collections;
-        using (System.Threading.ExecutionContext.SuppressFlow())
-        {
-            collections = Task.Run(() => productCollectionService.GetCollectionsByIds(ids)).GetAwaiter().GetResult();
-        }
-
-        // Preserve the original order from the stored value
-        List<ProductCollection> orderedCollections = new(ids.Count);
-        foreach (var id in ids)
-        {
-            var collection = collections.Find(c => c.Id == id);
-            if (collection != null)
-            {
-                orderedCollections.Add(collection);
-            }
-        }
-
-        return orderedCollections;
-    }
+    private static List<ProductCollection> LoadOrderedCollections(IServiceProvider serviceProvider, List<Guid> ids) =>
+        PickedItems.Load(
+            serviceProvider,
+            "collection",
+            ids,
+            item => item.Id,
+            ct => serviceProvider.GetRequiredService<IProductCollectionService>().GetCollectionsByIds(ids, ct));
 
     private static List<Guid> ParseCollectionIds(string? value)
     {

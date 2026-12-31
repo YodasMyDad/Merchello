@@ -1,11 +1,9 @@
-using System.Text.Json;
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Proposals;
 using Merchello.Core.Mcp.Services.Interfaces;
-using Merchello.Core.Mcp.Tools.Stage;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,11 +23,6 @@ namespace Merchello.AI.Tools;
 public sealed class StageStoreSetupTool(
     IServiceScopeFactory serviceScopeFactory) : AIToolBase<StageStoreSetupArgs>
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     public override string Description =>
         "Stages a Merchello initial store setup proposal (identity, mode, currency, country, tax, shipping defaults) for human review and APPLY SETUP typed confirmation in Backoffice. Never directly mutates live store settings.";
 
@@ -80,7 +73,7 @@ public sealed class StageStoreSetupTool(
             CurrentUser = authorizer.GetCurrentBackOfficeUser()
         };
 
-        var payloadElement = JsonSerializer.SerializeToElement(args, JsonOptions);
+        var payloadElement = MerchelloAIStagingHelper.ToArguments(args.GetGivenValues());
         var result = await proposalService.StageAsync(
             McpActionKind.StoreSetup,
             stageContext,
@@ -95,7 +88,7 @@ public sealed class StageStoreSetupTool(
             return MerchelloAIToolResults.InvalidArgument(err);
         }
 
-        return McpStageToolHelper.FormatStagedResult(result.ResultObject, baseUrl).Data!;
+        return MerchelloAIStagingHelper.FormatStagedResult(result.ResultObject, baseUrl);
     }
 
     private static string ResolveBaseUrl(IServiceProvider sp)

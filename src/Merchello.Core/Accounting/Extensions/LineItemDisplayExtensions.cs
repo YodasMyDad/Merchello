@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Localization.Services;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Accounting.Extensions;
@@ -98,6 +99,13 @@ public static class LineItemDisplayExtensions
 
         return $"{rootName}\n{options.FormatOptionsMultiLine()}";
     }
+
+    /// <summary>
+    /// Gets the name of the product and the variant on one line (e.g., "Premium V-Neck — S-Grey"), for places that keep or show
+    /// only one name.
+    /// </summary>
+    public static string GetNameWithVariant(this LineItem lineItem) =>
+        ProductDisplayName.Combine(lineItem.GetProductRootName(), lineItem.Name) ?? "";
 
     /// <summary>
     /// Returns true if the line item ExtendedData flags this item as backordered.

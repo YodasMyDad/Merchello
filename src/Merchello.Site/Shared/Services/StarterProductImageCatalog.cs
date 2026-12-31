@@ -3,7 +3,8 @@ namespace Merchello.Site.Shared.Services;
 /// <summary>
 /// Maps the starter site's editorial banners, category photography, sample catalog products,
 /// and color variants to bundled static assets under <c>wwwroot/images/starter/</c>
-/// (packaged inside the StarterSite NuGet template).
+/// (packaged inside the StarterSite NuGet template). The product photos are only for the sample products: a page must
+/// never show one for a product without a picture. Use <c>Views/Shared/_ProductImagePlaceholder.cshtml</c> there.
 /// </summary>
 public static class StarterProductImageCatalog
 {
@@ -57,27 +58,8 @@ public static class StarterProductImageCatalog
         ("digital", "/images/starter/products/digital-giftcard.jpg")
     ];
 
-    public static string? GetColorHex(string? colorName) =>
-        colorName?.Trim().ToLowerInvariant() switch
-        {
-            "black" => "#18181b",
-            "white" => "#f8fafc",
-            "navy" => "#1e3a5f",
-            "grey" or "gray" => "#71717a",
-            "heather grey" or "heather gray" => "#9ca3af",
-            "charcoal" => "#374151",
-            "burgundy" => "#7f1d1d",
-            "forest green" => "#166534",
-            "olive" => "#556b2f",
-            "red" => "#dc2626",
-            "royal blue" => "#2563eb",
-            "sky blue" => "#7dd3fc",
-            "pink" => "#ec4899",
-            "natural" => "#e7dfd1",
-            _ => null
-        };
-
-    public static string GetCategoryImagePath(string? urlSegment, string? categoryName)
+    /// <summary>The photo of a category of the starter site. Null for any other category.</summary>
+    public static string? GetCategoryImagePath(string? urlSegment, string? categoryName)
     {
         var key = $"{urlSegment} {categoryName}".ToLowerInvariant();
 
@@ -94,7 +76,7 @@ public static class StarterProductImageCatalog
         if (key.Contains("accessor"))
             return "/images/starter/cat-accessories.jpg";
 
-        return "/images/starter/cat-clothing.jpg";
+        return null;
     }
 
     public static string? GetProductImagePath(string? productName, string? productTypeName = null)

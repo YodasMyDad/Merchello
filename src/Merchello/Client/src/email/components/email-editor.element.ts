@@ -38,6 +38,7 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@localization/components/email-translation-panel.element.js";
 
@@ -3219,6 +3220,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     merchelloTableStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;
@@ -3264,15 +3266,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       uui-tab-group {
         --uui-tab-divider: var(--uui-color-border);
         width: 100%;
-      }
-
-      uui-tab {
-        overflow: visible;
-      }
-
-      uui-tab uui-badge {
-        position: relative;
-        top: -2px;
       }
 
       umb-router-slot {

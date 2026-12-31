@@ -6,6 +6,7 @@ using Merchello.Automate.Bridge;
 using Merchello.Automate.Bridge.Notifications;
 using Merchello.Automate.Configuration;
 using Merchello.Core;
+using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
@@ -34,6 +35,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Tax.Handlers;
 using Merchello.Core.Caching.Handlers;
+using Merchello.Core.Upsells.Services;
 using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services;
@@ -65,6 +67,27 @@ public class NotificationSystemAuditRegressionTests
     ];
 
     [Fact]
+    public void StartupRegistrations_CommentedOutRegistration_DoesNotCount()
+    {
+        const string source = """
+            builder.AddNotificationAsyncHandler<OrderCreatedNotification, FirstHandler>();
+            // builder.AddNotificationAsyncHandler<OrderCreatedNotification, SecondHandler>();
+            """;
+
+        StartupNotificationRegistrations.Parse(source)
+            .ShouldBe([(true, "OrderCreatedNotification", "FirstHandler")]);
+    }
+
+    [Fact]
+    public void TestFixture_HandlerMissingFromStartup_IsRejected()
+    {
+        StartupNotificationRegistrations.EnsureRegistered(typeof(PostPurchaseChargeFailedHandler), typeof(PaymentFailedNotification));
+
+        Should.Throw<InvalidOperationException>(() => StartupNotificationRegistrations.EnsureRegistered(
+            typeof(PostPurchaseChargeFailedHandler), typeof(PaymentCreatedNotification)));
+    }
+
+    [Fact]
     public void Startup_RegistersEveryCoreNotificationHandlerInterface_WithoutMissingOrDuplicateEntries()
     {
         var handlerTypes = typeof(WebhookNotificationHandler).Assembly
@@ -81,17 +104,7 @@ public class NotificationSystemAuditRegressionTests
         handlerTypes.ShouldContain(typeof(TaxTransactionLifecycleHandler));
         handlerTypes.ShouldContain(typeof(MerchelloProviderCacheInvalidationHandler));
 
-        var startupText = StartupSourceReader.ReadAllRegistrationSources();
-        var regPattern = new Regex(
-            @"AddNotification(?<kind>Async)?Handler<\s*(?<notif>[^,>]+)\s*,\s*(?<handler>[^>\s]+)\s*>",
-            RegexOptions.Compiled);
-
-        var registrations = regPattern.Matches(startupText)
-            .Select(m => (
-                IsAsync: string.Equals(m.Groups["kind"].Value, "Async", StringComparison.Ordinal),
-                Notification: ExtractSimpleName(m.Groups["notif"].Value),
-                Handler: ExtractSimpleName(m.Groups["handler"].Value)))
-            .ToList();
+        var registrations = StartupNotificationRegistrations.All;
 
         // No duplicate (IsAsync, Notification, Handler) registrations in startup
         var duplicates = registrations

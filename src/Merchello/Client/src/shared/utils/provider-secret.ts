@@ -1,3 +1,5 @@
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
+
 /**
  * Backend ProviderSettingsMaskingHelper returns this literal mask for persisted secrets
  * and preserves the stored secret when blank or masked is submitted back on update.
@@ -29,9 +31,9 @@ export interface ProviderSecretFieldLike {
   isSensitive?: boolean;
 }
 
-export interface ProviderScopeLike {
-  inheritsGlobal?: boolean;
-  isStoreOverride?: boolean;
+export interface ProviderSettingsPayload {
+  configuration?: Record<string, string>;
+  useGlobalConfiguration?: boolean;
 }
 
 export function isMaskedProviderSecret(value: string | null | undefined): boolean {
@@ -39,9 +41,44 @@ export function isMaskedProviderSecret(value: string | null | undefined): boolea
 }
 
 export function isCreatingProviderStoreOverride(
-  scope: ProviderScopeLike | null | undefined,
+  scope: ProviderSettingsScopeDto | null | undefined,
 ): boolean {
   return Boolean(scope?.inheritsGlobal && !scope?.isStoreOverride);
+}
+
+/** Whether a store can choose between the global settings of a provider and its own. */
+export function canUseGlobalProviderSettings(
+  scope: ProviderSettingsScopeDto | null | undefined,
+  fields: readonly unknown[],
+): boolean {
+  return Boolean(scope?.hasGlobalConfiguration) && fields.length > 0;
+}
+
+/** Whether the store uses the global settings now. */
+export function isUsingGlobalProviderSettings(
+  scope: ProviderSettingsScopeDto | null | undefined,
+  fields: readonly unknown[],
+): boolean {
+  return canUseGlobalProviderSettings(scope, fields) && Boolean(scope?.usesGlobalConfiguration);
+}
+
+/**
+ * The settings part of a save request. A store that uses the global settings sends no values at all, so nothing that
+ * is shown or typed in the form can end up as a setting of the store.
+ */
+export function toProviderSettingsPayload(
+  scope: ProviderSettingsScopeDto | null | undefined,
+  fields: readonly unknown[],
+  useGlobalSettings: boolean,
+  values: Record<string, string>,
+): ProviderSettingsPayload {
+  if (!canUseGlobalProviderSettings(scope, fields)) {
+    return { configuration: values };
+  }
+
+  return useGlobalSettings
+    ? { useGlobalConfiguration: true }
+    : { useGlobalConfiguration: false, configuration: values };
 }
 
 function isConnectionTargetField(field: ProviderSecretFieldLike): boolean {

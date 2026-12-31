@@ -45,10 +45,10 @@ public class ShippingOptionService(
             return [];
         }
 
-        List<ShippingOptionListItemDto> options;
+        List<ShippingOption> entities;
         using (var scope = scopeProvider.CreateScope())
         {
-            options = await scope.ExecuteWithContextAsync(async db =>
+            entities = await scope.ExecuteWithContextAsync(async db =>
             {
                 var query = db.ShippingOptions
                     .AsNoTracking()
@@ -64,27 +64,9 @@ public class ShippingOptionService(
                 return await query
                     .OrderBy(o => o.Warehouse!.Name)
                     .ThenBy(o => o.Name)
-                    .Select(o => new ShippingOptionListItemDto
-                    {
-                        Id = o.Id,
-                        Name = o.Name,
-                        WarehouseId = o.WarehouseId,
-                        WarehouseName = o.Warehouse!.Name,
-                        ProviderKey = o.ProviderKey,
-                        ServiceType = o.ServiceType,
-                        IsEnabled = o.IsEnabled,
-                        FixedCost = o.FixedCost,
-                        DaysFrom = o.DaysFrom,
-                        DaysTo = o.DaysTo,
-                        IsNextDay = o.IsNextDay,
-                        AllowsDeliveryDateSelection = o.AllowsDeliveryDateSelection,
-                        CostCount = o.ShippingCosts.Count,
-                        WeightTierCount = o.WeightTiers.Count,
-                        PriceTierCount = o.PriceTiers.Count,
-                        QuantityTierCount = o.QuantityTiers.Count,
-                        ExclusionCount = o.ExcludedRegions.Count,
-                        UpdateDate = o.UpdateDate
-                    })
+                    .ThenBy(o => o.DaysFrom)
+                    .ThenBy(o => o.DaysTo)
+                    .ThenBy(o => o.Id)
                     .ToListAsync(ct);
             });
             scope.Complete();
@@ -97,18 +79,42 @@ public class ShippingOptionService(
             p => (p.Metadata.DisplayName, p.Metadata.ConfigCapabilities.UsesLiveRates),
             StringComparer.OrdinalIgnoreCase);
 
-        foreach (var option in options)
+        var options = new List<ShippingOptionListItemDto>(entities.Count);
+        foreach (var o in entities)
         {
-            if (providerLookup.TryGetValue(option.ProviderKey, out var providerInfo))
+            var costs = o.ShippingCosts;
+            var weightTiers = o.WeightTiers;
+            var priceTiers = o.PriceTiers;
+            var quantityTiers = o.QuantityTiers;
+            var exclusions = o.ExcludedRegions;
+            var postcodeRules = o.PostcodeRules;
+            var hasProvider = providerLookup.TryGetValue(o.ProviderKey, out var providerInfo);
+
+            options.Add(new ShippingOptionListItemDto
             {
-                option.ProviderDisplayName = providerInfo.DisplayName;
-                option.UsesLiveRates = providerInfo.UsesLiveRates;
-            }
-            else
-            {
-                option.ProviderDisplayName = option.ProviderKey;
-                option.UsesLiveRates = false;
-            }
+                Id = o.Id,
+                Name = o.Name,
+                WarehouseId = o.WarehouseId,
+                WarehouseName = o.Warehouse?.Name,
+                ProviderKey = o.ProviderKey,
+                ServiceType = o.ServiceType,
+                ProviderDisplayName = hasProvider ? providerInfo.DisplayName : o.ProviderKey,
+                UsesLiveRates = hasProvider && providerInfo.UsesLiveRates,
+                IsEnabled = o.IsEnabled,
+                FixedCost = o.FixedCost,
+                DaysFrom = o.DaysFrom,
+                DaysTo = o.DaysTo,
+                IsNextDay = o.IsNextDay,
+                AllowsDeliveryDateSelection = o.AllowsDeliveryDateSelection,
+                CostCount = costs.Count,
+                WeightTierCount = weightTiers.Count,
+                PriceTierCount = priceTiers.Count,
+                QuantityTierCount = quantityTiers.Count,
+                ExclusionCount = exclusions.Count,
+                PostcodeRuleCount = postcodeRules.Count,
+                DestinationSummary = BuildDestinationSummary(costs, priceTiers, quantityTiers, o.FixedCost),
+                UpdateDate = o.UpdateDate
+            });
         }
 
         return options;
@@ -164,9 +170,10 @@ public class ShippingOptionService(
             return null;
         }
 
-        // Resolve provider display name
+        // Resolve provider display name and capabilities
         var provider = await providerManager.GetProviderAsync(option.ProviderKey, requireEnabled: false, ct);
         var providerDisplayName = provider?.Metadata.DisplayName ?? option.ProviderKey;
+        var usesLiveRates = provider?.Metadata.ConfigCapabilities.UsesLiveRates == true;
 
         // Deserialize provider settings
         Dictionary<string, string>? providerSettings = null;
@@ -182,6 +189,11 @@ public class ShippingOptionService(
             }
         }
 
+        var costs = option.ShippingCosts;
+        var priceTiers = option.PriceTiers;
+        var quantityTiers = option.QuantityTiers;
+        var postcodeRules = option.PostcodeRules;
+
         return new ShippingOptionDetailDto
         {
             Id = option.Id,
@@ -191,6 +203,7 @@ public class ShippingOptionService(
             ProviderKey = option.ProviderKey,
             ServiceType = option.ServiceType,
             ProviderDisplayName = providerDisplayName,
+            UsesLiveRates = usesLiveRates,
             ProviderSettings = providerSettings,
             IsEnabled = option.IsEnabled,
             FixedCost = option.FixedCost,
@@ -203,11 +216,13 @@ public class ShippingOptionService(
             MaxDeliveryDays = option.MaxDeliveryDays,
             AllowedDaysOfWeek = option.AllowedDaysOfWeek,
             IsDeliveryDateGuaranteed = option.IsDeliveryDateGuaranteed,
-            CostCount = option.ShippingCosts.Count,
+            CostCount = costs.Count,
             WeightTierCount = option.WeightTiers.Count,
-            PriceTierCount = option.PriceTiers.Count,
-            QuantityTierCount = option.QuantityTiers.Count,
+            PriceTierCount = priceTiers.Count,
+            QuantityTierCount = quantityTiers.Count,
             ExclusionCount = option.ExcludedRegions.Count,
+            PostcodeRuleCount = postcodeRules.Count,
+            DestinationSummary = BuildDestinationSummary(costs, priceTiers, quantityTiers, option.FixedCost),
             UpdateDate = option.UpdateDate,
             Costs = option.ShippingCosts
                 .OrderBy(c => c.CountryCode)
@@ -669,6 +684,139 @@ public class ShippingOptionService(
         }
 
         await InvalidateShippingQuoteCacheAsync(ct);
+
+        return result;
+    }
+
+    public async Task<CrudResult<BatchShippingCostsResultDto>> BatchUpsertCostsAsync(
+        Guid optionId,
+        BatchShippingCostsDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<BatchShippingCostsResultDto>();
+
+        if (dto.CountryCodes is not { Count: > 0 })
+        {
+            result.AddErrorMessage("At least one destination country code is required");
+            return result;
+        }
+
+        if (dto.Cost < 0m)
+        {
+            result.AddErrorMessage("Cost cannot be negative");
+            return result;
+        }
+
+        var normalizedCountries = dto.CountryCodes
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (normalizedCountries.Count == 0)
+        {
+            result.AddErrorMessage("At least one destination country code is required");
+            return result;
+        }
+
+        // Only apply RegionCode when targeting a single non-wildcard country
+        var normalizedRegion = normalizedCountries.Count == 1 && normalizedCountries[0] != "*"
+            ? NormalizeRegionCode(dto.RegionCode)
+            : null;
+
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
+        bool saved;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
+                {
+                    result.AddErrorMessage("Shipping option not found");
+                    return false;
+                }
+
+                var costs = option.ShippingCosts;
+                var createdCount = 0;
+                var updatedCount = 0;
+                var skippedCount = 0;
+                var affectedCosts = new List<ShippingCost>();
+
+                foreach (var countryCode in normalizedCountries)
+                {
+                    var stateCode = countryCode == "*" ? null : normalizedRegion;
+                    var existing = costs.FirstOrDefault(c =>
+                        string.Equals(c.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(NormalizeRegionCode(c.RegionCode), stateCode, StringComparison.OrdinalIgnoreCase));
+
+                    if (existing != null)
+                    {
+                        if (dto.UpdateExisting)
+                        {
+                            existing.Cost = dto.Cost;
+                            updatedCount++;
+                            affectedCosts.Add(existing);
+                        }
+                        else
+                        {
+                            skippedCount++;
+                        }
+
+                        continue;
+                    }
+
+                    var created = new ShippingCost
+                    {
+                        ShippingOptionId = optionId,
+                        CountryCode = countryCode,
+                        RegionCode = stateCode,
+                        Cost = dto.Cost
+                    };
+                    costs.Add(created);
+                    createdCount++;
+                    affectedCosts.Add(created);
+                }
+
+                if (createdCount > 0 || updatedCount > 0)
+                {
+                    option.SetShippingCosts(costs);
+                    option.UpdateDate = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                }
+
+                result.ResultObject = new BatchShippingCostsResultDto
+                {
+                    CreatedCount = createdCount,
+                    UpdatedCount = updatedCount,
+                    SkippedCount = skippedCount,
+                    Costs = affectedCosts
+                        .OrderBy(c => c.CountryCode)
+                        .ThenBy(c => c.RegionCode)
+                        .Select(c => new ShippingCostDto
+                        {
+                            Id = c.Id,
+                            CountryCode = c.CountryCode,
+                            RegionCode = c.RegionCode,
+                            Cost = c.Cost,
+                            RegionDisplay = FormatRegion(c.CountryCode, c.RegionCode)
+                        })
+                        .ToList()
+                };
+                return true;
+            });
+
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved && (result.ResultObject?.CreatedCount > 0 || result.ResultObject?.UpdatedCount > 0))
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
 
         return result;
     }
@@ -1277,11 +1425,20 @@ public class ShippingOptionService(
                 }
 
                 var tiers = option.PriceTiers;
+                var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                var stateCode = NormalizeRegionCode(dto.RegionCode);
+
+                if (HasOverlappingPriceTier(tiers, excludeTierId: null, countryCode, stateCode, dto.MinOrderTotal, dto.MaxOrderTotal))
+                {
+                    result.AddErrorMessage("Order value range overlaps with an existing price tier for this location");
+                    return false;
+                }
+
                 var tier = new ShippingPriceTier
                 {
                     ShippingOptionId = optionId,
-                    CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
-                    RegionCode = NormalizeRegionCode(dto.RegionCode),
+                    CountryCode = countryCode,
+                    RegionCode = stateCode,
                     MinOrderTotal = dto.MinOrderTotal,
                     MaxOrderTotal = dto.MaxOrderTotal,
                     RateMode = dto.RateMode,
@@ -1348,8 +1505,16 @@ public class ShippingOptionService(
                     return false;
                 }
 
-                updated.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
-                updated.RegionCode = NormalizeRegionCode(dto.RegionCode);
+                var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                var stateCode = NormalizeRegionCode(dto.RegionCode);
+                if (HasOverlappingPriceTier(tiers, excludeTierId: tierId, countryCode, stateCode, dto.MinOrderTotal, dto.MaxOrderTotal))
+                {
+                    result.AddErrorMessage("Order value range overlaps with an existing price tier for this location");
+                    return false;
+                }
+
+                updated.CountryCode = countryCode;
+                updated.RegionCode = stateCode;
                 updated.MinOrderTotal = dto.MinOrderTotal;
                 updated.MaxOrderTotal = dto.MaxOrderTotal;
                 updated.RateMode = dto.RateMode;
@@ -1452,11 +1617,20 @@ public class ShippingOptionService(
                 }
 
                 var tiers = option.QuantityTiers;
+                var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                var stateCode = NormalizeRegionCode(dto.RegionCode);
+
+                if (HasOverlappingQuantityTier(tiers, excludeTierId: null, countryCode, stateCode, dto.MinQuantity, dto.MaxQuantity))
+                {
+                    result.AddErrorMessage("Item quantity range overlaps with an existing quantity tier for this location");
+                    return false;
+                }
+
                 var tier = new ShippingQuantityTier
                 {
                     ShippingOptionId = optionId,
-                    CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
-                    RegionCode = NormalizeRegionCode(dto.RegionCode),
+                    CountryCode = countryCode,
+                    RegionCode = stateCode,
                     MinQuantity = dto.MinQuantity,
                     MaxQuantity = dto.MaxQuantity,
                     RateMode = dto.RateMode,
@@ -1522,8 +1696,16 @@ public class ShippingOptionService(
                     return false;
                 }
 
-                updated.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
-                updated.RegionCode = NormalizeRegionCode(dto.RegionCode);
+                var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                var stateCode = NormalizeRegionCode(dto.RegionCode);
+                if (HasOverlappingQuantityTier(tiers, excludeTierId: tierId, countryCode, stateCode, dto.MinQuantity, dto.MaxQuantity))
+                {
+                    result.AddErrorMessage("Item quantity range overlaps with an existing quantity tier for this location");
+                    return false;
+                }
+
+                updated.CountryCode = countryCode;
+                updated.RegionCode = stateCode;
                 updated.MinQuantity = dto.MinQuantity;
                 updated.MaxQuantity = dto.MaxQuantity;
                 updated.RateMode = dto.RateMode;
@@ -1807,10 +1989,61 @@ public class ShippingOptionService(
         return null;
     }
 
-    private static string FormatRegion(string countryCode, string? stateCode)
+    internal static string FormatRegion(string countryCode, string? stateCode)
     {
         if (countryCode == "*") return "All Countries";
         return string.IsNullOrEmpty(stateCode) ? countryCode : $"{stateCode}, {countryCode}";
+    }
+
+    internal static string? BuildDestinationSummary(ShippingOption option) =>
+        BuildDestinationSummary(option.ShippingCosts, option.PriceTiers, option.QuantityTiers, option.FixedCost);
+
+    internal static string? BuildDestinationSummary(
+        IReadOnlyCollection<ShippingCost> costs,
+        IReadOnlyCollection<ShippingPriceTier> priceTiers,
+        IReadOnlyCollection<ShippingQuantityTier> quantityTiers,
+        decimal? fixedCost)
+    {
+        var destinations = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Collect(string? country, string? region)
+        {
+            if (string.IsNullOrWhiteSpace(country))
+            {
+                return;
+            }
+
+            var key = string.IsNullOrWhiteSpace(region)
+                ? country.Trim().ToUpperInvariant()
+                : $"{country.Trim().ToUpperInvariant()}-{region.Trim().ToUpperInvariant()}";
+            if (seen.Add(key))
+            {
+                destinations.Add(key);
+            }
+        }
+
+        foreach (var c in costs) Collect(c.CountryCode, c.RegionCode);
+        foreach (var t in priceTiers) Collect(t.CountryCode, t.RegionCode);
+        foreach (var t in quantityTiers) Collect(t.CountryCode, t.RegionCode);
+
+        if (destinations.Count == 0)
+        {
+            return fixedCost.HasValue ? "All destinations" : null;
+        }
+
+        if (destinations.Contains("*", StringComparer.OrdinalIgnoreCase))
+        {
+            return "All destinations";
+        }
+
+        if (destinations.Count <= 4)
+        {
+            return string.Join(", ", destinations.OrderBy(d => d, StringComparer.OrdinalIgnoreCase));
+        }
+
+        var preview = destinations.OrderBy(d => d, StringComparer.OrdinalIgnoreCase).Take(3);
+        return $"{string.Join(", ", preview)} +{destinations.Count - 3}";
     }
 
     private static List<ShippingOptionExcludedRegion> NormalizeExcludedRegions(
@@ -1835,7 +2068,7 @@ public class ShippingOptionService(
             .ToList();
     }
 
-    private static string FormatWeightRange(decimal min, decimal? max)
+    internal static string FormatWeightRange(decimal min, decimal? max)
     {
         return max.HasValue ? $"{min}-{max} kg" : $"{min}+ kg";
     }
@@ -1963,6 +2196,66 @@ public class ShippingOptionService(
         return false;
     }
 
+    private static bool HasOverlappingPriceTier(
+        IEnumerable<ShippingPriceTier> existingTiers,
+        Guid? excludeTierId,
+        string countryCode,
+        string? regionCode,
+        decimal minOrderTotal,
+        decimal? maxOrderTotal)
+    {
+        foreach (var existing in existingTiers)
+        {
+            if (excludeTierId.HasValue && existing.Id == excludeTierId.Value)
+                continue;
+
+            if (!string.Equals(existing.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(NormalizeRegionCode(existing.RegionCode), regionCode, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var minALessThanMaxB = !existing.MaxOrderTotal.HasValue || minOrderTotal < existing.MaxOrderTotal.Value;
+            var minBLessThanMaxA = !maxOrderTotal.HasValue || existing.MinOrderTotal < maxOrderTotal.Value;
+            if (minALessThanMaxB && minBLessThanMaxA)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasOverlappingQuantityTier(
+        IEnumerable<ShippingQuantityTier> existingTiers,
+        Guid? excludeTierId,
+        string countryCode,
+        string? regionCode,
+        int minQuantity,
+        int? maxQuantity)
+    {
+        foreach (var existing in existingTiers)
+        {
+            if (excludeTierId.HasValue && existing.Id == excludeTierId.Value)
+                continue;
+
+            if (!string.Equals(existing.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(NormalizeRegionCode(existing.RegionCode), regionCode, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var minALessThanMaxB = !existing.MaxQuantity.HasValue || minQuantity < existing.MaxQuantity.Value;
+            var minBLessThanMaxA = !maxQuantity.HasValue || existing.MinQuantity < maxQuantity.Value;
+            if (minALessThanMaxB && minBLessThanMaxA)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool ValidatePostcodeRuleDto<T>(
         CreateShippingPostcodeRuleDto dto,
         CrudResult<T> result,
@@ -2068,7 +2361,6 @@ public class ShippingOptionService(
     }
 
     /// <summary>
-    /// <summary>
     /// Validates fixed cost for flat-rate shipping options while preserving <c>null</c>
     /// so <see cref="ShippingCostResolver"/> can treat unlisted destinations or tier gaps as ineligible
     /// when destination-specific costs or tiers are configured.
@@ -2080,18 +2372,15 @@ public class ShippingOptionService(
     {
         fixedCost = dto.FixedCost;
 
-        var providerKey = string.IsNullOrWhiteSpace(dto.ProviderKey) ? "flat-rate" : dto.ProviderKey;
-        var isFlatRate = string.Equals(providerKey, "flat-rate", StringComparison.OrdinalIgnoreCase);
-        if (!isFlatRate)
-        {
-            return true;
-        }
-
         if (fixedCost.HasValue && fixedCost.Value < 0m)
         {
+            var providerKey = string.IsNullOrWhiteSpace(dto.ProviderKey) ? "flat-rate" : dto.ProviderKey.Trim();
+            var isFlatRate = string.Equals(providerKey, "flat-rate", StringComparison.OrdinalIgnoreCase);
             result.Messages.Add(new ResultMessage
             {
-                Message = "Fixed cost cannot be negative for flat-rate shipping options",
+                Message = isFlatRate
+                    ? "Fixed cost cannot be negative for flat-rate shipping options"
+                    : "Fixed cost cannot be negative",
                 ResultMessageType = ResultMessageType.Error
             });
             return false;

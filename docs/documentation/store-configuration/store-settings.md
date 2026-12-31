@@ -56,7 +56,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | `StoreMode` | `Simple` | `Simple` (single-location) vs `Advanced` (multi-warehouse/3PL). |
 | `StoreCurrencyCode` | `"USD"` | ISO 4217 base currency for stored prices and baskets. Locked once the first invoice exists. |
 | `DefaultShippingCountry` | `null` (`"US"` fallback) | Default destination country before customer selection. |
-| `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{YYYY}-{MM}-{SEQ:0000}`) for generated invoice numbers. |
+| `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{Year}-{Month}-{Seq:D4}`; also `{Prefix}`, `{Day}`, `{StoreKey}`) for generated invoice numbers. |
 | `Name`, `Email`, `Phone`, `Logo`, `Address` | Empty / `null` | Store identity for checkout, emails, PDFs, and statements. |
 | `TaxRegistrationNumber` / `DocumentFooterNotes` | `null` | Optional VAT / GST / tax registration number (max 100 chars) and multi-line footer notes (max 1000 chars) printed on PDF invoices, packing slips, pick lists, and draft order quotes. |
 | `WebsiteUrl` | `null` | Canonical storefront URL for emails, download links, and UCP manifests (falls back to active HTTP host when blank). |
@@ -99,7 +99,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | **Returns & Reviews** | **Returns & RMA** | Configures `MerchelloStoreReturnsSettings` (`EnableCustomerSelfServiceReturns: true`, `ReturnWindowDays: 30`, `RequireShippedForSelfService: true`, `DefaultRestockingFeePercentage: 0`, `AllowRefundResolution: true`, `AllowStoreCreditResolution: true`, `AllowExchangeResolution: true`, `AutoRestockResellableByDefault: true`, `ReturnAddressOverride: null`) **and** instant-save **Return Reasons** management (legacy `?tab=return-reasons` deep-links resolve directly to this tab). See [Returns & Exchanges (RMA)](../orders/returns-and-rma.md). |
 | **Returns & Reviews** | **Product Reviews** | Enable/disable product reviews (`Enabled: true`), auto-approval (`AutoApproveVerified: true`, `AutoApproveUnverified: false`), guest/verified submission rules (`AllowGuestReviews: true`, `RequireVerifiedToReview: false`), **Default Review Sort Order** (`DefaultSort`: `MostRecent` default, `HighestRated`, `LowestRated`, `MostHelpful` — applied by `<merchello-product-reviews>` whenever no `sort` attribute is set), customer photo uploads (`AllowPhotoUploads: true`, `MaxPhotosPerReview: 4`, `MaxPhotoSizeMb: 5`), and post-purchase review invitations (`EnableReviewInvitations: false`, `InvitationTrigger: ShipmentCreated`, `InvitationDelayDays: 7`, `SendReminderEmail: true`, `ReminderDelayDays: 7`, `RequireMarketingConsent: false`). See [Product Reviews & Ratings](../products/product-reviews.md). |
 | **Email Branding** | *(Single View)* | Sender defaults (`DefaultFromAddress`, `DefaultFromName` as `"Display Name" <address>` falling back to Store Email then Umbraco SMTP `From`, and `DefaultReplyToAddress`), branding (`HeaderLogoMediaKey` falling back to Store Logo, `HeaderBackgroundColor`, `LogoMaxWidth: 150` px in `40–400` px range, `DefaultFooterText`, up to 10 `SocialLinks`), MJML theme colors/font (`PrimaryColor`, `TextColor`, `SecondaryTextColor`, `BackgroundColor`, `ContentBackgroundColor`, `FontFamily`), and live Umbraco SMTP readiness status. See [Email System](../email/email-overview.md). |
-| **Integrations** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
+| **Integrations** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
 | **Integrations** | **AI & MCP** | Built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false`), `AllowWriteProposals` (`false`), optional `PublicBaseUrl`, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), **Test MCP Connection**, **Connected AI Apps**, **Scoped API Keys**, and **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md). |
 
 !!! note "Configuration hygiene diagnostics"
@@ -107,6 +107,14 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 
 !!! warning "Currency lock after your first order"
     All product prices and baskets are stored in `StoreCurrencyCode`. Once at least one invoice exists (`IsCurrencyLocked = true`), Merchello rejects currency changes to protect accounting and reporting integrity.
+
+### Several People Editing at the Same Time
+
+A save changes only the settings you edited. Settings a colleague saved in the meantime stay as they are, and you see them after your own save.
+
+If you both change the **same** setting, the second save is refused: Merchello names the setting and its new value, keeps your edits on the page and saves nothing. Save again to use your value. A list, such as the social links, counts as one setting.
+
+After a Merchello update, reload every Backoffice page that was open before you save. A page from before the update can still send all settings it loaded, and so undo a colleague's change.
 
 ## Simple Mode vs Advanced Mode & Setup Wizard
 
@@ -147,7 +155,7 @@ Switch anytime in **Merchello → Configuration → Store Settings → General &
 ## Reading Settings in Code
 
 - **Storefront views (`IStorefrontContextService`):** Call `await storefrontContext.GetDisplayContextAsync(ct)` for `StorefrontDisplayContext` (display currency, FX rate, `StoreCurrencyCode`, `DisplayPricesIncTax`, `CatalogPricesIncludeTax`, customer tax location, `IsShippingTaxable`, `ShippingTaxRate`, `ShippingTaxMode`).
-- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (use `GetStoreConfigurationAsync`/`SaveStoreConfigurationAsync` to edit DTOs directly; saving invalidates `merchello:store-settings`):
+- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (to change settings, use `ChangeStoreConfigurationAsync` with only the settings you want to change; saving clears the caches on every server):
 
 ```csharp
 var runtime = await storeSettings.GetRuntimeSettingsAsync(ct);
@@ -156,6 +164,11 @@ var invoicePrefix = runtime.Merchello.InvoiceNumberPrefix;
 var primaryColor = runtime.Checkout.PrimaryColor;
 var ucpEnabled = runtime.Protocols.Ucp.Capabilities.Checkout;
 ```
+
+!!! warning "When the settings cannot be read"
+    If the database does not answer, Merchello tries again and then uses the last settings it read, so the store never continues with another currency or tax basis. If there are none, `GetRuntimeSettingsAsync` throws `StoreSettingsUnavailableException`. Let it surface: do not catch it to use `appsettings.json` values. In code that takes a payment, read the settings before you charge. In code that cannot be async, use `GetCachedOrReadRuntimeSettings()`. A new site whose settings do not exist yet uses the defaults.
+
+`SaveStoreConfigurationAsync` replaces all settings. When the DTO carries a `Version` and the settings changed since you loaded it, the save fails with a conflict message. Set `Version` to `null` to overwrite anyway.
 
 - **Infrastructure settings only (`IOptions<MerchelloSettings>`):** Use `IOptions<MerchelloSettings>` solely for startup/deployment values not persisted in `MerchelloStore` (e.g. `EnableCheckout`, `ProductViewLocations`, `DownloadTokenSecret`).
 

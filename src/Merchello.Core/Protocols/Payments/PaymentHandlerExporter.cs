@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Protocols.Models;
@@ -9,7 +10,8 @@ namespace Merchello.Core.Protocols.Payments;
 
 /// <summary>
 /// Exports Merchello payment providers as protocol payment handlers with UCP v2026-08-25
-/// reverse-domain handler namespaces and available instrument types.
+/// reverse-domain handler namespaces and available instrument types. Only methods that an agent can really pay with are
+/// exported, see <see cref="IAgentPaymentProvider"/>.
 /// </summary>
 public partial class PaymentHandlerExporter(
     IPaymentProviderManager paymentProviderManager,
@@ -39,6 +41,11 @@ public partial class PaymentHandlerExporter(
         {
             try
             {
+                if (!await CanTakeAgentPaymentAsync(method, ct))
+                {
+                    continue;
+                }
+
                 var availableInstruments = MapAvailableInstrumentTypes(method.MethodType);
                 handlers.Add(new ProtocolPaymentHandler
                 {
@@ -66,6 +73,19 @@ public partial class PaymentHandlerExporter(
         }
 
         return handlers;
+    }
+
+    private async Task<bool> CanTakeAgentPaymentAsync(PaymentMethodDto method, CancellationToken ct)
+    {
+        if (InternalPaymentMethod.GetRefusal(method.ProviderAlias, method.MethodAlias, method.IntegrationType) != null)
+        {
+            return false;
+        }
+
+        var registered = await paymentProviderManager.GetProviderAsync(method.ProviderAlias, cancellationToken: ct);
+        return registered?.Provider is IAgentPaymentProvider provider
+            ? provider.CanTakeAgentPayment(method.MethodAlias)
+            : method.IntegrationType == PaymentIntegrationType.DirectForm && !method.RequiresInvoiceBeforeSession;
     }
 
     public static string ResolveHandlerNamespace(string providerAlias, string? methodType)

@@ -39,13 +39,27 @@ public sealed class AdjustStockAction(
             return whErr!;
         }
 
-        var isSetAbsolute = string.Equals(settings.Mode, "SetAbsolute", StringComparison.OrdinalIgnoreCase);
-        if (isSetAbsolute && settings.Quantity < 0)
+        if (!TryParseOptionalInt(settings.Quantity, nameof(settings.Quantity), out var parsedQuantity, out var quantityErr))
+        {
+            return quantityErr!;
+        }
+
+        if (parsedQuantity is not { } quantity)
+        {
+            return FailValidation("Quantity is required.");
+        }
+
+        if (!TryParseChoice(settings.Mode, nameof(settings.Mode), "AdjustDelta", "SetAbsolute", out var isSetAbsolute, out var isSetAbsoluteErr))
+        {
+            return isSetAbsoluteErr!;
+        }
+
+        if (isSetAbsolute && quantity < 0)
         {
             return FailValidation("Absolute stock quantity cannot be negative.");
         }
 
-        if (!isSetAbsolute && settings.Quantity == 0)
+        if (!isSetAbsolute && quantity == 0)
         {
             return FailValidation("Stock delta adjustment cannot be zero.");
         }
@@ -72,13 +86,15 @@ public sealed class AdjustStockAction(
                 : settings.Reason.Trim();
 
             using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var movementId = ResolveRecordId(context, "automate-stock");
             var result = isSetAbsolute
                 ? await warehouseService.SetProductStock(
                     new SetProductStockParameters
                     {
                         ProductId = productId,
                         WarehouseId = warehouseId,
-                        Stock = settings.Quantity,
+                        MovementId = movementId,
+                        Stock = quantity,
                         Reason = reason,
                         ActorName = actorName
                     },
@@ -88,7 +104,8 @@ public sealed class AdjustStockAction(
                     {
                         ProductId = productId,
                         WarehouseId = warehouseId,
-                        Adjustment = settings.Quantity,
+                        MovementId = movementId,
+                        Adjustment = quantity,
                         Reason = reason,
                         ActorName = actorName
                     },
@@ -99,17 +116,20 @@ public sealed class AdjustStockAction(
                 return FailFromCrudResult(context, result, $"Failed to update stock for product {productId} at warehouse {warehouseId}.");
             }
 
+            LogWarnings(context, result);
+
+            // The stock is already changed. A timeout from here on would fail the step, and the retry would change it again.
             var available = inventoryService is not null
-                ? await inventoryService.GetAvailableStockAsync(productId, warehouseId, cancellationToken)
+                ? await inventoryService.GetAvailableStockAsync(productId, warehouseId, CancellationToken.None)
                 : 0;
 
-            context.LogInfo($"Updated stock for product {productId} at warehouse {warehouseId} ({settings.Mode}: {settings.Quantity}, available: {available}).");
+            context.LogInfo($"Updated stock for product {productId} at warehouse {warehouseId} ({settings.Mode}: {quantity}, available: {available}).");
             return Success(new AdjustStockActionOutput
             {
                 ProductId = productId,
                 WarehouseId = warehouseId,
                 Mode = isSetAbsolute ? "SetAbsolute" : "AdjustDelta",
-                Quantity = settings.Quantity,
+                Quantity = quantity,
                 AvailableStock = available
             });
         }, cancellationToken, context);

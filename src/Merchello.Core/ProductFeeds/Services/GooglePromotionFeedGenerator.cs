@@ -236,22 +236,9 @@ public class GooglePromotionFeedGenerator(
 
     private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
     {
-        var fallback = settings.Value;
-        if (_storeSettingsService == null)
-        {
-            return fallback;
-        }
-
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            return runtime.Merchello ?? fallback;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for promotion feed generator; falling back to appsettings.");
-            return fallback;
-        }
+        return _storeSettingsService == null
+            ? settings.Value
+            : (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello;
     }
 
     private string ResolveStoreName(StoreSettings effectiveStore) =>

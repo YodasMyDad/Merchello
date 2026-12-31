@@ -25,16 +25,8 @@ public class DiscountLinkMiddleware(
     private const int MaxRequestsPerMinute = 30;
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
 
-    private static readonly string[] ExcludedPrefixes =
-    [
-        "/umbraco",
-        "/api/",
-        "/App_Plugins",
-        "/media",
-        "/merchello",
-        "/.well-known",
-        "/sitemap-products"
-    ];
+    // Compared by whole segment, so a page such as /merchello-mugs is not one of them.
+    private static readonly PathString[] ExcludedSegments = ["/umbraco", "/api", "/merchello", "/.well-known"];
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -52,7 +44,7 @@ public class DiscountLinkMiddleware(
         }
 
         var rawCode = discountValues.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
-        if (string.IsNullOrWhiteSpace(rawCode) || ShouldSkipPath(context.Request.Path.Value))
+        if (string.IsNullOrWhiteSpace(rawCode) || StaticFileRequest.IsStaticFile(context) || ShouldSkipPath(context.Request.Path))
         {
             await next(context);
             return;
@@ -65,8 +57,10 @@ public class DiscountLinkMiddleware(
             return;
         }
 
+        // The page itself runs outside the try block, so that an error in it is not caught here and the page does not run twice.
         try
         {
+            var isAllowed = true;
             var effectiveRateLimiter = rateLimiter ?? context.RequestServices?.GetService<IRateLimiter>();
             if (effectiveRateLimiter != null)
             {
@@ -75,15 +69,14 @@ public class DiscountLinkMiddleware(
                     $"discount-link:{clientIp}",
                     MaxRequestsPerMinute,
                     RateLimitWindow);
-                if (!limit.IsAllowed)
+                isAllowed = limit.IsAllowed;
+                if (!isAllowed)
                 {
                     logger.LogWarning("Query discount link rate limit exceeded for IP {ClientIp}.", clientIp);
-                    await next(context);
-                    return;
                 }
             }
 
-            if (pendingService.SetPendingCode(rawCode))
+            if (isAllowed && pendingService.SetPendingCode(rawCode))
             {
                 var checkoutService = context.RequestServices?.GetService<ICheckoutService>();
                 if (checkoutService != null)
@@ -115,30 +108,32 @@ public class DiscountLinkMiddleware(
         await next(context);
     }
 
-    private static bool ShouldSkipPath(string? path)
+    private static bool ShouldSkipPath(PathString requestPath)
     {
-        if (string.IsNullOrEmpty(path))
+        if (requestPath.Value is not { Length: > 0 } path)
         {
             return false;
         }
 
-        foreach (var prefix in ExcludedPrefixes)
+        foreach (var segment in ExcludedSegments)
         {
-            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (requestPath.StartsWithSegments(segment, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
 
-        // Dedicated /discount/{code} route handles its own redirect.
-        var trimmed = path.Trim('/');
-        if (trimmed.StartsWith("discount/", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Contains("/discount/", StringComparison.OrdinalIgnoreCase))
+        // Product sitemaps, also those of a store below a path prefix.
+        if (path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) &&
+            path.LastIndexOf('/') == path.LastIndexOf("/sitemap-products", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        return false;
+        // Dedicated /discount/{code} route handles its own redirect.
+        var trimmed = path.Trim('/');
+        return trimmed.StartsWith("discount/", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Contains("/discount/", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string BuildUrlWithoutDiscountParam(HttpRequest request)

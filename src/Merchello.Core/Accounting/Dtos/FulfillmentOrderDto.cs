@@ -89,6 +89,12 @@ public class FulfillmentOrderDto
     public bool CanRetryFulfilment { get; set; }
 
     /// <summary>
+    /// Whether the provider may already have this order although no reference was saved. Sending it again needs a person's
+    /// confirmation that the provider does not have it.
+    /// </summary>
+    public bool FulfilmentNeedsConfirmation { get; set; }
+
+    /// <summary>
     /// Latest provider-reported fulfilment status from webhooks/polling.
     /// </summary>
     public string? FulfilmentProviderStatus { get; set; }
@@ -117,4 +123,14 @@ public class FulfillmentOrderDto
     /// Optional merchant-defined custom order sub-status badge hex color.
     /// </summary>
     public string? CustomOrderStatusColorHex { get; set; }
+
+    /// <summary>
+    /// Why the order is on hold and what releasing it does. Null when it is not on hold. Only filled on the order detail.
+    /// </summary>
+    public OrderHoldDto? Hold { get; set; }
+
+    /// <summary>
+    /// Whether staff can put this order on hold. Also true for a hold that would otherwise end by itself.
+    /// </summary>
+    public bool CanPlaceHold { get; set; }
 }

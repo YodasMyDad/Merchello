@@ -3,10 +3,16 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.ProductFeeds.Services;
 
@@ -14,7 +20,10 @@ public class GoogleAutoDiscountService(
     IHttpClientFactory httpClientFactory,
     ICacheService cacheService,
     IOptions<ProductFeedSettings> settings,
-    ILogger<GoogleAutoDiscountService> logger) : IGoogleAutoDiscountService
+    ILogger<GoogleAutoDiscountService> logger,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IGoogleAutoDiscountService
 {
     private const string CacheKey = "merchello:google-auto-discount:public-keys";
     private const string CacheTag = "merchello:google-auto-discount";
@@ -136,7 +145,7 @@ public class GoogleAutoDiscountService(
                 DiscountCode = discountCode ?? string.Empty,
                 CurrencyCode = currencyCode ?? string.Empty,
                 MerchantId = merchantId ?? string.Empty,
-                OfferId = offerId ?? string.Empty,
+                OfferId = await ResolveVariantIdAsync(offerId, ct) ?? offerId ?? string.Empty,
                 ExpiresUtc = expiresUtc
             };
         }
@@ -146,6 +155,61 @@ public class GoogleAutoDiscountService(
             return null;
         }
     }
+
+    /// <summary>
+    /// Finds the variant of a feed item ID: a variant ID, or a SKU when the feed uses SKUs as item IDs. Only products of
+    /// the active store count. Null when no variant or more than one has this item ID, because the discounted price could
+    /// then be for another product.
+    /// </summary>
+    private async Task<string?> ResolveVariantIdAsync(string? offerId, CancellationToken ct)
+    {
+        if (efCoreScopeProvider == null || string.IsNullOrWhiteSpace(offerId))
+        {
+            return null;
+        }
+
+        var allowedRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var sku = NormalizeWhitespace(offerId);
+        var hasSpace = sku.Contains(' ');
+        var isId = Guid.TryParse(sku, out var id);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var candidates = await scope.ExecuteWithContextAsync(async db =>
+            await db.Products
+                .AsNoTracking()
+                .Where(p => (isId && p.Id == id) ||
+                            (!p.RemoveFromFeed &&
+                             p.ProductRoot.Status == ProductStatus.Active &&
+                             p.Sku != null &&
+                             (p.Sku.Trim() == sku || (hasSpace && p.Sku.Contains("  ")))))
+                .Select(p => new { p.Id, p.ProductRootId, p.Sku })
+                .ToListAsync(ct));
+        scope.Complete();
+
+        candidates.RemoveAll(p => allowedRootIds != null && !allowedRootIds.Contains(p.ProductRootId));
+        if (isId && candidates.Exists(p => p.Id == id))
+        {
+            return id.ToString();
+        }
+
+        var matches = candidates.Where(p => string.Equals(NormalizeWhitespace(p.Sku!), sku, StringComparison.Ordinal)).ToList();
+        if (matches.Count == 1)
+        {
+            return matches[0].Id.ToString();
+        }
+
+        logger.LogWarning(
+            "Google auto discount is not applied: {Count} variants in this store have the item ID '{OfferId}'.",
+            matches.Count,
+            offerId);
+        return null;
+    }
+
+    /// <summary>
+    /// Google removes spaces at the ends of an item ID and keeps one of several spaces in a row.
+    /// </summary>
+    private static string NormalizeWhitespace(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private async Task<bool> VerifyWithKeyRotationRetryAsync(
         string? kid,

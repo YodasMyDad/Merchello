@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
@@ -7,6 +8,10 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Factories;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.Fulfilment.Providers;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -271,6 +276,74 @@ public class FulfilmentSyncServiceTests
         productWarehouse!.Stock.ShouldBe(75);
     }
 
+    /// <summary>
+    /// Older versions linked a warehouse to the account of the store that was selected while saving. The link means the
+    /// provider, and each store uses it through its own account or the global one.
+    /// </summary>
+    [Theory]
+    [InlineData("global", false)]
+    [InlineData("de", false)]
+    [InlineData("global", true)]
+    [InlineData("de", true)]
+    public async Task Sync_WarehouseLinkedToTheAccountOfAnotherStore_BelongsToTheProvider(string account, bool hasWarehouseOfItsOwn)
+    {
+        var stores = new MerchelloStoreFactory();
+        var uk = stores.CreateStore("uk", "UK", "GBP", "GB");
+        var de = stores.CreateStore("de", "DE", "EUR", "DE");
+        _fixture.DbContext.MerchelloStores.AddRange(uk, de);
+        var ofUk = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        ofUk.StoreId = uk.Id;
+        var synced = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        synced.StoreId = account == "de" ? de.Id : null;
+        var shared = _dataBuilder.CreateWarehouse("Shared");
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(shared, ofUk);
+        var product = AddProduct("SHARED", shared);
+        AddProduct("BY-HAND", _dataBuilder.CreateWarehouse("Sent by hand"));
+        if (hasWarehouseOfItsOwn)
+        {
+            var own = _dataBuilder.CreateWarehouse("Own");
+            _dataBuilder.AssignFulfilmentProviderToWarehouse(own, synced);
+            AddProduct("OWN", own);
+        }
+
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var service = CreateSyncServiceWithProvider(synced);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "SHARED", AvailableQuantity = 75 }];
+
+        await service.SyncInventoryAsync(synced.Id);
+        await service.SyncProductsAsync(synced.Id);
+
+        // An account with a warehouse of its own never answered for this one, so its numbers stay away from it
+        var stock = await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id);
+        stock.Stock.ShouldBe(hasWarehouseOfItsOwn ? 50 : 75);
+        _testProvider.SyncedProducts.ShouldHaveSingleItem().Select(p => p.Sku).ShouldBe([hasWarehouseOfItsOwn ? "OWN" : "SHARED"]);
+    }
+
+    [Fact]
+    public async Task SyncInventoryAsync_AnnouncingTheStockFails_TheSyncStillSucceeds()
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration(inventorySyncMode: InventorySyncMode.Full);
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var product = _dataBuilder.CreateProduct("Mug", price: 19.99m);
+        product.Sku = "MUG";
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        _notificationPublisherMock
+            .Setup(p => p.PublishAsync(It.IsAny<StockAdjustedNotification>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The handler failed."));
+        var service = CreateSyncServiceWithProvider(config);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "MUG", AvailableQuantity = 75 }];
+
+        var result = await service.SyncInventoryAsync(config.Id);
+
+        result.Status.ShouldBe(FulfilmentSyncStatus.Completed);
+        (result.ItemsSucceeded, result.ItemsFailed).ShouldBe((1, 0));
+        (await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id)).Stock.ShouldBe(75);
+    }
+
     [Fact]
     public async Task SyncInventoryAsync_FullMode_PreservesReservedStock()
     {
@@ -282,6 +355,7 @@ public class FulfilmentSyncServiceTests
         var product = _dataBuilder.CreateProduct("Reserved Product", price: 29.99m);
         product.Sku = "RESERVED-FULL-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 30, trackStock: true, reservedStock: 4);
+        AddOrderAtProvider(product, warehouse, config, quantity: 4);
         await _dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
@@ -303,6 +377,35 @@ public class FulfilmentSyncServiceTests
         productWarehouse.Stock.ShouldBe(24);
     }
 
+    /// <summary>
+    /// The provider reports 10. It has already left out the 2 of an order it has, but it does not know about the 3 of an
+    /// order that is still to be submitted: 7 are left to sell.
+    /// </summary>
+    [Theory]
+    [InlineData(InventorySyncMode.Full)]
+    [InlineData(InventorySyncMode.Delta)]
+    public async Task SyncInventoryAsync_OrderTheProviderDoesNotHave_IsNotAddedToItsNumber(InventorySyncMode mode)
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration(inventorySyncMode: mode);
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var product = _dataBuilder.CreateProduct("Shared Product", price: 19.99m);
+        product.Sku = "UNSUBMITTED-SKU";
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true, reservedStock: 5);
+        AddOrderAtProvider(product, warehouse, config, quantity: 2);
+        AddOrderAtProvider(product, warehouse, config, quantity: 3).FulfilmentProviderReference = null;
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var service = CreateSyncServiceWithProvider(config);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "UNSUBMITTED-SKU", AvailableQuantity = 10 }];
+
+        (await service.SyncInventoryAsync(config.Id)).Status.ShouldBe(FulfilmentSyncStatus.Completed);
+
+        var stock = await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id);
+        stock.Stock.ShouldBe(12);
+        (stock.Stock - stock.ReservedStock).ShouldBe(7);
+    }
+
     [Fact]
     public async Task SyncInventoryAsync_DeltaMode_MaintainsReservedStockInvariant()
     {
@@ -314,6 +417,7 @@ public class FulfilmentSyncServiceTests
         var product = _dataBuilder.CreateProduct("Delta Product", price: 19.99m);
         product.Sku = "RESERVED-DELTA-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true, reservedStock: 6);
+        AddOrderAtProvider(product, warehouse, config, quantity: 6);
         await _dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
@@ -527,6 +631,24 @@ public class FulfilmentSyncServiceTests
     #endregion
 
     #region Helper Methods
+
+    private Order AddOrderAtProvider(Product product, Warehouse warehouse, FulfilmentProviderConfiguration config, int quantity)
+    {
+        var order = _dataBuilder.CreateOrder(_dataBuilder.CreateInvoice(), warehouse, status: OrderStatus.Processing);
+        order.FulfilmentProviderConfigurationId = config.Id;
+        order.FulfilmentProviderReference = $"REF-{order.Id:N}";
+        _dataBuilder.CreateLineItem(order, product, quantity: quantity);
+        return order;
+    }
+
+    private Product AddProduct(string sku, Warehouse warehouse)
+    {
+        var product = _dataBuilder.CreateProduct(sku, price: 10m);
+        product.Sku = sku;
+        product.CanPurchase = true;
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50, trackStock: true);
+        return product;
+    }
 
     private IFulfilmentSyncService CreateSyncServiceWithoutProvider()
     {

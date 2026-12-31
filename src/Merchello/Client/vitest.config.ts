@@ -7,6 +7,8 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.ts", "src/**/*.test.js"],
     setupFiles: ["./vitest.setup.ts"],
+    // Some tests read every source file; that takes longer than the default 5 seconds on a busy computer.
+    testTimeout: 30_000,
   },
   resolve: {
     alias: {

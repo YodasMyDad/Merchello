@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
@@ -9,6 +10,8 @@ using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Returns.Models;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Warehouses.Models;
@@ -76,6 +79,49 @@ public class PostAuditDataSyncRevertSafetyTests
         (await GetStockRowAsync(variant.Id, warehouse.Id)).Stock.ShouldBe(70);
         revertB.ResultObject!.Summary!.RevertedRecordCount.ShouldBe(1);
         revertB.Messages.ShouldNotContain(m => m.ResultMessageType == ResultMessageType.Warning);
+    }
+
+    [Fact]
+    public async Task Reverting_an_import_keeps_the_stock_another_store_imported_later_and_tells_nothing_about_that_store()
+    {
+        var (variant, warehouse) = await SeedVariantWithStockAsync("WID-S", stock: 5, reorderPoint: null);
+        var (storeA, storeB) = (NewStore("store-a", 1), NewStore("store-b", 2));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.MerchelloStores.AddRange(storeA, storeB);
+            await db.SaveChangesAsync();
+        }
+
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var dataSyncService = _fixture.GetService<IDataSyncService>();
+        DataSyncRunDto runA, runB;
+        using (storeContext.BeginScope(storeA.Id, storeA.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            runA = await ImportAsync(dataSyncService, "stock-a.csv", InventoryHeader + "widget,WID-S,Main Warehouse,100,100,0,\n");
+        }
+
+        using (storeContext.BeginScope(storeB.Id, storeB.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            runB = await ImportAsync(dataSyncService, "stock-b.csv", InventoryHeader + "widget,WID-S,Main Warehouse,250,250,0,\n");
+        }
+
+        (runA.StoreId, runB.StoreId).ShouldBe((storeA.Id, storeB.Id));
+
+        using (storeContext.BeginScope(storeA.Id, storeA.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var revert = await dataSyncService.RevertRunAsync(runA.Id);
+
+            revert.Success.ShouldBeTrue(Describe(revert));
+            revert.ResultObject!.Summary!.RevertedRecordCount.ShouldBe(0);
+            var answer = JsonSerializer.Serialize(new { revert.ResultObject, revert.Messages });
+            answer.ShouldContain("1 stock level(s) imported again by a later run");
+            foreach (var secret in new[] { storeB.Id.ToString(), storeB.StoreKey, storeB.StoreName, runB.Id.ToString(), "stock-b.csv" })
+            {
+                answer.ShouldNotContain(secret, Case.Insensitive);
+            }
+        }
+
+        (await GetStockRowAsync(variant.Id, warehouse.Id)).Stock.ShouldBe(250);
     }
 
     [Fact]
@@ -380,6 +426,15 @@ public class PostAuditDataSyncRevertSafetyTests
         var again = await dataSyncService.RevertRunAsync(crashed.Id);
         again.Success.ShouldBeFalse();
     }
+
+    private static MerchelloStore NewStore(string key, int sortOrder) => new()
+    {
+        Id = Guid.NewGuid(),
+        StoreKey = key,
+        StoreName = $"Shop {key}",
+        IsActive = true,
+        SortOrder = sortOrder
+    };
 
     private static DataSyncRun NewCompletedRun(DataSyncEntityType entityType) => new()
     {

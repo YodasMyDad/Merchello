@@ -516,6 +516,48 @@ public class AvalaraTaxProviderTests
     }
 
     [Fact]
+    public async Task CalculateOrderTaxAsync_LinesWithAndWithoutTax_SendsTaxIncludedPerLine()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 2003,
+              "code": "MIXED",
+              "status": "Temporary",
+              "type": "SalesOrder",
+              "totalTax": 25.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "NET", "taxableAmount": 100.00, "tax": 20.00, "details": [ { "country": "GB", "rate": 0.20, "tax": 20.00 } ] },
+                { "lineNumber": "2", "itemCode": "GROSS", "taxableAmount": 100.00, "tax": 5.00, "details": [ { "country": "GB", "rate": 0.05, "tax": 5.00 } ] }
+              ]
+            }
+            """)));
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "GBP",
+            IsEstimate = true,
+            PricesIncludeTax = true,
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "NET", Name = "Net", Amount = 100m, Quantity = 1, PricesIncludeTax = false },
+                new TaxableLineItem { Sku = "GROSS", Name = "Gross", Amount = 105m, Quantity = 1 }
+            ]
+        });
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        doc.RootElement.GetProperty("lines").EnumerateArray()
+            .Select(l => (l.GetProperty("amount").GetDecimal(), l.GetProperty("taxIncluded").GetBoolean()))
+            .ShouldBe([(100m, false), (105m, true)]);
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TotalTax.ShouldBe(25m);
+        result.LineResults.Select(r => r.TaxAmount).ShouldBe([20m, 5m]);
+    }
+
+    [Fact]
     public async Task CalculateOrderTaxAsync_TaxExemptInternationalVatId_SetsBothBusinessIdentificationNoAndExemptionNo()
     {
         using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
@@ -826,6 +868,69 @@ public class AvalaraTaxProviderTests
         harness.Handler.Requests.ShouldBeEmpty();
     }
 
+    /// <summary>A renewal is charged without asking Avalara. It keeps the tax that was paid, and says what it works out itself.</summary>
+    [Theory]
+    [InlineData("2.5", "3.1", "3.1")]
+    [InlineData("2.5", "2.5", "2.5")]
+    // The override was not possible, so Avalara recorded its own tax
+    [InlineData("3.1", "3.1", "3.1")]
+    [InlineData("2.4", "2.5", "2.4")]
+    public async Task CommitTransactionAsync_TaxCollectedWithoutAvalara_RecordsWhatWasPaid(string recorded, string calculated, string expectedTax)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            $$"""{ "id": 7001, "code": "INV-7001", "status": "Committed", "totalTax": {{recorded}}, "totalTaxCalculated": {{calculated}} }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TransactionId.ShouldBe("INV-7001");
+        result.ProviderTax.ShouldBe(decimal.Parse(expectedTax, System.Globalization.CultureInfo.InvariantCulture));
+        var request = harness.Handler.Requests.ShouldHaveSingleItem();
+        request.Uri.AbsolutePath.ShouldBe("/api/v2/transactions/createoradjust");
+        using var doc = JsonDocument.Parse(request.Body!);
+        var sale = doc.RootElement.GetProperty("createTransactionModel");
+        sale.GetProperty("commit").GetBoolean().ShouldBeTrue();
+        sale.GetProperty("code").GetString().ShouldBe("INV-7001");
+        sale.GetProperty("type").GetString().ShouldBe("SalesInvoice");
+        var lines = sale.GetProperty("lines").EnumerateArray().Select(line => (
+            Amount: line.GetProperty("amount").GetDecimal(),
+            Type: line.GetProperty("taxOverride").GetProperty("type").GetString(),
+            Tax: line.GetProperty("taxOverride").GetProperty("taxAmount").GetDecimal())).ToList();
+        lines.ShouldBe([(20m, "TaxAmount", 2m), (5m, "TaxAmount", 0.5m)]);
+    }
+
+    private static TaxTransactionCommitRequest CreateCollectedSale() =>
+        new()
+        {
+            InvoiceId = Guid.Parse("0d6b2f0a-3c1e-4f62-9a53-6a0b1c2d3e4f"),
+            InvoiceNumber = "INV-7001",
+            TransactionDateUtc = new DateTime(2026, 5, 4, 0, 0, 0, DateTimeKind.Utc),
+            CurrencyCode = "USD",
+            SubTotal = 20m,
+            ShippingAmount = 5m,
+            TotalTax = 2.5m,
+            IsTaxCollectedWithoutProvider = true,
+            LineItems =
+            [
+                new TaxTransactionLifecycleLineItem
+                {
+                    LineItemId = Guid.NewGuid(),
+                    Sku = "COFFEE",
+                    Name = "Coffee",
+                    Quantity = 2,
+                    UnitPrice = 10m,
+                    TaxAmount = 2m,
+                    TaxGroupId = Guid.NewGuid(),
+                    IsTaxable = true
+                }
+            ],
+            ShippingAddress = CreateAddress("US", "CA")
+        };
+
     [Fact]
     public async Task VoidTransactionAsync_WhenEnabled_VoidsDocumentAndHandlesNotFoundIdempotently()
     {
@@ -884,6 +989,86 @@ public class AvalaraTaxProviderTests
         doc.RootElement.GetProperty("refundType").GetString().ShouldBe("Percentage");
         doc.RootElement.GetProperty("refundPercentage").GetDecimal().ShouldBe(25m);
         doc.RootElement.GetProperty("refundTransactionCode").GetString().ShouldBe("INV-5003-refund-1");
+    }
+
+    /// <summary>After a refusal nothing is recorded. After a server error or a time-out nobody knows.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task LifecycleOperations_OnlyAClientErrorIsARefusal(HttpStatusCode status, bool isRefused)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(status, """{ "error": { "code": "ValidationException", "message": "No." } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        TaxTransactionLifecycleResult[] results =
+        [
+            await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9",
+                CurrencyCode = "USD",
+                ShippingAddress = CreateAddress("US", "CA")
+            }),
+            await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9"
+            }),
+            await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                OriginalTransactionId = "INV-9",
+                RefundReference = "INV-9-refund-1",
+                CurrencyCode = "USD",
+                RefundAmount = 25m,
+                OriginalInvoiceTotal = 100m,
+                ShippingAddress = CreateAddress("US", "CA")
+            })
+        ];
+
+        results.ShouldAllBe(r => !r.Success && r.IsRefused == isRefused);
+    }
+
+    /// <summary>The code belongs to one refund: Avalara has it when the answer to an earlier attempt was lost.</summary>
+    [Theory]
+    [InlineData("DuplicateEntry", true)]
+    [InlineData("ValidationException", false)]
+    public async Task RefundTransactionAsync_WhenAvalaraRefuses_OnlyADuplicateCountsAsRecorded(string errorCode, bool isRecorded)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.BadRequest,
+            $$"""{ "error": { "code": "{{errorCode}}", "message": "Refused." } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-5004",
+            OriginalTransactionId = "INV-5004",
+            RefundReference = "INV-5004-refund-1",
+            CurrencyCode = "USD",
+            RefundAmount = 25m,
+            OriginalInvoiceTotal = 100m
+        });
+
+        result.Success.ShouldBe(isRecorded);
+        result.Skipped.ShouldBeFalse();
+        if (isRecorded)
+        {
+            result.TransactionId.ShouldBe("INV-5004-refund-1");
+        }
+        else
+        {
+            result.ErrorMessage!.ShouldContain(errorCode);
+        }
     }
 
     #endregion

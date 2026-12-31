@@ -21,9 +21,43 @@ public interface IDraftOrderService
     Task<RenderedDocumentResult?> RenderQuotePdfAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
+    /// Converts catalogue prices to the currency of a draft order, as saving them in it does. Fails when there is no exchange
+    /// rate now.
+    /// </summary>
+    Task<CrudResult<ConvertDraftOrderPricesResultDto>> ConvertPricesAsync(
+        ConvertPricesForDraftOrderParameters parameters,
+        CancellationToken ct = default)
+    {
+        var res = new CrudResult<ConvertDraftOrderPricesResultDto>();
+        res.AddErrorMessage("Converting prices for a draft order is not supported by this implementation.");
+        return Task.FromResult(res);
+    }
+
+    /// <summary>
     /// Atomically releases any active temporary inventory hold on a draft order (idempotent).
     /// </summary>
     Task<bool> ReleaseInventoryHoldAsync(Guid draftOrderId, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
+    /// Ends the temporary inventory hold of a draft order for an order that is being made. When the order is not made after
+    /// all, give the answer to <see cref="RestoreInventoryHoldAsync"/>.
+    /// </summary>
+    /// <returns>The draft order as it was while it held the stock, or <c>null</c> when it held none.</returns>
+    async Task<DraftOrder?> EndInventoryHoldAsync(Guid draftOrderId, CancellationToken ct = default)
+    {
+        await ReleaseInventoryHoldAsync(draftOrderId, ct);
+        return null;
+    }
+
+    /// <summary>
+    /// Holds the stock of a draft order again, until the same moment as before. Does nothing when somebody saved or ordered
+    /// the draft order since its hold ended, or when the stock was sold.
+    /// </summary>
+    /// <param name="held">The answer of <see cref="EndInventoryHoldAsync"/>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Whether the draft order holds its stock again.</returns>
+    Task<bool> RestoreInventoryHoldAsync(DraftOrder held, CancellationToken ct = default) =>
         Task.FromResult(false);
 
     /// <summary>

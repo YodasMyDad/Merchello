@@ -15,4 +15,9 @@ public class CreateDownloadLinksParameters
     /// When null, uses the product setting or global default.
     /// </summary>
     public int? ExpiryDaysOverride { get; init; }
+
+    /// <summary>
+    /// The lines that can get new links. When null, all lines of the invoice.
+    /// </summary>
+    public IReadOnlyCollection<Guid>? LineItemIds { get; init; }
 }

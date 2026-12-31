@@ -87,13 +87,14 @@
     "apiKeyDistinctionBody": "Keys and OAuth grants managed here authorize AI assistants (Claude, ChatGPT, Cursor, VS Code) to read store context and stage reviewable proposals over /merchello/mcp. For server-to-server REST API automation (ERP, headless jobs, webhooks), manage M2M keys in"
   },
   "merchelloUpgrade": {
-    "presetFullDesc": "Grants all 18 Merchello capability verbs matching unrestricted v1 behavior.",
+    "presetFullDesc": "Grants all 22 Merchello capability verbs matching unrestricted v1 behavior.",
     "presetStoreManagerDesc": "Manage catalog, orders, fulfillment, discounts, customers, and view reports/settings.",
     "presetCatalogEditorName": "Catalog & Merchandising Editor",
     "presetOrderFulfilmentName": "Order Fulfillment",
     "presetOrderFulfilmentDesc": "View and fulfill orders, manage shipments, and look up customer/catalog details.",
     "presetReadOnlyDesc": "View catalog, orders, discounts, customers, reports, and store settings without write access.",
-    "safetyGuardMessage": "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be canceled before you review Step 2."
+    "safetyGuardMessage": "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be canceled before you review Step 2.",
+    "statusUnreadableMessage": "Merchello could not read from the database whether this site was upgraded from v1. As a precaution, unpaid checkout invoices do not expire automatically for now. Nothing was changed or canceled. Check the database, restart the site, and look at the log if this message stays."
   },
   "merchelloAutomate": {
     "anyFulfilmentProvider": "Any fulfillment provider",

@@ -348,8 +348,8 @@ public class Phase10OrderOpsAndCheckoutTests : IClassFixture<ServiceTestFixture>
         var draft = await _draftOrderService.GetByIdAsync(dupResult.ResultObject.Id);
         draft.ShouldNotBeNull();
         draft.CustomerId.ShouldBe(customer.Id);
-        draft.BillingAddress?.AddressOne.ShouldBe("10 Downing St");
-        draft.ShippingAddress?.AddressOne.ShouldBe("22 Baker St");
+        draft.BillingAddress.ShouldNotBeNull().AddressOne.ShouldBe("10 Downing St");
+        draft.ShippingAddress.ShouldNotBeNull().AddressOne.ShouldBe("22 Baker St");
         draft.LineItems.Count.ShouldBe(2);
         // Add-on converted to Custom line without ProductId so draft checkout won't strip it
         draft.LineItems.ShouldContain(li => li.Name == "Gift Wrap" && li.ProductId == null);
@@ -683,6 +683,7 @@ public class Phase10OrderOpsAndCheckoutTests : IClassFixture<ServiceTestFixture>
         deserializedCheckout.ShouldNotBeNull();
         deserializedCheckout.GuestCheckoutPolicy.ShouldBe(GuestCheckoutPolicy.AllowGuest);
         deserializedCheckout.CompanyFieldMode.ShouldBe(CheckoutFieldRequirement.Optional);
+        deserializedCheckout.ExpressCheckoutLayout.ShouldBe(ExpressCheckoutLayout.Auto);
         deserializedCheckout.ShowAddressTwoField.ShouldBeTrue();
         deserializedCheckout.ShowMarketingOptIn.ShouldBeTrue();
         deserializedCheckout.DefaultMarketingOptIn.ShouldBeFalse();

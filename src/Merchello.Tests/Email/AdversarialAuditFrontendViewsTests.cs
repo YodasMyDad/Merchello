@@ -14,6 +14,7 @@ using Merchello.Core.BackInStock.Services.Interfaces;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Models;
@@ -207,7 +208,7 @@ public class AdversarialAuditFrontendViewsTests : IClassFixture<ServiceTestFixtu
         summaryHtml.ShouldContain("£2.50");
         summaryHtml.ShouldContain("Store Credit (****-1234)");
         summaryHtml.ShouldContain("-£40.00");
-        summaryHtml.ShouldContain("Balance After Credit");
+        summaryHtml.ShouldContain("Remaining due");
         summaryHtml.ShouldContain("£62.50 GBP");
     }
 
@@ -342,7 +343,7 @@ public class AdversarialAuditFrontendViewsTests : IClassFixture<ServiceTestFixtu
         html.ShouldContain("Tax (included)");
         html.ShouldContain("Store Credit (****-4321)");
         html.ShouldContain("-£50.00");
-        html.ShouldContain("Balance After Credit");
+        html.ShouldContain("Remaining due");
         html.ShouldContain("£75.00 GBP");
 
         // Built-in PDF invoice should also render cleanly
@@ -523,9 +524,10 @@ public class AdversarialAuditFrontendViewsTests : IClassFixture<ServiceTestFixtu
         oneClickResult.ShouldBeOfType<OkObjectResult>();
     }
 
-    private static MjmlHelper CreateMjmlHelper(string primaryColor, string websiteUrl)
+    private MjmlHelper CreateMjmlHelper(string primaryColor, string websiteUrl)
     {
         var services = new ServiceCollection()
+            .AddSingleton(_fixture.GetService<IPaymentService>())
             .AddSingleton<IOptions<MerchelloSettings>>(Options.Create(new MerchelloSettings
             {
                 StoreCurrencyCode = "GBP",

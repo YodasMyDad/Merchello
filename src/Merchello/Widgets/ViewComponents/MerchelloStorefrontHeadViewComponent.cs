@@ -73,7 +73,7 @@ public class MerchelloStorefrontHeadViewComponent(
             CheckoutUrl = resolvedCheckoutUrl,
             IncludeScripts = includeScripts,
             IncludeStyles = includeStyles,
-            ScriptUrls = includeScripts ? (scriptList ?? []) : [],
+            ScriptUrls = includeScripts ? [.. (scriptList ?? []).Select(MerchelloAssets.WithVersion)] : [],
             Culture = cultureName,
             Direction = isRtl ? "rtl" : "ltr",
         };

@@ -171,6 +171,8 @@
     "openOrdersWarning": "Faturalar: %0%. Sevkiyat tamamlanmadan teslimat bilgilerinin temizlenmesi teslimatı engelleyebilir.",
     "acknowledgeOpenOrdersLabel": "Açık siparişleri onayla ve silme işlemine devam et",
     "acknowledgeOpenOrdersText": "Devam eden açık siparişler olduğunu anlıyorum ve kişisel verilerin (PII) şimdi silinmesine açıkça yetki veriyorum",
+    "unansweredPaymentsWarning": "Faturalar: %0%. Ödeme sağlayıcısı bir ödemenin, tahsilatın veya iadenin sonucunu bildirmedi. Önce bunu çözün: silme işleminden sonra kime ait olduğunu göremezsiniz.",
+    "acknowledgeUnansweredPayments": "Anlıyorum ve kişisel verilerin şimdi silinmesini onaylıyorum",
     "deleteLinkedMemberLabel": "Bağlı Umbraco üye hesabını da kalıcı olarak sil",
     "deleteLinkedMemberText": "Bağlı Umbraco üye hesabını da kalıcı olarak sil (%0%)",
     "deleteLinkedMemberHint": "Umbraco üyesi sitenin e-ticaret dışındaki alanlarıyla paylaşılıyorsa işaretli bırakmayın. Müşterinin MemberKey bağlantısı her zaman temizlenir.",

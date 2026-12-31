@@ -648,6 +648,8 @@ public class SmartAndRichCollectionIntegrationTests
         var root = data.CreateProductRoot("Always Available Item", taxGroup: taxGroup, productType: productType);
         root.RootUrl = "always-available";
         var variant = data.CreateProduct("Always Available - Default", root, price: 20m);
+        data.AddWarehouseToProductRoot(root, whTracked, priorityOrder: 1);
+        data.AddWarehouseToProductRoot(root, whUnlimited, priorityOrder: 2);
         data.CreateProductWarehouse(variant, whTracked, stock: 0, trackStock: true);
         data.CreateProductWarehouse(variant, whUnlimited, stock: 0, trackStock: false);
         await data.SaveChangesAsync();

@@ -37,7 +37,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions, please reply to this email@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> or contact <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions, please reply to this email@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> or contact <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

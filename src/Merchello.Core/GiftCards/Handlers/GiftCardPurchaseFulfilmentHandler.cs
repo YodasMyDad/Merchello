@@ -1,180 +1,107 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
-using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
-using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
-using Merchello.Core.Payments.Services.Parameters;
-using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.DependencyInjection;
 using Umbraco.Cms.Core.Events;
 
 namespace Merchello.Core.GiftCards.Handlers;
 
 /// <summary>
-/// Automatically issues and activates purchased LineItemType.GiftCard items once their invoice reaches Paid status.
-/// Serialized per-invoice under <see cref="InvoicePaymentLocks"/> and protected across cluster nodes by
-/// the unique filtered index on <c>(SourceInvoiceId, SourceLineItemId, IssuanceIndex)</c>.
+/// Issues bought gift cards once their invoice is paid. A card in an order on hold waits for the release, because a card
+/// is money: once it is spent, it cannot be taken back. <see cref="IPurchasedGiftCardService"/> does the work.
 /// </summary>
 [NotificationHandlerPriority(1550)]
-public class GiftCardPurchaseFulfilmentHandler(
-    IInvoiceService invoiceService,
-    IPaymentService paymentService,
-    IGiftCardService giftCardService,
-    ILogger<GiftCardPurchaseFulfilmentHandler> logger,
-    IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null)
+public class GiftCardPurchaseFulfilmentHandler
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
+    private readonly IPurchasedGiftCardService? _purchasedGiftCardService;
+    private readonly ILogger<GiftCardPurchaseFulfilmentHandler> _logger;
+
+    /// <summary>
+    /// For code that was built before <see cref="IPurchasedGiftCardService"/>, which it gets from the site.
+    /// </summary>
+    public GiftCardPurchaseFulfilmentHandler(
+        IInvoiceService invoiceService,
+        IPaymentService paymentService,
+        IGiftCardService giftCardService,
+        ILogger<GiftCardPurchaseFulfilmentHandler> logger,
+        IStoreContext? storeContext = null,
+        IMerchelloMultiStoreService? multiStoreService = null)
+        : this(invoiceService, paymentService, giftCardService, logger, storeContext, multiStoreService, null)
+    {
+    }
+
+    /// <summary>
+    /// Only the logger and the last service are used. The container needs one constructor with every parameter of the
+    /// others.
+    /// </summary>
+    [ActivatorUtilitiesConstructor]
+    public GiftCardPurchaseFulfilmentHandler(
+        IInvoiceService? invoiceService,
+        IPaymentService? paymentService,
+        IGiftCardService? giftCardService,
+        ILogger<GiftCardPurchaseFulfilmentHandler> logger,
+        IStoreContext? storeContext,
+        IMerchelloMultiStoreService? multiStoreService,
+        IPurchasedGiftCardService? purchasedGiftCardService)
+    {
+        _logger = logger;
+        _purchasedGiftCardService = purchasedGiftCardService;
+    }
+
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
-        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+        => IssueGiftCardsAsync(GetSettledInvoiceId(notification.Payment), cancellationToken);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
-        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+        => IssueGiftCardsAsync(GetSettledInvoiceId(notification.Payment), cancellationToken);
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken)
+        => IssueGiftCardsAsync(notification.Invoice.Id, cancellationToken);
+
+    // GiftCardRefundClawbackHandler does this for a cancelled order, after it took back the cards of that order.
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+        => IssueGiftCardsAsync(
+            notification is { OldStatus: OrderStatus.OnHold, NewStatus: not (OrderStatus.OnHold or OrderStatus.Cancelled) }
+                ? notification.Order.InvoiceId
+                : null,
+            cancellationToken);
+
+    private static Guid? GetSettledInvoiceId(Payment payment) =>
+        payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment ? payment.InvoiceId : null;
+
+    private async Task IssueGiftCardsAsync(Guid? settledInvoiceId, CancellationToken cancellationToken)
     {
+        if (settledInvoiceId is not { } invoiceId)
+        {
+            return;
+        }
+
         try
         {
-            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+            if (_purchasedGiftCardService != null)
             {
+                await _purchasedGiftCardService.IssueAsync(invoiceId, cancellationToken);
                 return;
             }
 
-            await InvoicePaymentLocks.ExecuteLockedAsync(payment.InvoiceId, async () =>
-            {
-                var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken);
-                if (invoice == null || invoice.IsCancelled || invoice.IsDeleted || invoice.Orders == null || invoice.Orders.Count == 0)
-                {
-                    return;
-                }
-
-                var giftCardItems = invoice.Orders
-                    .SelectMany(o => o.LineItems ?? [])
-                    .Where(li => li.LineItemType == LineItemType.GiftCard && li.Quantity > 0 && li.Amount > 0m)
-                    .ToList();
-
-                if (giftCardItems.Count == 0)
-                {
-                    return;
-                }
-
-                var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-                {
-                    Payments = invoice.Payments ?? [],
-                    InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode,
-                    StoreCurrencyCode = invoice.StoreCurrencyCode
-                });
-
-                if (status.Status != InvoicePaymentStatus.Paid)
-                {
-                    return;
-                }
-
-                // Enter the purchasing invoice's store scope synchronously so newly issued gift cards
-                // inherit the owning store's StoreId and runtime settings even under All-Stores or webhook contexts.
-                var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
-                    invoice.StoreId,
-                    multiStoreService,
-                    cancellationToken);
-                using var invoiceStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-
-                // Query directly by SourceInvoiceId without any 200-card pagination cap
-                var existingForInvoice = await giftCardService.GetGiftCardsBySourceInvoiceAsync(
-                    invoice.Id,
-                    cancellationToken);
-
-                var existingByLineItem = existingForInvoice
-                    .Where(g => g.SourceLineItemId.HasValue)
-                    .GroupBy(g => g.SourceLineItemId!.Value)
-                    .ToDictionary(g => g.Key, g => g.ToList());
-
-                foreach (var item in giftCardItems)
-                {
-                    var existingForItem = existingByLineItem.GetValueOrDefault(item.Id) ?? [];
-                    var toIssue = item.Quantity - existingForItem.Count;
-                    if (toIssue <= 0)
-                    {
-                        continue;
-                    }
-
-                    var usedSlots = existingForItem
-                        .Where(g => g.IssuanceIndex.HasValue)
-                        .Select(g => g.IssuanceIndex!.Value)
-                        .ToHashSet();
-
-                    var recipientEmail = ExtractString(item.ExtendedData, Constants.ExtendedDataKeys.GiftCardRecipientEmail)
-                        ?? invoice.BillingAddress?.Email;
-                    var recipientName = ExtractString(item.ExtendedData, Constants.ExtendedDataKeys.GiftCardRecipientName)
-                        ?? invoice.BillingAddress?.Name;
-                    var personalMessage = ExtractString(item.ExtendedData, Constants.ExtendedDataKeys.GiftCardPersonalMessage);
-
-                    var nextSlot = 0;
-                    for (var i = 0; i < toIssue; i++)
-                    {
-                        while (usedSlots.Contains(nextSlot))
-                        {
-                            nextSlot++;
-                        }
-
-                        var slotIndex = nextSlot++;
-                        usedSlots.Add(slotIndex);
-
-                        var createResult = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
-                        {
-                            InitialBalance = item.Amount,
-                            CurrencyCode = invoice.CurrencyCode,
-                            CardType = GiftCardType.Digital,
-                            ActivateImmediately = true,
-                            PurchasedByCustomerId = invoice.CustomerId,
-                            IssuedToCustomerId = string.Equals(recipientEmail, invoice.BillingAddress?.Email, StringComparison.OrdinalIgnoreCase)
-                                ? invoice.CustomerId
-                                : null,
-                            RecipientEmail = recipientEmail,
-                            RecipientName = recipientName,
-                            PersonalMessage = personalMessage,
-                            SourceInvoiceId = invoice.Id,
-                            SourceLineItemId = item.Id,
-                            IssuanceIndex = slotIndex,
-                            PerformedBy = "Checkout"
-                        }, cancellationToken);
-
-                        if (!createResult.Success)
-                        {
-                            logger.LogWarning(
-                                "Failed to issue purchased gift card for invoice {InvoiceId}, line item {LineItemId}, slot {IssuanceIndex}: {Message}",
-                                invoice.Id,
-                                item.Id,
-                                slotIndex,
-                                createResult.Messages.FirstOrDefault()?.Message);
-                        }
-                    }
-                }
-            }, cancellationToken);
+            await using var scope = StaticServiceProvider.Instance.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IPurchasedGiftCardService>().IssueAsync(invoiceId, cancellationToken);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error issuing purchased gift cards for payment {PaymentId}", payment.Id);
+            _logger.LogError(ex, "Error issuing purchased gift cards for invoice {InvoiceId}", invoiceId);
         }
-    }
-
-    private static string? ExtractString(Dictionary<string, object>? data, string key)
-    {
-        if (data == null || !data.TryGetValue(key, out var raw))
-        {
-            return null;
-        }
-
-        var unwrapped = raw.UnwrapJsonElement();
-        var value = unwrapped?.ToString();
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }

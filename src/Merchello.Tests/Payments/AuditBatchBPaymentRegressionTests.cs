@@ -316,7 +316,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var afterFirst = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         afterFirst.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeFalse();
-        afterFirst.ExtendedData["KeepKey"].UnwrapJsonElement()?.ToString().ShouldBe("KeepValue");
+        afterFirst.ExtendedData["KeepKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("KeepValue");
 
         // Second call (retry) must succeed and persist NotificationsPublished = true
         await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
@@ -324,7 +324,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var afterSecond = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         afterSecond.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeTrue();
-        afterSecond.ExtendedData["KeepKey"].UnwrapJsonElement()?.ToString().ShouldBe("KeepValue");
+        afterSecond.ExtendedData["KeepKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("KeepValue");
         attempts.ShouldBe(2);
     }
 
@@ -438,13 +438,13 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
             Amount = 100m
         });
         pendingResult.Success.ShouldBeTrue();
-        pendingResult.ResultObject?.PaymentResult?.Status.ShouldBe(PaymentResultStatus.Pending);
+        pendingResult.ResultObject.ShouldNotBeNull().PaymentResult.ShouldNotBeNull().Status.ShouldBe(PaymentResultStatus.Pending);
 
         _fixture.DbContext.ChangeTracker.Clear();
         var stamped = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         stamped.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc).ShouldBeTrue();
-        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentProviderAlias].UnwrapJsonElement()?.ToString().ShouldBe("stripe-sepa");
-        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId].UnwrapJsonElement()?.ToString().ShouldBe("pi_sepa_pending_1");
+        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentProviderAlias].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("stripe-sepa");
+        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("pi_sepa_pending_1");
 
         // Expiry job with 24h cutoff MUST skip the pending async invoice (within 14-day pending TTL)
         var expiredWithinTtl = await _expirationService.ExpireUnpaidCheckoutInvoicesAsync(TimeSpan.FromHours(24));
@@ -495,18 +495,17 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         (await _expirationService.ExpireUnpaidCheckoutInvoicesAsync(TimeSpan.FromHours(24))).ShouldBe(1);
         _fixture.DbContext.ChangeTracker.Clear();
 
-        // Non-webhook caller (AllowRecordOnExpiredInvoice = false) must still be refused on system-expired invoice
-        var nonWebhookAttempt = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        // A payment typed in by staff is not gateway money, so it is still refused on a system-expired invoice
+        var manualAttempt = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
         {
             InvoiceId = systemExpired.Id,
-            ProviderAlias = "stripe",
-            TransactionId = $"pi_late_blocked_{Guid.NewGuid():N}",
-            Amount = 90m,
-            AllowRecordOnExpiredInvoice = false
+            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
+            TransactionId = $"manual_late_blocked_{Guid.NewGuid():N}",
+            Amount = 90m
         });
-        nonWebhookAttempt.Success.ShouldBeFalse();
+        manualAttempt.Success.ShouldBeFalse();
 
-        // Verified late settlement webhook (AllowRecordOnExpiredInvoice = true) reinstates system-expired invoice
+        // Money a gateway took reinstates the system-expired invoice
         var lateWebhook = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
         {
             InvoiceId = systemExpired.Id,
@@ -528,7 +527,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         reinstated.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.CancelledByExpirationJob).ShouldBeFalse();
         reinstated.Orders!.Single().Status.ShouldBe(OrderStatus.OnHold);
 
-        // Manually cancelled invoice MUST STILL be rejected even with AllowRecordOnExpiredInvoice = true
+        // Money a gateway confirmed for an invoice staff cancelled is kept, but the invoice stays cancelled
         var manualCancelAttempt = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
         {
             InvoiceId = manuallyCancelled.Id,
@@ -537,7 +536,16 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
             Amount = 90m,
             AllowRecordOnExpiredInvoice = true
         });
-        manualCancelAttempt.Success.ShouldBeFalse();
+        manualCancelAttempt.Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var stillCancelled = await _fixture.DbContext.Invoices
+            .AsNoTracking()
+            .Include(i => i.Orders)
+            .Include(i => i.Payments)
+            .SingleAsync(i => i.Id == manuallyCancelled.Id);
+        stillCancelled.IsCancelled.ShouldBeTrue();
+        stillCancelled.Orders!.Single().Status.ShouldBe(OrderStatus.Cancelled);
+        stillCancelled.Payments!.Single().Amount.ShouldBe(90m);
     }
 
     #endregion
@@ -1249,7 +1257,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var persisted = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         persisted.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeTrue();
-        persisted.ExtendedData["OriginalKey"].UnwrapJsonElement()?.ToString().ShouldBe("Preserved");
+        persisted.ExtendedData["OriginalKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("Preserved");
     }
 
     #endregion

@@ -39,7 +39,8 @@ public sealed class FulfilmentSubmissionFailedTrigger(TriggerInfrastructure infr
             output,
             notification.OrderId,
             notification.ProviderKey,
-            notification.RetryCount);
+            notification.RetryCount,
+            notification.EventId);
     }
 
     protected override bool CanHandle(

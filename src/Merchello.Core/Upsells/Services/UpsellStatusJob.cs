@@ -144,7 +144,7 @@ public class UpsellStatusJob(
             ct);
 
     private Task ReleaseExpiredPostPurchaseHoldsAsync(CancellationToken ct) =>
-        MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(UpsellStatusJob),

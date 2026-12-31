@@ -35,5 +35,27 @@ public class ReturnDetailDto : ReturnDto
     public List<ReturnLineItemDto> LineItems { get; set; } = [];
     public List<ReturnRefundablePaymentDto> RefundablePayments { get; set; } = [];
     public List<ReturnCustomerGiftCardDto> CustomerStoreCreditCards { get; set; } = [];
+
+    /// <summary>The refunds this return sent, in the order they were sent.</summary>
+    public List<ReturnRefundDto> Refunds { get; set; } = [];
+
+    /// <summary>What was refunded for this return and recorded, also when its refund is not finished.</summary>
+    public decimal RefundedAmount { get; set; }
+    public string FormattedRefundedAmount { get; set; } = string.Empty;
+
+    /// <summary>What is left of a refund that was started: failed, not sent yet, or not confirmed.</summary>
+    public decimal OpenRefundAmount { get; set; }
+    public string FormattedOpenRefundAmount { get; set; } = string.Empty;
+
+    /// <summary>A refund was sent, but the gateway gave no clear answer. It counts as refunded until staff checked it.</summary>
+    public bool HasUnconfirmedRefund { get; set; }
+
+    /// <summary>The part of the open refund that no gateway can make and staff did not confirm as paid back by hand yet.</summary>
+    public decimal ManualAmountDue { get; set; }
+    public string FormattedManualAmountDue { get; set; } = string.Empty;
+
+    /// <summary>What was refunded on the invoice since the return was requested, but not by a return.</summary>
+    public decimal RefundedElsewhereAmount { get; set; }
+    public string FormattedRefundedElsewhereAmount { get; set; } = string.Empty;
     public List<string> Warnings { get; set; } = [];
 }

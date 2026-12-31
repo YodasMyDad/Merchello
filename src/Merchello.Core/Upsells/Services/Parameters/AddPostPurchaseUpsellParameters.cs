@@ -41,4 +41,9 @@ public class AddPostPurchaseUpsellParameters
     /// Selected add-on options (non-variant product options).
     /// </summary>
     public List<OrderAddonDto>? Addons { get; init; }
+
+    /// <summary>
+    /// The total the shopper saw. When the item costs more by now, nothing is charged. Null: not checked.
+    /// </summary>
+    public decimal? ShownTotal { get; init; }
 }

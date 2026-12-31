@@ -41,7 +41,7 @@ public sealed class DiscountStatusChangedTrigger(TriggerInfrastructure infrastru
             notification.DiscountId,
             notification.OldStatus,
             notification.NewStatus,
-            notification.ChangedAtUtc);
+            notification.EventId);
     }
 
     protected override bool CanHandle(DiscountStatusChangedTriggerOutput output, DiscountStatusChangedTriggerSettings? settings) =>

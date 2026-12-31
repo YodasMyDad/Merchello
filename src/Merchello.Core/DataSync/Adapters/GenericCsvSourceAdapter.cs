@@ -68,6 +68,8 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["Subtotal"] = ["subtotal", "itemsubtotal"],
         ["Shipping"] = ["shipping", "shippingcost", "shippingtotal", "freight"],
         ["Taxes"] = ["tax", "taxes", "taxtotal", "vat"],
+        ["TaxesIncluded"] = ["taxesincluded", "taxincluded", "vatincluded", "pricesincludetax", "pricesincludevat"],
+        ["ShippingTaxesIncluded"] = ["shippingtaxesincluded", "shippingtaxincluded", "shippingincludestax"],
         ["Total"] = ["total", "ordertotal", "grandtotal"],
         ["DiscountCode"] = ["discountcode", "coupon", "couponcode", "promocode"],
         ["DiscountAmount"] = ["discount", "discountamount", "discounttotal"],
@@ -82,6 +84,7 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["FulfillmentsJson"] = ["fulfillmentsjson", "shipmentsjson", "merchellofulfillmentsjson"],
 
         // Shipping
+        ["OptionKey"] = ["optionkey", "optionid", "shippingoptionid", "shippingoptionkey"],
         ["OptionName"] = ["shippingoption", "optionname", "shippingmethod", "ratename", "methodname", "servicename"],
         ["ProfileName"] = ["profile", "profilename", "shippingprofile", "deliveryprofile"],
         ["ZoneName"] = ["zone", "zonename", "shippingzone"],
@@ -89,9 +92,11 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["RegionCode"] = ["regioncode", "statecode", "provincecode", "stateprovincecode", "state", "province", "region"],
         ["RateType"] = ["ratetype", "ruletype", "tiertype", "conditiontype"],
         ["Cost"] = ["rate", "cost", "shippingcost", "shippingrate", "price", "surcharge", "amount"],
+        ["FixedCost"] = ["fixedcost", "fixedfallbackcost", "fallbackcost"],
         ["RateMode"] = ["ratemode", "calculationmode", "mode"],
         ["MinOrderTotal"] = ["minordervalue", "minordertotal", "minprice", "minsubtotal"],
         ["MaxOrderTotal"] = ["maxordervalue", "maxordertotal", "maxprice", "maxsubtotal"],
+        ["IncludeTaxInThreshold"] = ["includetaxinthreshold", "taxincludedthreshold"],
         ["MinWeightKg"] = ["minweightkg", "minweight"],
         ["MaxWeightKg"] = ["maxweightkg", "maxweight"],
         ["MinQuantity"] = ["minquantity", "minqty", "minitems"],

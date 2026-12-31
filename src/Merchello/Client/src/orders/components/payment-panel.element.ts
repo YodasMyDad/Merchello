@@ -9,8 +9,22 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentDto, PaymentStatusDto, PaymentRecordedDetail, RefundProcessedDetail } from "@orders/types/order.types.js";
 import { InvoicePaymentStatus, PaymentCaptureStatus, PaymentType } from "@orders/types/order.types.js";
-import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
-import { MERCHELLO_REFUND_MODAL } from "@orders/modals/refund-modal.token.js";
+import {
+  MERCHELLO_MANUAL_PAYMENT_MODAL,
+  type ManualPaymentModalValue,
+  type ManualPaymentResponse,
+} from "@orders/modals/manual-payment-modal.token.js";
+import {
+  MERCHELLO_REFUND_MODAL,
+  type RefundModalValue,
+  type RefundResponse,
+} from "@orders/modals/refund-modal.token.js";
+import {
+  MERCHELLO_RESOLVE_DISPUTE_MODAL,
+  type ResolveDisputeModalValue,
+  type ResolveDisputeResponse,
+} from "@orders/modals/resolve-dispute-modal.token.js";
+import { MerchelloFollowedModalController } from "@orders/utils/followed-modal.controller.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
   getCurrentUserPermissions,
@@ -20,11 +34,14 @@ import {
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeBalanceStatusLabel } from "@orders/utils/order-localization.js";
 import { formatDisputeReason, formatDisputeStatus } from "@orders/utils/dispute-labels.utils.js";
+import { getSuggestedCaptureAmount, isWholeCapture } from "@orders/utils/capture-amount.utils.js";
 
 @customElement("merchello-payment-panel")
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) invoiceId: string = "";
   @property({ type: Number }) refreshTrigger: number = 0;
+  /** Those of the page, which stays open when staff leave the tab with this panel. */
+  @property({ attribute: false }) dialogs = new MerchelloFollowedModalController(this);
 
   @state() private _payments: PaymentDto[] = [];
   @state() private _status: PaymentStatusDto | null = null;
@@ -34,6 +51,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @state() private _processingPaymentId: string | null = null;
   @state() private _capturingPaymentId: string | null = null;
   @state() private _captureAmountInput: string = "";
+  /** The payment whose capture at the provider failed or gave no clear answer. */
+  @state() private _failedCapturePaymentId: string | null = null;
   @state() private _canWriteOrders: boolean = false;
   @state() private _canRefund: boolean = false;
 
@@ -53,13 +72,15 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this.#modalManager = context;
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
-      this.#notificationContext = context;
+      // Kept when this panel is removed: the answer to a request can come later
+      this.#notificationContext = context ?? this.#notificationContext;
     });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this.dialogs.join(this);
     this._syncPermissions();
     this.#unsubscribePermissions = subscribePermissions(() => {
       this._syncPermissions();
@@ -78,6 +99,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.dialogs.leave(this);
     this.#loadedInvoiceId = undefined;
     this.#unsubscribePermissions?.();
     this.#unsubscribePermissions = undefined;
@@ -109,7 +131,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadPayments(): Promise<void> {
-    if (!this.invoiceId) return;
+    if (!this.invoiceId || !this.#isConnected) return;
 
     const requestId = ++this.#loadRequestId;
     this._isLoading = true;
@@ -153,24 +175,31 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openManualPaymentModal(): Promise<void> {
-    if (!this.#modalManager || !this._status) return;
+    const status = this._status;
+    if (!status) return;
 
-    const modal = this.#modalManager.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
-      data: {
-        invoiceId: this.invoiceId,
-        balanceDue: this._status.balanceDue,
-        currencyCode: this._status.currencyCode,
-        currencySymbol: this._status.currencySymbol,
-        storeCurrencyCode: this._status.storeCurrencyCode,
-        storeCurrencySymbol: this._status.storeCurrencySymbol,
-        balanceDueInStoreCurrency: this._status.balanceDueInStoreCurrency,
-      },
-    });
+    const followed = await this.dialogs.open<ManualPaymentModalValue, ManualPaymentResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
+          data: {
+            invoiceId: this.invoiceId,
+            balanceDue: status.balanceDue,
+            currencyCode: status.currencyCode,
+            currencySymbol: status.currencySymbol,
+            storeCurrencyCode: status.storeCurrencyCode,
+            storeCurrencySymbol: status.storeCurrencySymbol,
+            balanceDueInStoreCurrency: status.balanceDueInStoreCurrency,
+            onRequest,
+          },
+        })
+        .onSubmit(),
+    );
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
 
-    const result = await modal.onSubmit().catch(() => undefined);
-    if (!this.#isConnected) return;
-    if (result?.recorded) {
-      await this._loadPayments();
+    await this._loadPayments();
+    if (followed.response.error) {
+      if (followed.isAnswerUnseen) this._notifyError(followed.response.error.message);
+    } else {
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
@@ -181,17 +210,63 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
           ),
         },
       });
-      this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
-        detail: { invoiceId: this.invoiceId },
-        bubbles: true,
-        composed: true
-      }));
     }
+    this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
+      detail: { invoiceId: this.invoiceId },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  /** An answer that staff could not see, because the dialog was closed before it came. */
+  private _notifyError(message: string): void {
+    this.#notificationContext?.peek("danger", {
+      data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message },
+    });
+  }
+
+  private async _openResolveDisputeModal(
+    payment: PaymentDto,
+    isReversingLostChargeback: boolean,
+  ): Promise<void> {
+    const followed = await this.dialogs.open<ResolveDisputeModalValue, ResolveDisputeResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_RESOLVE_DISPUTE_MODAL, { data: { payment, isReversingLostChargeback, onRequest } })
+        .onSubmit(),
+    );
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
+
+    const { error, outcome } = followed.response;
+    await this._loadPayments();
+    if (error) {
+      if (followed.isAnswerUnseen) this._notifyError(error.message);
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_disputeResolvedHeadline", "Dispute Updated"),
+          message:
+            outcome === "lost"
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_disputeResolvedLostMessage",
+                  "The dispute has been marked as lost and the chargeback has been recorded.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_disputeResolvedWonMessage",
+                  "The dispute has been marked as won.",
+                ),
+        },
+      });
+    }
+    this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
+      detail: { invoiceId: this.invoiceId },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
   private async _openRefundModal(payment: PaymentDto): Promise<void> {
-    if (!this.#modalManager) return;
-
     // When overpaid, suggest the credit due amount (capped to this payment's refundable amount)
     // Skip partial suggestion for providers that only support full refunds
     const creditDue = this._status?.creditDue ?? 0;
@@ -202,31 +277,39 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
           : Math.min(creditDue, payment.refundableAmount))
       : undefined;
 
-    const modal = this.#modalManager.open(this, MERCHELLO_REFUND_MODAL, {
-      data: {
-        payment,
-        suggestedRefundAmount,
-        storeCurrencyCode: this._status?.storeCurrencyCode,
-        storeCurrencySymbol: this._status?.storeCurrencySymbol,
-      },
-    });
+    const followed = await this.dialogs.open<RefundModalValue, RefundResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_REFUND_MODAL, {
+          data: {
+            payment,
+            suggestedRefundAmount,
+            storeCurrencyCode: this._status?.storeCurrencyCode,
+            storeCurrencySymbol: this._status?.storeCurrencySymbol,
+            onRequest,
+          },
+        })
+        .onSubmit(),
+    );
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
 
-    const result = await modal.onSubmit().catch(() => undefined);
-    if (!this.#isConnected) return;
-    if (result?.refunded) {
-      await this._loadPayments();
+    // Every answer can have changed the payment: also a refund without a clear answer, and what staff said about one
+    const { error, isRefunded } = followed.response;
+    await this._loadPayments();
+    if (isRefunded) {
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_refundProcessed", "Refund Processed"),
           message: localizeTerm(this, "merchelloOrders_refundProcessedMessage", "Refund processed successfully."),
         },
       });
-      this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
-        detail: { invoiceId: this.invoiceId },
-        bubbles: true,
-        composed: true
-      }));
+    } else if (error && followed.isAnswerUnseen) {
+      this._notifyError(error.message);
     }
+    this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
+      detail: { invoiceId: this.invoiceId },
+      bubbles: true,
+      composed: true
+    }));
   }
 
   private async _copyTransactionId(transactionId: string): Promise<void> {
@@ -265,7 +348,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
   private _startCapture(payment: PaymentDto): void {
     this._capturingPaymentId = payment.id;
-    this._captureAmountInput = String(payment.authorizedAmount ?? payment.amount);
+    this._captureAmountInput = String(getSuggestedCaptureAmount(payment, this._status));
+    this._failedCapturePaymentId = null;
     this.#captureIdempotencyKey = null;
     this.#captureIdempotencyFingerprint = null;
   }
@@ -310,29 +394,30 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    const isFullCapture = Math.abs(parsedAmount - maxAmount) < 0.0001;
-    const captureAmount = isFullCapture ? null : parsedAmount;
+    const captureAmount = isWholeCapture(parsedAmount, payment, this._status) ? null : parsedAmount;
     const idempotencyKey = this._getOrCreateCaptureIdempotencyKey(payment.id, captureAmount, isManualCapture);
 
     this._processingPaymentId = payment.id;
-    let capturedSuccessfully = false;
+    let captured: PaymentDto | undefined;
     try {
-      const { error } = await MerchelloApi.capturePayment(payment.id, {
+      const { data, error } = await MerchelloApi.capturePayment(payment.id, {
         amount: captureAmount,
         isManualCapture,
         idempotencyKey,
       });
-      if (!this.#isConnected) return;
+      if (!this.dialogs.isPageOpen) return;
 
       if (error) {
         this.#notificationContext?.peek("danger", {
           data: { headline: localizeTerm(this, "merchelloOrders_captureFailed", "Capture Failed"), message: error.message },
         });
+        this._failedCapturePaymentId = isManualCapture ? null : payment.id;
         return;
       }
 
-      capturedSuccessfully = true;
+      captured = data;
       this._capturingPaymentId = null;
+      this._failedCapturePaymentId = null;
       this._captureAmountInput = "";
       this.#captureIdempotencyKey = null;
       this.#captureIdempotencyFingerprint = null;
@@ -340,19 +425,32 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this._processingPaymentId = null;
     }
 
-    if (!capturedSuccessfully || !this.#isConnected) return;
+    if (!captured) return;
     await this._loadPayments();
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloOrders_paymentCaptured", "Payment Captured"),
-        message: localizeTerm(
-          this,
-          "merchelloOrders_paymentCapturedMessage",
-          "%0% captured successfully.",
-          formatCurrency(parsedAmount, payment.currencyCode, payment.currencySymbol),
-        ),
-      },
-    });
+    if (captured.captureStatus === PaymentCaptureStatus.Authorized) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_capturePending", "Capture Pending"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_capturePendingMessage",
+            "The payment provider has accepted the capture and still has to confirm it.",
+          ),
+        },
+      });
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_paymentCaptured", "Payment Captured"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_paymentCapturedMessage",
+            "%0% captured successfully.",
+            formatCurrency(captured.amount, payment.currencyCode, payment.currencySymbol),
+          ),
+        },
+      });
+    }
     this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
       detail: { invoiceId: this.invoiceId },
       bubbles: true,
@@ -384,27 +482,9 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
     if (!this.#isConnected || this._processingPaymentId !== null) return;
 
-    this._processingPaymentId = payment.id;
-    let voidedSuccessfully = false;
-    try {
-      const { error } = await MerchelloApi.voidPayment(payment.id, {
-        reason: "Voided from backoffice",
-        isManualVoid: !payment.canCaptureViaProvider,
-      });
-      if (!this.#isConnected) return;
-
-      if (error) {
-        this.#notificationContext?.peek("danger", {
-          data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
-        });
-        return;
-      }
-      voidedSuccessfully = true;
-    } finally {
-      this._processingPaymentId = null;
-    }
-
-    if (!voidedSuccessfully || !this.#isConnected) return;
+    const failure = await this._sendVoid(payment, !payment.canCaptureViaProvider);
+    if (failure === null) return;
+    if (failure && (!payment.canCaptureViaProvider || !(await this._retryVoidManually(payment, failure)))) return;
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
       data: {
@@ -424,6 +504,48 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
 
+  /** Returns null when the page was closed meanwhile, "" on success, or why it failed. */
+  private async _sendVoid(payment: PaymentDto, isManualVoid: boolean): Promise<string | null> {
+    this._processingPaymentId = payment.id;
+    try {
+      const { error } = await MerchelloApi.voidPayment(payment.id, { reason: "Voided from backoffice", isManualVoid });
+      if (!this.dialogs.isPageOpen) return null;
+      if (!error) return "";
+      this.#notificationContext?.peek("danger", {
+        data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
+      });
+      return error.message;
+    } finally {
+      this._processingPaymentId = null;
+    }
+  }
+
+  /** Staff who have released the money at the payment provider can still close the authorisation here. */
+  private async _retryVoidManually(payment: PaymentDto, failure: string): Promise<boolean> {
+    if (!this.#isConnected) return false;
+    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"),
+        content: `${failure} ${localizeTerm(
+          this,
+          "merchelloOrders_voidManuallyConfirm",
+          "Does your payment provider show that nothing was captured and that the money is released? Then you can mark the authorisation as voided here.",
+        )}`,
+        confirmLabel: localizeTerm(this, "merchelloOrders_voidManuallyConfirmButton", "Mark as Voided"),
+        color: "danger",
+      },
+    });
+    if (!modalContext) return false;
+
+    try {
+      await modalContext.onSubmit();
+    } catch {
+      return false;
+    }
+
+    return this.#isConnected && (await this._sendVoid(payment, true)) === "";
+  }
+
   private _renderPayment(payment: PaymentDto): unknown {
     const isRefund = payment.paymentType === PaymentType.Refund ||
                      payment.paymentType === PaymentType.PartialRefund;
@@ -432,7 +554,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     const isAuthorized = !isDebit && payment.isPaymentSuccessful && payment.captureStatus === PaymentCaptureStatus.Authorized;
     const isVoided = !isDebit && payment.captureStatus === PaymentCaptureStatus.Voided;
     const isFailed = !payment.isPaymentSuccessful && !isVoided;
-    const isBusy = this._processingPaymentId === payment.id;
+    const isProcessing = this._processingPaymentId === payment.id;
+    const isBusy = isProcessing || this.dialogs.isOpen;
     const isCapturingInline = this._capturingPaymentId === payment.id;
     const storeCurrencyCode = this._status?.storeCurrencyCode;
     const storeCurrencySymbol = this._status?.storeCurrencySymbol;
@@ -616,11 +739,44 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </uui-button>
                 `
               : nothing}
-            ${this._canRefund && !isDebit && payment.isPaymentSuccessful && payment.refundableAmount > 0
+            ${this._canWriteOrders &&
+            !isDebit &&
+            (payment.isDisputed || payment.disputeStatus?.toLowerCase() === "resolved_unknown")
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="warning"
+                    label=${localizeTerm(this, "merchelloOrders_resolveDispute", "Resolve Dispute")}
+                    ?disabled=${isBusy}
+                    @click=${() => this._openResolveDisputeModal(payment, false)}
+                  >
+                    ${localizeTerm(this, "merchelloOrders_resolveDispute", "Resolve Dispute")}
+                  </uui-button>
+                `
+              : nothing}
+            ${this._canWriteOrders &&
+            !isDebit &&
+            !payment.isDisputed &&
+            payment.disputeStatus?.toLowerCase() !== "resolved_unknown" &&
+            (payment.chargedBackAmount ?? 0) > 0
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="positive"
+                    label=${localizeTerm(this, "merchelloOrders_markDisputeWonAction", "Mark Dispute Won")}
+                    ?disabled=${isBusy}
+                    @click=${() => this._openResolveDisputeModal(payment, true)}
+                  >
+                    ${localizeTerm(this, "merchelloOrders_markDisputeWonAction", "Mark Dispute Won")}
+                  </uui-button>
+                `
+              : nothing}
+            ${this._canRefund && !isDebit && payment.isPaymentSuccessful && (payment.refundableAmount > 0 || payment.hasUnconfirmedRefund)
               ? html`
                   <uui-button
                     look="secondary"
                     label=${refundLabel}
+                    ?disabled=${this.dialogs.isOpen}
                     @click=${() => this._openRefundModal(payment)}
                   >
                     ${refundLabel}
@@ -661,10 +817,22 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, false)}
                         >
-                          ${isBusy
+                          ${isProcessing
                             ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
                             : localizeTerm(this, "merchelloOrders_captureViaProvider", "Capture via Provider")}
                         </uui-button>
+                        ${this._failedCapturePaymentId === payment.id
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                label=${localizeTerm(this, "merchelloOrders_recordManualCaptureLabel", "Record manual capture")}
+                                ?disabled=${isBusy}
+                                @click=${() => this._confirmCapture(payment, true)}
+                              >
+                                ${localizeTerm(this, "merchelloOrders_markCaptured", "Mark Captured")}
+                              </uui-button>
+                            `
+                          : nothing}
                       `
                     : html`
                         <uui-button
@@ -674,11 +842,25 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, true)}
                         >
-                          ${isBusy
+                          ${isProcessing
                             ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
                             : localizeTerm(this, "merchelloOrders_markCaptured", "Mark Captured")}
                         </uui-button>
                       `}
+                </div>
+                <div class="payment-description">
+                  ${this._failedCapturePaymentId === payment.id
+                    ? localizeTerm(
+                        this,
+                        "merchelloOrders_captureFailedHint",
+                        "If your payment provider shows that the money was captured, enter that amount and choose Mark Captured.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloOrders_captureAmountHint",
+                        "This order owes %0%. What you do not capture is released to the customer, now or when the authorisation expires.",
+                        formatCurrency(this._status?.balanceDue ?? 0, this._status?.currencyCode, this._status?.currencySymbol),
+                      )}
                 </div>
                 ${!payment.canCaptureViaProvider && payment.cannotCaptureViaProviderReason
                   ? html`<div class="payment-description">${payment.cannotCaptureViaProviderReason}</div>`
@@ -765,16 +947,13 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </span>`
                 : nothing}
             </div>
-            ${this._canWriteOrders &&
-              status?.balanceStatusCssClass === 'underpaid' &&
-              !status.isCancelled &&
-              status.status !== InvoicePaymentStatus.ChargedBack &&
-              status.status !== InvoicePaymentStatus.Refunded
+            ${this._canWriteOrders && status?.canRecordPayment
               ? html`
                 <uui-button
                   look="primary"
                   color="positive"
                   label=${recordPaymentLabel}
+                  ?disabled=${this.dialogs.isOpen}
                   @click=${this._openManualPaymentModal}
                 >
                     <uui-icon name="icon-add"></uui-icon>
@@ -845,6 +1024,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                             color="warning"
                             compact
                             label=${issueRefundLabel}
+                            ?disabled=${this.dialogs.isOpen}
                             @click=${() => this._openRefundModal(refundablePayment)}
                           >
                             ${issueRefundLabel}
@@ -863,6 +1043,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   status.currencyCode &&
                   status.currencyCode.toUpperCase() !== status.storeCurrencyCode.toUpperCase()
                 );
+                const isBalanceDue = status.balanceStatusCssClass === 'underpaid';
                 return html`
                 <div class="status-details">
                   <div class="status-row">
@@ -952,11 +1133,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                                 : localizeTerm(this, "merchelloOrders_statusBalanceDue", "Balance Due")}
                             </span>
                             <span class="status-amount-stack">
-                              <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
-                                ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                              <span class="${isBalanceDue ? 'negative' : ''}">
+                                ${formatCurrency(isBalanceDue ? status.balanceDue : 0, status.currencyCode, status.currencySymbol)}
                               </span>
                               ${isMultiCurrency && status.balanceDueInStoreCurrency != null
-                                ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.balanceDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                                ? html`<small class="status-store-equivalent">≈ ${formatCurrency(isBalanceDue ? status.balanceDueInStoreCurrency : 0, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
                                 : nothing}
                             </span>
                           </div>

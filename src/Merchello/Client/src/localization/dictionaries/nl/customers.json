@@ -171,6 +171,8 @@
     "openOrdersWarning": "Facturen: %0%. Het opschonen van verzendgegevens vóór afronding van de fulfilment kan levering verhinderen.",
     "acknowledgeOpenOrdersLabel": "Openstaande bestellingen bevestigen en doorgaan met wissen",
     "acknowledgeOpenOrdersText": "Ik begrijp dat er openstaande bestellingen lopen en geef uitdrukkelijk toestemming om persoonsgegevens nu te wissen",
+    "unansweredPaymentsWarning": "Facturen: %0%. De betaalprovider heeft niet gemeld wat er met een betaling, incasso of terugbetaling is gebeurd. Handel dat eerst af: na het wissen kun je niet meer zien van wie die was.",
+    "acknowledgeUnansweredPayments": "Ik begrijp het en geef toestemming om de persoonsgegevens nu te wissen",
     "deleteLinkedMemberLabel": "Gekoppeld Umbraco-lidaccount ook definitief verwijderen",
     "deleteLinkedMemberText": "Gekoppeld Umbraco-lidaccount ook definitief verwijderen (%0%)",
     "deleteLinkedMemberHint": "Laat uitgevinkt als het Umbraco-lid wordt gedeeld met andere onderdelen van de website buiten e-commerce. De MemberKey-koppeling van de klant wordt altijd gewist.",

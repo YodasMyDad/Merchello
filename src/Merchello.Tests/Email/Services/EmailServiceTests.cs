@@ -54,6 +54,7 @@ public class EmailServiceTests
         _attachmentStorageServiceMock = new Mock<IEmailAttachmentStorageService>();
         _templateRendererMock = new Mock<IEmailTemplateRenderer>();
         _emailSenderMock = new Mock<IEmailSender>();
+        _emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         _sampleNotificationFactoryMock = new Mock<ISampleNotificationFactory>();
 
         // Default token resolver behavior (resolves {{customer.email}} to a valid address by default)
@@ -184,7 +185,7 @@ public class EmailServiceTests
 
         delivery.Status.ShouldBe(OutboundDeliveryStatus.Pending);
         delivery.ExtendedData.ShouldContainKey("replyTo");
-        delivery.ExtendedData["replyTo"]?.ToString().ShouldBe("support@store.com");
+        delivery.ExtendedData["replyTo"].ShouldNotBeNull().ToString().ShouldBe("support@store.com");
     }
 
     [Fact]
@@ -306,6 +307,7 @@ public class EmailServiceTests
     [Fact]
     public void GetSmtpStatus_WhenUnconfigured_ReportsNotConfigured()
     {
+        _emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(false);
         var status = _service.GetSmtpStatus();
         status.IsConfigured.ShouldBeFalse();
     }
@@ -399,6 +401,131 @@ public class EmailServiceTests
     }
 
     [Fact]
+    public async Task QueueAndDeliver_EmptyPlainTextBodyWithCsvAttachment_SendsPlainTextMessageWithoutThrowing()
+    {
+        var csvBytes = System.Text.Encoding.UTF8.GetBytes("\"SKU\",\"Qty\"\r\n\"BELT-1\",\"2\"\r\n");
+        _attachmentStorageServiceMock
+            .Setup(x => x.SaveAttachmentAsync(It.IsAny<Guid>(), It.IsAny<EmailAttachmentResult>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, EmailAttachmentResult r, CancellationToken _) => new StoredAttachmentReference
+            {
+                StoragePath = $"{id}/{r.FileName}",
+                FileName = r.FileName,
+                ContentType = r.ContentType,
+                FileSizeBytes = r.Content.Length,
+                CreatedUtc = DateTime.UtcNow
+            });
+        _attachmentStorageServiceMock
+            .Setup(x => x.LoadAttachmentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(csvBytes);
+
+        EmailMessage? capturedMessage = null;
+        string? capturedAttachmentName = null;
+        _emailSenderMock
+            .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
+            .Callback<EmailMessage, string, bool, TimeSpan?>((msg, _, _, _) =>
+            {
+                capturedMessage = msg;
+                capturedAttachmentName = msg.Attachments?.SingleOrDefault()?.FileName;
+            })
+            .Returns(Task.CompletedTask);
+
+        var config = CreateEmailConfig();
+        var notification = new TestOrderNotification { OrderNumber = "ORD-555" };
+
+        var delivery = await _service.QueueDeliveryAsync(
+            config,
+            notification,
+            new QueueEmailDeliveryOptions
+            {
+                EntityId = Guid.NewGuid(),
+                EntityType = "Order",
+                UseEmptyPlainTextBody = true,
+                FailOnAttachmentError = true,
+                AdditionalAttachments =
+                [
+                    new EmailAttachmentResult
+                    {
+                        Content = csvBytes,
+                        FileName = "Belts_ORD-555.csv",
+                        ContentType = "text/csv"
+                    }
+                ]
+            });
+
+        delivery.Status.ShouldBe(OutboundDeliveryStatus.Pending);
+        delivery.EmailBody.ShouldBe(string.Empty);
+        _templateRendererMock.Verify(
+            x => x.RenderAsync(It.IsAny<string>(), It.IsAny<object>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        var delivered = await _service.DeliverAsync(delivery.Id);
+
+        delivered.ShouldBeTrue();
+        capturedMessage.ShouldNotBeNull();
+        capturedMessage!.IsBodyHtml.ShouldBeFalse();
+        capturedMessage.Body.ShouldBe(" ");
+        capturedAttachmentName.ShouldBe("Belts_ORD-555.csv");
+    }
+
+    [Fact]
+    public async Task QueueDelivery_FailOnAttachmentError_WhenStorageThrows_MarksDeliveryFailedAndCleansUp()
+    {
+        _attachmentStorageServiceMock
+            .Setup(x => x.SaveAttachmentAsync(It.IsAny<Guid>(), It.IsAny<EmailAttachmentResult>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Storage unavailable"));
+
+        var config = CreateEmailConfig();
+        var notification = new TestOrderNotification { OrderNumber = "ORD-556" };
+
+        var delivery = await _service.QueueDeliveryAsync(
+            config,
+            notification,
+            new QueueEmailDeliveryOptions
+            {
+                UseEmptyPlainTextBody = true,
+                FailOnAttachmentError = true,
+                AdditionalAttachments =
+                [
+                    new EmailAttachmentResult
+                    {
+                        Content = "a,b\n1,2"u8.ToArray(),
+                        FileName = "order.csv",
+                        ContentType = "text/csv"
+                    }
+                ]
+            });
+
+        delivery.Status.ShouldBe(OutboundDeliveryStatus.Failed);
+        delivery.ErrorMessage.ShouldNotBeNull();
+        delivery.ErrorMessage.ShouldContain("Storage unavailable");
+        _attachmentStorageServiceMock.Verify(
+            x => x.DeleteDeliveryAttachments(delivery.Id),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task RetryDelivery_WithAllowEmptyBody_RetriesAndSendsCleanly()
+    {
+        var delivery = CreatePendingDelivery();
+        delivery.Status = OutboundDeliveryStatus.Failed;
+        delivery.EmailBody = string.Empty;
+        delivery.ExtendedData["allowEmptyBody"] = true;
+        delivery.ExtendedData["isPlainText"] = true;
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        _emailSenderMock
+            .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
+            .Returns(Task.CompletedTask);
+
+        var retry = await _service.RetryDeliveryAsync(delivery.Id);
+
+        retry.Success.ShouldBeTrue();
+        retry.ResultObject.ShouldNotBeNull();
+        retry.ResultObject!.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+    }
+
+    [Fact]
     public async Task Deliver_MissingBody_FailsImmediately()
     {
         var delivery = CreatePendingDelivery();
@@ -409,6 +536,40 @@ public class EmailServiceTests
         var result = await _service.DeliverAsync(delivery.Id);
 
         result.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Deliver_WithRequireAttachments_WhenAttachmentMissing_DoesNotSendEmail()
+    {
+        var delivery = CreatePendingDelivery();
+        delivery.EmailBody = string.Empty;
+        delivery.ExtendedData["allowEmptyBody"] = true;
+        delivery.ExtendedData["isPlainText"] = true;
+        delivery.ExtendedData["requireAttachments"] = true;
+        delivery.ExtendedData["attachments"] = System.Text.Json.JsonSerializer.Serialize(new List<StoredAttachmentReference>
+        {
+            new()
+            {
+                StoragePath = $"{delivery.Id}/Belts_ORD-1.csv",
+                FileName = "Belts_ORD-1.csv",
+                ContentType = "text/csv",
+                FileSizeBytes = 10,
+                CreatedUtc = DateTime.UtcNow
+            }
+        });
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        _attachmentStorageServiceMock
+            .Setup(x => x.LoadAttachmentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((byte[]?)null);
+
+        var sent = await _service.DeliverAsync(delivery.Id);
+
+        sent.ShouldBeFalse();
+        _emailSenderMock.Verify(
+            x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<TimeSpan?>()),
+            Times.Never);
     }
 
     #endregion

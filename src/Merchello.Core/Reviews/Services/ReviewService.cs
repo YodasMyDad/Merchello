@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -39,7 +40,8 @@ public class ReviewService(
     IMediaUrlResolver mediaUrlResolver,
     ILogger<ReviewService> logger,
     IStoreContext? storeContext = null,
-    IPaymentService? paymentService = null) : IReviewService
+    IPaymentService? paymentService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : IReviewService
 {
     private static readonly TimeSpan NativeReadCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly SemaphoreSlim[] InvitationSubmitLocks =
@@ -364,8 +366,15 @@ public class ReviewService(
             }
         }
 
+        // An account whose address is not confirmed must not learn here what somebody else bought with it
+        List<Guid> hiddenInvoiceIds = !hasInvitationToken && orderVisibilityService != null && parameters.AuthenticatedCustomerId is { } accountCustomerId
+            ? [.. await orderVisibilityService.GetHiddenInvoiceIdsAsync(accountCustomerId, cancellationToken)]
+            : [];
+
         ProductReview? createdReview = null;
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isDefaultStore = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
+        var defaultStoreId = isDefaultStore ? storeContext?.GetStampStoreId() : null;
+        var targetStoreId = storeContext?.GetStampStoreId();
         var invitationTokenHash = hasInvitationToken
             ? ReviewFactory.ComputeTokenHash(parameters.InvitationToken!)
             : null;
@@ -446,8 +455,7 @@ public class ReviewService(
                 // 1. Check signed invitation token
                 if (hasInvitationToken && invitationTokenHash != null)
                 {
-                    var invitation = await db.ReviewInvitations
-                        .FirstOrDefaultAsync(i => i.TokenHash == invitationTokenHash, cancellationToken);
+                    var invitation = await FindInvitationForUpdateAsync(db, invitationTokenHash, cancellationToken);
 
                     if (invitation == null)
                     {
@@ -520,7 +528,7 @@ public class ReviewService(
                         invitation.CompletedAtUtc = nowUtc;
                     }
 
-                    if (!targetStoreId.HasValue && invitation.StoreId.HasValue)
+                    if (isDefaultStore && invitation.StoreId.HasValue)
                     {
                         targetStoreId = invitation.StoreId;
                     }
@@ -533,14 +541,7 @@ public class ReviewService(
                     // or fully refunded / charged-back orders).
                     var authenticatedCustomerId = matchedCustomerId.Value;
 
-                    var alreadyReviewed = await db.ProductReviews
-                        .AsNoTracking()
-                        .AnyAsync(
-                            r => r.StoreId == targetStoreId &&
-                                 r.ProductRootId == parameters.ProductRootId &&
-                                 r.CustomerId == authenticatedCustomerId,
-                            cancellationToken);
-                    if (alreadyReviewed)
+                    if (await HasReviewedAsync(db, authenticatedCustomerId))
                     {
                         return "You have already submitted a review for this product.";
                     }
@@ -560,6 +561,7 @@ public class ReviewService(
                             .Where(i => !i.IsDeleted &&
                                         !i.IsCancelled &&
                                         i.CustomerId == authenticatedCustomerId &&
+                                        !hiddenInvoiceIds.Contains(i.Id) &&
                                         (!string.IsNullOrWhiteSpace(i.PurchaseOrder) ||
                                          i.Payments!.Any(p => p.PaymentSuccess &&
                                                               p.PaymentType == PaymentType.Payment &&
@@ -601,14 +603,7 @@ public class ReviewService(
 
                 if (matchedCustomerId.HasValue && hasInvitationToken)
                 {
-                    var alreadyReviewedByCustomer = await db.ProductReviews
-                        .AsNoTracking()
-                        .AnyAsync(
-                            r => r.StoreId == targetStoreId &&
-                                 r.ProductRootId == parameters.ProductRootId &&
-                                 r.CustomerId == matchedCustomerId.Value,
-                            cancellationToken);
-                    if (alreadyReviewedByCustomer)
+                    if (await HasReviewedAsync(db, matchedCustomerId.Value))
                     {
                         return "You have already submitted a review for this product.";
                     }
@@ -686,6 +681,16 @@ public class ReviewService(
 
         result.ResultObject = MapToPublicDto(createdReview);
         return result;
+
+        // Older reviews of the default store have no store
+        Task<bool> HasReviewedAsync(MerchelloDbContext db, Guid customerId) =>
+            db.ProductReviews
+                .AsNoTracking()
+                .AnyAsync(
+                    r => (r.StoreId == targetStoreId || (r.StoreId == null && targetStoreId == defaultStoreId)) &&
+                         r.ProductRootId == parameters.ProductRootId &&
+                         r.CustomerId == customerId,
+                    cancellationToken);
     }
 
     public async Task<CrudResult<ReviewVoteResultDto>> VoteHelpfulAsync(
@@ -792,7 +797,7 @@ public class ReviewService(
         {
             var invitation = await db.ReviewInvitations
                 .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
+                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash || i.ReminderTokenHash == tokenHash, cancellationToken);
 
             if (invitation == null)
             {
@@ -844,8 +849,7 @@ public class ReviewService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
-            var invitation = await db.ReviewInvitations
-                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
+            var invitation = await FindInvitationForUpdateAsync(db, tokenHash, cancellationToken);
 
             if (invitation == null)
             {
@@ -859,6 +863,29 @@ public class ReviewService(
         scope.Complete();
 
         return updated;
+    }
+
+    /// <summary>
+    /// Finds an invitation by the link of its first e-mail or of its reminder. The two links lead to one row,
+    /// so the row is locked before it is read.
+    /// </summary>
+    private static async Task<ReviewInvitation?> FindInvitationForUpdateAsync(
+        MerchelloDbContext db,
+        string tokenHash,
+        CancellationToken ct)
+    {
+        var id = await db.ReviewInvitations
+            .AsNoTracking()
+            .Where(i => i.TokenHash == tokenHash || i.ReminderTokenHash == tokenHash)
+            .Select(i => (Guid?)i.Id)
+            .FirstOrDefaultAsync(ct);
+        if (id == null)
+        {
+            return null;
+        }
+
+        await SqlServerRowLock.AcquireAsync<ReviewInvitation>(db, id.Value, ct);
+        return await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == id, ct);
     }
 
     public async Task<ReviewAdminPageDto> QueryReviewsAsync(
@@ -906,9 +933,10 @@ public class ReviewService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLower();
+                var searchEmail = parameters.CanSearchCustomerEmail;
                 query = query.Where(r =>
                     r.AuthorName.ToLower().Contains(term) ||
-                    (r.AuthorEmail != null && r.AuthorEmail.ToLower().Contains(term)) ||
+                    (searchEmail && r.AuthorEmail != null && r.AuthorEmail.ToLower().Contains(term)) ||
                     (r.Title != null && r.Title.ToLower().Contains(term)) ||
                     r.Body.ToLower().Contains(term) ||
                     (r.ProductRoot != null && r.ProductRoot.RootName != null && r.ProductRoot.RootName.ToLower().Contains(term)));
@@ -1521,7 +1549,7 @@ public class ReviewService(
             : net > 0m && (reversed == 0m ? net >= invoice.Total : net < paid);
     }
 
-    private static bool IsCustomerReviewUniqueConstraintViolation(DbUpdateException ex)
+    internal static bool IsCustomerReviewUniqueConstraintViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
         return message.Contains("IX_merchelloProductReviews_ProductRootId_CustomerId_Global", StringComparison.OrdinalIgnoreCase) ||

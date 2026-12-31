@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Payments.Services.Interfaces;
@@ -82,6 +83,18 @@ public interface IPaymentService
     Task<Payment?> GetPaymentAsync(
         Guid paymentId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Get the refund of a payment that was made with an idempotency key.
+    /// </summary>
+    /// <param name="paymentId">The original payment ID.</param>
+    /// <param name="idempotencyKey">The key that was sent with the refund.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The refund, or null if no refund of this payment has the key.</returns>
+    Task<Payment?> GetRefundByIdempotencyKeyAsync(
+        Guid paymentId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
 
     /// <summary>
     /// Get a payment by transaction ID.
@@ -167,11 +180,33 @@ public interface IPaymentService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reconcile an inbound webhook reporting that a previously recorded refund failed, so the refund no longer
+    /// counts against the invoice and can be reissued.
+    /// </summary>
+    Task<CrudResult<Payment?>> RecordWebhookRefundFailureAsync(
+        RecordWebhookRefundFailureParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<Payment?>());
+
+    /// <summary>
     /// Reconcile an inbound dispute/chargeback opened or resolved webhook from a payment provider.
     /// </summary>
     Task<CrudResult<Payment?>> RecordPaymentDisputeAsync(
         RecordPaymentDisputeParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Manually resolves an open payment dispute (won or lost) or reverses a lost chargeback (won on appeal)
+    /// from the Backoffice when a payment provider does not emit a closing webhook (e.g., Quickpay or WorldPay).
+    /// </summary>
+    Task<CrudResult<Payment?>> ResolvePaymentDisputeManuallyAsync(
+        ResolvePaymentDisputeParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<Payment?>();
+        result.AddErrorMessage("Manual dispute resolution is not supported by this payment service implementation.");
+        return Task.FromResult(result);
+    }
 
     /// <summary>
     /// Reconcile an inbound payment failure or cancellation webhook from a payment provider.
@@ -189,6 +224,75 @@ public interface IPaymentService
         string providerAlias,
         string? transactionId,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Records that a payment attempt ended without a verdict from the gateway, so the shopper may have been charged.
+    /// Defers unpaid-invoice expiration like <see cref="MarkInvoicePendingPaymentAsync"/> and leaves a staff note.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePendingPaymentAsync(invoiceId, providerAlias, transactionId: null, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="MarkInvoicePaymentUnconfirmedAsync(Guid, string, CancellationToken)"/>, but does nothing when the
+    /// gateway reported this attempt as failed while it was running.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="MarkInvoicePaymentUnconfirmedAsync(Guid, string, DateTime, CancellationToken)"/>, and tells staff
+    /// which reference to look up. News from the gateway about another reference then leaves this payment in flight.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        string? gatewayReference,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, attemptStartedUtc, cancellationToken);
+
+    /// <summary>
+    /// The open invoice of a basket on which the attempt with this idempotency key ended without a clear answer, or null.
+    /// </summary>
+    Task<Guid?> FindUnclearAttemptInvoiceAsync(
+        Guid basketId,
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// The invoice that has taken over a payment from the invoice the gateway names, because checkout replaced that
+    /// invoice and the shopper then retried the same payment. Null when the gateway names the right one.
+    /// </summary>
+    Task<Guid?> FindCurrentInvoiceAsync(
+        Guid gatewayInvoiceId,
+        string gatewayReference,
+        CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// The payment that was recorded with this <see cref="RecordPaymentParameters.GatewayReference"/>, or null. Give the
+    /// invoice when it is known.
+    /// </summary>
+    Task<Payment?> FindPaymentByGatewayReferenceAsync(
+        string providerAlias,
+        string gatewayReference,
+        Guid? invoiceId = null,
+        CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
+
+    /// <summary>
+    /// Saves the charge an earlier attempt with this idempotency key took but could not save, for example because the
+    /// database was down. Call it before anything that can refuse a retry: the invoice may have been cancelled since.
+    /// </summary>
+    /// <returns>The result of saving it, or null when there is no such charge.</returns>
+    Task<CrudResult<Payment>?> RecordUnrecordedChargeAsync(
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<CrudResult<Payment>?>(null);
 
     /// <summary>
     /// Calculates the full <see cref="PaymentStatusDetails"/> (including <c>TotalAuthorized</c>

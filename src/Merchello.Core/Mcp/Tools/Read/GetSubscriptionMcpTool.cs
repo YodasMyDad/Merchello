@@ -33,11 +33,13 @@ public class GetSubscriptionMcpTool(ISubscriptionService subscriptionService) : 
             return McpToolResult.Error("not_found", $"Subscription '{subscriptionId}' was not found.");
         }
 
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         return McpToolResult.Ok(new
         {
             detail.Id,
             detail.CustomerId,
-            detail.CustomerName,
+            customerName = canReadCustomers ? detail.CustomerName : null,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             maskedEmail = SearchCustomersMcpTool.MaskEmail(detail.CustomerEmail),
             detail.ProductId,
             detail.ProductName,

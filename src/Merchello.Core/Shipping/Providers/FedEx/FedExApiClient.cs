@@ -178,6 +178,7 @@ public class FedExApiClient : IDisposable
                 var errorResponse = JsonSerializer.Deserialize<FedExRateResponse>(content, JsonOptions);
                 if (errorResponse?.Errors?.Count > 0)
                 {
+                    errorResponse.Outage = CarrierFailure.ReadOutage(statusCode);
                     return errorResponse;
                 }
             }
@@ -193,6 +194,7 @@ public class FedExApiClient : IDisposable
 
         return new FedExRateResponse
         {
+            Outage = CarrierFailure.ReadOutage(statusCode),
             Errors =
             [
                 new FedExError
@@ -282,13 +284,13 @@ public class FedExApiClient : IDisposable
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException(
-                $"FedEx authentication failed: {response.StatusCode} - {content}");
+                $"FedEx authentication failed: {response.StatusCode} - {content}", inner: null, response.StatusCode);
         }
 
         var authResponse = JsonSerializer.Deserialize<FedExAuthResponse>(content, JsonOptions);
         if (string.IsNullOrWhiteSpace(authResponse?.AccessToken))
         {
-            throw new HttpRequestException("FedEx authentication failed: No access token received");
+            throw new HttpRequestException("FedEx authentication failed: No access token received", inner: null, response.StatusCode);
         }
 
         var expiresInSeconds = Math.Max(0, authResponse.ExpiresIn);
@@ -344,7 +346,7 @@ public class FedExApiClient : IDisposable
             var weightUnits = packages.FirstOrDefault()?.Weight?.Units ?? "KG";
             var totalWeight = Math.Max(0.1m, packages.Sum(p => p.Weight?.Value ?? 0m));
             var customsAmount = Math.Max(1m, Math.Round(declaredValue, 2, MidpointRounding.AwayFromZero));
-            var customsCurrency = normalizedCurrency ?? "USD";
+            var customsCurrency = FedExCurrencyCodes.ToFedEx(normalizedCurrency ?? "USD");
 
             customsDetail = new FedExCustomsClearanceDetail
             {

@@ -269,7 +269,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
               ${localizeTerm(
                 this,
                 "merchelloImportExport_studioSubtitle",
-                "Move products, inventory, customers, and complete historical orders from Shopify or any CSV source with pre-flight encoding & data hygiene checks, inline repair, dry-run diff previews, and one-click rollback.",
+                "Move products, inventory, customers, and complete historical orders from Shopify or any CSV source with pre-flight encoding & data hygiene checks, inline repair, and dry-run diff previews.",
               )}
             </p>
           </div>

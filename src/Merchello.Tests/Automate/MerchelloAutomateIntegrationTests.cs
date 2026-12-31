@@ -249,7 +249,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
                 Name = "Win-Back 15%",
                 CodePrefix = "WIN-",
                 ValueType = "Percentage",
-                Value = 15m,
+                Value = "15",
                 ExpiresInHours = 48,
                 MinimumPurchaseAmount = 50m,
                 CustomerId = customer.Id.ToString(),
@@ -294,7 +294,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
                 ProductId = product.Id.ToString(),
                 WarehouseId = warehouse.Id.ToString(),
                 Mode = "AdjustDelta",
-                Quantity = -5,
+                Quantity = "-5",
                 Reason = "Damaged stock write-off"
             })
             .ExecuteAsync();
@@ -482,7 +482,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
             .WithSettings(new ProcessRefundActionSettings
             {
                 PaymentId = payment.Id.ToString(),
-                Amount = 100m,
+                Amount = "100",
                 Reason = "Over cap test",
                 IsManualRefund = true
             })
@@ -499,7 +499,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
             .WithSettings(new ProcessRefundActionSettings
             {
                 PaymentId = payment.Id.ToString(),
-                Amount = 25m,
+                Amount = "25",
                 Reason = "Partial courtesy refund",
                 IsManualRefund = true
             })
@@ -520,7 +520,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
             .WithSettings(new ProcessRefundActionSettings
             {
                 PaymentId = payment.Id.ToString(),
-                Amount = 30m,
+                Amount = "30",
                 Reason = "Second split refund",
                 IsManualRefund = true
             })
@@ -537,6 +537,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
         var warehouse = dataBuilder.CreateWarehouse("North Hub");
         var root = dataBuilder.CreateProductRoot("Low Stock Widget");
         var product = dataBuilder.CreateProduct("Low Stock Widget - S", root, price: 30m);
+        dataBuilder.AddWarehouseToProductRoot(root, warehouse);
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: 2, trackStock: true, reservedStock: 0, reorderPoint: 5);
 
         var invoice = dataBuilder.CreateInvoiceWithOrders(orderCount: 1, lineItemsPerOrder: 1, itemPrice: 100m);

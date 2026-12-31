@@ -175,7 +175,8 @@ public class ShipmondoApiClient : IDisposable
                 {
                     return new ShipmondoQuoteListResult
                     {
-                        Errors = messages
+                        Errors = messages,
+                        Outage = CarrierFailure.ReadOutage(statusCode)
                     };
                 }
             }
@@ -191,7 +192,8 @@ public class ShipmondoApiClient : IDisposable
 
         return new ShipmondoQuoteListResult
         {
-            Errors = [fallbackMessage]
+            Errors = [fallbackMessage],
+            Outage = CarrierFailure.ReadOutage(statusCode)
         };
     }
 

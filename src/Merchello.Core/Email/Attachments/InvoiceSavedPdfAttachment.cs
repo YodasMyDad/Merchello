@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -110,21 +111,23 @@ public class InvoiceSavedPdfAttachment(
                         ? currencyService.GetCurrency(currencyCode).Symbol
                         : store.CurrencySymbol ?? "$");
 
+                var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+                var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
                 if (invoice.Orders != null)
                 {
                     foreach (var order in invoice.Orders)
                     {
                         if (order.LineItems == null) continue;
 
-                        foreach (var item in order.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
+                        foreach (var item in order.LineItems.Where(li => li.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee)))
                         {
                             rows.Add(
                             [
                                 item.Name ?? "Unknown Item",
                                 item.Sku ?? "",
                                 item.Quantity.ToString(CultureInfo.InvariantCulture),
-                                FormatCurrency(item.Amount, currencySymbol, currencyCode),
-                                FormatCurrency(item.Amount * item.Quantity, currencySymbol, currencyCode)
+                                FormatCurrency(prices.UnitPrice(item), currencySymbol, currencyCode),
+                                FormatCurrency(prices.LineTotal(item), currencySymbol, currencyCode)
                             ]);
                         }
                     }
@@ -137,10 +140,10 @@ public class InvoiceSavedPdfAttachment(
                 var totalsX = page.Width.Point - pdfService.Margins.Right - 150;
 
                 pdfService.DrawText(graphics, "Subtotal:", totalsX, yPosition);
-                pdfService.DrawText(graphics, FormatCurrency(invoice.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                pdfService.DrawText(graphics, FormatCurrency(prices.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
                 yPosition += 18;
 
-                var totalShippingCost = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+                var totalShippingCost = charges.Shipping;
                 if (totalShippingCost > 0)
                 {
                     pdfService.DrawText(graphics, "Shipping:", totalsX, yPosition);
@@ -148,17 +151,31 @@ public class InvoiceSavedPdfAttachment(
                     yPosition += 18;
                 }
 
-                if (invoice.Discount > 0)
+                if (prices.Discount > 0)
                 {
                     pdfService.DrawText(graphics, "Discount:", totalsX, yPosition);
-                    pdfService.DrawText(graphics, $"-{FormatCurrency(invoice.Discount, currencySymbol, currencyCode)}", totalsX + 80, yPosition);
+                    pdfService.DrawText(graphics, $"-{FormatCurrency(prices.Discount, currencySymbol, currencyCode)}", totalsX + 80, yPosition);
+                    yPosition += 18;
+                }
+
+                if (charges.PaymentFee > 0)
+                {
+                    pdfService.DrawText(graphics, "Payment Fee:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(charges.PaymentFee, currencySymbol, currencyCode), totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 
                 if (invoice.Tax > 0)
                 {
-                    pdfService.DrawText(graphics, "Tax:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, invoice.PricesIncludeTax ? "Tax (included):" : "Tax:", totalsX, yPosition);
                     pdfService.DrawText(graphics, FormatCurrency(invoice.Tax, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                    yPosition += 18;
+                }
+
+                if (charges.AdjustmentsAfterTax != 0m)
+                {
+                    pdfService.DrawText(graphics, "Adjustments:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(charges.AdjustmentsAfterTax, currencySymbol, currencyCode), totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 
@@ -199,7 +216,7 @@ public class InvoiceSavedPdfAttachment(
         {
             logger.LogError(ex, "Failed to generate PDF invoice attachment for invoice {InvoiceId}",
                 model.Notification.Invoice.Id);
-            return Task.FromResult<EmailAttachmentResult?>(null);
+            throw; // The delivery then says which attachment is missing
         }
     }
 

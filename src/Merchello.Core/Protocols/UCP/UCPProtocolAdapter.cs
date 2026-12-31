@@ -5,8 +5,10 @@ using System.Text.Json.Serialization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
@@ -16,8 +18,10 @@ using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.BuiltIn;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Protocols.Authentication;
@@ -25,10 +29,12 @@ using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
 using Merchello.Core.Protocols.Payments.Interfaces;
+using Merchello.Core.Protocols.Services;
 using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Core.Protocols.UCP.Models;
+using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -43,7 +49,9 @@ using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -56,8 +64,8 @@ namespace Merchello.Core.Protocols.UCP;
 /// </summary>
 public class UCPProtocolAdapter : ICommerceProtocolAdapter
 {
-    private const string UcpProtocolMetadataKey = "UcpProtocol";
-    private const string UcpAgentIdMetadataKey = "UcpAgentId";
+    private const string UcpProtocolMetadataKey = AgentBasket.LineProtocolKey;
+    private const string UcpAgentIdMetadataKey = AgentBasket.LineAgentKey;
 
     private static readonly JsonSerializerOptions UcpJsonOptions = new()
     {
@@ -93,8 +101,19 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly IMerchelloMultiStoreService? _multiStoreService;
     private readonly IRateLimiter? _rateLimiter;
     private readonly ISellingPlanService? _sellingPlanService;
+    private readonly IDataProtectionProvider? _dataProtection;
 
     private const int MaxDiscountCodesPerRequest = 10;
+
+    /// <summary>Each line reads the database, and every agent may send requests.</summary>
+    private const int MaxLineItemsPerRequest = 50;
+
+    /// <summary>For each part of a request that is stored as it was sent.</summary>
+    private const int MaxFreeDataLength = 8 * 1024;
+    private const int MaxShownSaves = 10;
+
+    /// <summary>As long as a session lives. Each response has a new link.</summary>
+    private static readonly TimeSpan ContinueUrlLifetime = TimeSpan.FromHours(6);
     private const int MaxUcpDiscountAttemptsPerMinute = 20;
     private static readonly TimeSpan UcpDiscountRateLimitWindow = TimeSpan.FromMinutes(1);
     private static readonly SemaphoreSlim[] CompletionSessionLocks =
@@ -127,7 +146,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         IStoreContext? storeContext = null,
         IMerchelloMultiStoreService? multiStoreService = null,
         IRateLimiter? rateLimiter = null,
-        ISellingPlanService? sellingPlanService = null)
+        ISellingPlanService? sellingPlanService = null,
+        IDataProtectionProvider? dataProtection = null)
     {
         _checkoutService = checkoutService;
         _checkoutSessionService = checkoutSessionService;
@@ -153,6 +173,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _multiStoreService = multiStoreService;
         _rateLimiter = rateLimiter;
         _sellingPlanService = sellingPlanService;
+        _dataProtection = dataProtection;
     }
 
     public CommerceProtocolAdapterMetadata Metadata
@@ -166,7 +187,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 Version: effectiveUcp.Version,
                 Icon: "icon-globe",
                 Description: "UCP v2026-08-25 standard for AI agent commerce interoperability",
-                SupportsIdentityLinking: effectiveUcp.Capabilities.IdentityLinking,
+                SupportsIdentityLinking: false,
                 SupportsOrderWebhooks: effectiveUcp.Capabilities.Order,
                 SetupInstructions: "Configure UCP settings in Backoffice under Merchello > Settings > UCP.");
         }
@@ -174,19 +195,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private MerchelloStoreRuntimeSettings? GetRuntimeSettingsSafeSync()
     {
-        if (_storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return _storeSettingsService.TryGetCachedRuntimeSettings();
-        }
-        catch
-        {
-            return null;
-        }
+        return _storeSettingsService?.GetCachedOrReadRuntimeSettings();
     }
 
     public bool IsEnabled => true;
@@ -325,6 +334,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid checkout session creation payload.");
         }
 
+        if (RefuseTooLarge(
+                createRequest.LineItems,
+                ("buyer", createRequest.Buyer),
+                ("context", createRequest.Context),
+                ("signals", createRequest.Signals),
+                ("attribution", createRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var creatingNotification = new ProtocolSessionCreatingNotification(createRequest, ProtocolAliases.Ucp, agentIdentity);
         if (await _notificationPublisher.PublishCancelableAsync(creatingNotification, ct))
         {
@@ -346,7 +365,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = _checkoutService.CreateBasket(
                 currency,
                 _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
-            StampUcpCheckoutChannel(basket);
+            AgentBasket.SetAgentBasket(basket);
 
             // Persist initial durable ProtocolSession immediately so CheckoutSessionService binds cleanly
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
@@ -363,7 +382,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                               negotiatedCaps.ContainsKey(UcpExtensionNames.Ap2Mandates),
                 ContextJson = SerializeOptional(createRequest.Context),
                 SignalsJson = SerializeOptional(createRequest.Signals),
-                AttributionJson = createRequest.Attribution.HasValue ? createRequest.Attribution.Value.GetRawText() : null
+                AttributionJson = createRequest.Attribution.HasValue ? createRequest.Attribution.Value.GetRawText() : null,
+                SourceMetadata = await BuildSourceMetadataAsync(agentIdentity, effectiveUcp, ct)
             };
 
             var protocolSession = new ProtocolSession
@@ -431,6 +451,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     ct);
             }
 
+            basket = await AutoSelectSingleOptionGroupsAsync(basket, ct);
+
             // 4. Apply promotional discounts / refresh automatic discounts
             if (effectiveUcp.Extensions.Discount)
             {
@@ -447,25 +469,17 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 }
                 else if (_checkoutDiscountService != null)
                 {
-                    var refreshed = await _checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                        basket,
-                        basket.ShippingAddress.CountryCode ?? defaultCountry,
-                        ct);
-                    basket = refreshed.ResultObject ?? basket;
+                    basket = await RefreshAutomaticDiscountsAsync(basket, defaultCountry, ct);
                 }
             }
+
+            basket = await ApplyRequestedPaymentMethodAsync(basket, createRequest.Payment, defaultCountry, transientMessages, ct);
 
             // 5. Persist updated protocol session metadata (reload first so CheckoutSessionService writes are preserved)
             await MergeAndSaveProtocolSessionMetadataAsync(basket.Id, sessionStateData, status: null, invoiceId: null, ct);
 
             // 6. Build full v2026-08-25 Checkout response
-            var sessionState = await _checkoutService.GetSessionStateAsync(
-                new GetSessionStateParameters
-                {
-                    BasketId = basket.Id,
-                    AdditionalMessages = transientMessages
-                },
-                ct);
+            var sessionState = await GetCheckoutStateAsync(basket.Id, transientMessages, runtimeSettings, ct);
 
             if (sessionState == null)
             {
@@ -526,6 +540,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ownershipFailure;
         }
 
+        protocolSession = await EndAbandonedPaymentAsync(protocolSession, ct);
         var stateData = _protocolSessionStore.DeserializeState(protocolSession);
 
         // Return immutable terminal snapshot for completed or canceled checkouts even after working basket deletion
@@ -540,26 +555,118 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             }
         }
 
-        var sessionState = await _checkoutService.GetSessionStateAsync(
-            new GetSessionStateParameters { BasketId = basketId },
-            ct);
-
-        if (sessionState == null)
+        if (protocolSession != null &&
+            await FindOrderPaidLaterAsync(protocolSession, agentIdentity, ct) is { } invoice)
         {
-            return ProtocolResponse.NotFound($"Checkout session '{sessionId}' not found.");
+            if (!string.IsNullOrWhiteSpace(stateData.TerminalSnapshotJson) && JsonNode.Parse(stateData.TerminalSnapshotJson) is { } answered)
+            {
+                return ProtocolResponse.Ok(answered);
+            }
+
+            var completed = await BuildCheckoutResponseAsync(
+                UcpCompletedCheckout.MapState(protocolSession, invoice, GetStoreCurrency(runtimeSettings), _currencyService),
+                stateData,
+                agentIdentity,
+                effectiveUcp,
+                runtimeSettings,
+                BuildOrderConfirmation(invoice, runtimeSettings),
+                sanitizedPayment: null,
+                ct);
+
+            stateData.TerminalSnapshotJson = completed.ToJsonString(UcpJsonOptions);
+            await MergeAndSaveProtocolSessionMetadataAsync(basketId, stateData, ProtocolSessionStatuses.Completed, invoice.Id, ct);
+            return ProtocolResponse.Ok(completed);
         }
 
-        var responsePayload = await BuildCheckoutResponseAsync(
-            sessionState,
-            stateData,
-            agentIdentity,
-            effectiveUcp,
-            runtimeSettings,
-            orderConfirmation: null,
-            sanitizedPayment: null,
-            ct);
+        return await AnswerWithCheckoutAsync(basketId, [], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+    }
 
-        return ProtocolResponse.Ok(responsePayload);
+    /// <summary>
+    /// Lets a session be paid again when the payment that was in progress charged nothing. A member who started to pay in
+    /// their browser and did not go through with it is taken off the order, with their prices and tax.
+    /// </summary>
+    private async Task<ProtocolSession?> EndAbandonedPaymentAsync(ProtocolSession? session, CancellationToken ct)
+    {
+        if (session == null)
+        {
+            return null;
+        }
+
+        if (await PaymentClaims.TryReleaseAsync(_protocolSessionStore, _invoiceService, session, ct))
+        {
+            session = await _protocolSessionStore.GetByIdAsync(session.Id, ct);
+        }
+
+        if (session != null && session.Status is not (ProtocolSessionStatuses.CompleteInProgress or ProtocolSessionStatuses.BuyerIsPaying or
+                ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled) &&
+            _checkoutService is IAgentCheckoutBuyerService buyers)
+        {
+            var change = await buyers.UnlinkBuyerAsync(session.Id, ct);
+            if (!change.IsChanged && change.Basket?.CustomerId != null)
+            {
+                // They pressed Pay after the session was read
+                session = await _protocolSessionStore.GetByIdAsync(session.Id, ct);
+            }
+        }
+
+        return session;
+    }
+
+    /// <summary>
+    /// The order of a session that was paid without a request of the agent: by the buyer on the checkout page, or by a
+    /// gateway that answered later. Null when nothing was paid yet.
+    /// </summary>
+    private async Task<Invoice?> FindOrderPaidLaterAsync(ProtocolSession session, AgentIdentity? agentIdentity, CancellationToken ct)
+    {
+        if (session.Status == ProtocolSessionStatuses.Completed)
+        {
+            return session.InvoiceId is { } invoiceId ? await _invoiceService.GetInvoiceAsync(invoiceId, ct) : null;
+        }
+
+        if (session.Status is not (ProtocolSessionStatuses.CompleteInProgress or ProtocolSessionStatuses.BuyerIsPaying) ||
+            await UcpCompletedCheckout.FindPlacedOrderAsync(_invoiceService, _paymentService, session, ct) is not { } invoice)
+        {
+            return null;
+        }
+
+        await UcpCompletedCheckout.CompleteAsync(_protocolSessionStore, _notificationPublisher, _currencyService, session, invoice, agentIdentity, ct);
+        return invoice;
+    }
+
+    private string GetStoreCurrency(MerchelloStoreRuntimeSettings? runtimeSettings) =>
+        (runtimeSettings?.Merchello ?? _merchelloSettings).StoreCurrencyCode;
+
+    private object BuildOrderConfirmation(Invoice invoice, MerchelloStoreRuntimeSettings? runtimeSettings) => new
+    {
+        id = invoice.Id.ToString(),
+        label = string.IsNullOrWhiteSpace(invoice.InvoiceNumber) ? null : invoice.InvoiceNumber,
+        permalink_url = BuildAbsoluteUrl(ResolvePublicBaseUrl(runtimeSettings), $"/order/{invoice.Id}")
+    };
+
+    /// <summary>
+    /// Answers with the checkout as it is now. An outcome that is no error of the request is a message in it.
+    /// </summary>
+    private async Task<ProtocolResponse> AnswerWithCheckoutAsync(
+        Guid basketId,
+        IReadOnlyList<CheckoutMessageState> messages,
+        ProtocolSessionStateData stateData,
+        AgentIdentity? agentIdentity,
+        UcpSettings effectiveUcp,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        CancellationToken ct)
+    {
+        var sessionState = await GetCheckoutStateAsync(basketId, messages, runtimeSettings, ct);
+        return sessionState == null
+            ? ProtocolResponse.NotFound($"Checkout session '{basketId}' not found.")
+            : ProtocolResponse.Ok(await BuildCheckoutResponseAsync(
+                sessionState,
+                stateData,
+                agentIdentity,
+                effectiveUcp,
+                runtimeSettings,
+                orderConfirmation: null,
+                sanitizedPayment: null,
+                ct));
     }
 
     public async Task<ProtocolResponse> UpdateSessionAsync(
@@ -588,12 +695,23 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid checkout session update payload.");
         }
 
+        if (RefuseTooLarge(
+                updateRequest.LineItems,
+                ("buyer", updateRequest.Buyer),
+                ("context", updateRequest.Context),
+                ("signals", updateRequest.Signals),
+                ("attribution", updateRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "checkout", agentIdentity, ct);
         if (ownershipFailure != null)
         {
             return ownershipFailure;
         }
 
+        protocolSession = await EndAbandonedPaymentAsync(protocolSession, ct);
         var stateData = _protocolSessionStore.DeserializeState(protocolSession);
 
         // Per UCP v2026-08-25 checkout/index.md: terminal states (completed / canceled) are immutable
@@ -603,42 +721,17 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 $"Checkout session '{sessionId}' is in terminal status '{protocolSession.Status}' and cannot be updated.");
         }
 
+        if (protocolSession?.Status == ProtocolSessionStatuses.BuyerIsPaying)
+        {
+            return await AnswerWithCheckoutAsync(basketId, [], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+        }
+
         // Per UCP v2026-08-25 checkout/index.md: updates during complete_in_progress leave checkout unchanged
         // and return current checkout with a recoverable error message
         if (protocolSession?.Status == ProtocolSessionStatuses.CompleteInProgress)
         {
-            var currentState = await _checkoutService.GetSessionStateAsync(
-                new GetSessionStateParameters
-                {
-                    BasketId = basketId,
-                    AdditionalMessages =
-                    [
-                        new CheckoutMessageState
-                        {
-                            Type = ProtocolMessageTypes.Error,
-                            Code = ProtocolMessageCodes.Invalid,
-                            Content = "Checkout cannot be modified while payment completion is in progress.",
-                            Severity = ProtocolMessageSeverities.Recoverable
-                        }
-                    ]
-                },
-                ct);
-
-            if (currentState == null)
-            {
-                return ProtocolResponse.NotFound($"Checkout session '{sessionId}' not found.");
-            }
-
-            var currentPayload = await BuildCheckoutResponseAsync(
-                currentState,
-                stateData,
-                agentIdentity,
-                effectiveUcp,
-                runtimeSettings,
-                orderConfirmation: null,
-                sanitizedPayment: null,
-                ct);
-            return ProtocolResponse.Ok(currentPayload);
+            return await AnswerWithCheckoutAsync(
+                basketId, [CannotBeModifiedMessage], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
         }
 
         var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct);
@@ -737,6 +830,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     ct);
             }
 
+            basket = await AutoSelectSingleOptionGroupsAsync(basket, ct);
+
             // 4. Sync promotional discount codes or refresh automatic discounts
             if (effectiveUcp.Extensions.Discount)
             {
@@ -753,25 +848,29 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 }
                 else if (updateRequest.LineItems != null && _checkoutDiscountService != null)
                 {
-                    var refreshed = await _checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                        basket,
-                        basket.ShippingAddress.CountryCode ?? defaultCountry,
-                        ct);
-                    basket = refreshed.ResultObject ?? basket;
+                    basket = await RefreshAutomaticDiscountsAsync(basket, defaultCountry, ct);
                 }
             }
+
+            basket = await ApplyRequestedPaymentMethodAsync(basket, updateRequest.Payment, defaultCountry, transientMessages, ct);
 
             // Persist protocol session metadata cleanly without overwriting CheckoutSessionService fields
             await MergeAndSaveProtocolSessionMetadataAsync(basketId, stateData, status: null, invoiceId: null, ct);
 
+            // Another request started to pay while this one was changing the checkout. It pays what the agent was shown before.
+            if ((await _protocolSessionStore.GetByIdAsync(basketId, ct))?.Status is { } statusNow &&
+                statusNow is ProtocolSessionStatuses.CompleteInProgress or ProtocolSessionStatuses.BuyerIsPaying or
+                    ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled)
+            {
+                return statusNow is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled
+                    ? ProtocolResponse.Conflict(
+                        $"Checkout session '{sessionId}' is in terminal status '{statusNow}' and cannot be updated.")
+                    : await AnswerWithCheckoutAsync(
+                        basketId, [CannotBeModifiedMessage], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+            }
+
             // Reload final state from DB (never clobbering DB with a stale basket reference!)
-            var sessionState = await _checkoutService.GetSessionStateAsync(
-                new GetSessionStateParameters
-                {
-                    BasketId = basketId,
-                    AdditionalMessages = transientMessages
-                },
-                ct);
+            var sessionState = await GetCheckoutStateAsync(basketId, transientMessages, runtimeSettings, ct);
 
             if (sessionState == null)
             {
@@ -833,16 +932,21 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid complete checkout payload.");
         }
 
+        if (RefuseTooLarge(null, ("buyer", completeRequest.Buyer), ("signals", completeRequest.Signals)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "checkout", agentIdentity, ct);
         if (ownershipFailure != null)
         {
             return ownershipFailure;
         }
 
+        protocolSession = await EndAbandonedPaymentAsync(protocolSession, ct);
         var stateData = _protocolSessionStore.DeserializeState(protocolSession);
 
-        if (protocolSession?.Status == ProtocolSessionStatuses.Completed &&
-            !string.IsNullOrWhiteSpace(stateData.TerminalSnapshotJson))
+        if (protocolSession?.Status == ProtocolSessionStatuses.Completed)
         {
             return ProtocolResponse.Conflict($"Checkout session '{sessionId}' has already been completed.");
         }
@@ -850,6 +954,17 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (protocolSession?.Status == ProtocolSessionStatuses.Canceled)
         {
             return ProtocolResponse.Conflict($"Checkout session '{sessionId}' has been canceled and cannot be completed.");
+        }
+
+        if (protocolSession?.Status == ProtocolSessionStatuses.CompleteInProgress)
+        {
+            return ProtocolResponse.Conflict(
+                $"Checkout session '{sessionId}' is already completing or has already completed.");
+        }
+
+        if (protocolSession?.Status == ProtocolSessionStatuses.BuyerIsPaying)
+        {
+            return await AnswerWithCheckoutAsync(basketId, [], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
         }
 
         var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct);
@@ -872,6 +987,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 UcpOperationScope.Checkout,
                 businessCaps,
                 agentIdentity);
+
+            // The agent agreed to what it was shown last, before anything in this request can change the checkout.
+            var shown = stateData.Shown;
+            if (shown == null && await GetCheckoutStateAsync(basketId, [], runtimeSettings, ct) is { } before)
+            {
+                shown = ShownCheckout.From(before.Totals.Total, before.Currency, basket, _protocolSessionStore.DeserializeState(protocolSession).SelectedShippingOptions);
+            }
 
             // Apply buyer/consent updates if supplied on complete_checkout (per buyer_consent.json complete=optional)
             if (completeRequest.Buyer != null)
@@ -905,6 +1027,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     ct);
             }
 
+            // The checkout page refuses these too, whatever else is still missing.
+            if (selectedInstrument.HandlerId?.Trim().Split(':', 2) is [var refusedProvider, var refusedMethod] &&
+                InternalPaymentMethod.GetRefusal(refusedProvider, refusedMethod, PaymentIntegrationType.DirectForm) is { } refusal)
+            {
+                return ProtocolResponse.BadRequest(refusal, ProtocolMessageCodes.PaymentFailed);
+            }
+
             // Apply billing address from selected payment instrument or buyer update (with PreserveCurrency = true)
             if (selectedInstrument.BillingAddress != null || completeRequest.Buyer != null)
             {
@@ -925,13 +1054,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             // Auto-select any single-option fulfillment group cleanly before readiness validation
             basket = await AutoSelectSingleOptionGroupsAsync(basket, ct);
 
-            var sessionState = await _checkoutService.GetSessionStateAsync(
-                new GetSessionStateParameters
-                {
-                    BasketId = basketId,
-                    AdditionalMessages = transientMessages
-                },
-                ct);
+            var sessionState = await GetCheckoutStateAsync(basketId, transientMessages, runtimeSettings, ct);
 
             if (sessionState == null)
             {
@@ -941,17 +1064,31 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             if (sessionState.Status != ProtocolSessionStatuses.ReadyForComplete &&
                 sessionState.Status != ProtocolSessionStatuses.CompleteInProgress)
             {
-                var notReadyPayload = await BuildCheckoutResponseAsync(
+                // Released answers stay a 400: a checkout without an email address, delivery or stock, and an unknown handler.
+                var errors = sessionState.Messages.Where(m => m.Type == ProtocolMessageTypes.Error).ToList();
+                var released = errors.FirstOrDefault(m => !IsForTheBuyer(m) && !IsMissingField(m));
+                if (errors.Count == 0 || released != null)
+                {
+                    return ProtocolResponse.BadRequest(
+                        $"Checkout session is not ready for completion (status: '{sessionState.Status}'). {released?.Content}".TrimEnd(),
+                        continueUrl: BuildContinueUrl(sessionState, runtimeSettings));
+                }
+
+                if (errors.All(m => m.Code != ProtocolMessageCodes.PaymentMethodUnavailable) &&
+                    await FindPaymentHandlerAsync(selectedInstrument.HandlerId?.Trim() ?? string.Empty, basketId, ct) == null)
+                {
+                    return RefuseUnknownHandler(selectedInstrument.HandlerId, sessionState, runtimeSettings);
+                }
+
+                return ProtocolResponse.Ok(await BuildCheckoutResponseAsync(
                     sessionState,
                     stateData,
                     agentIdentity,
                     effectiveUcp,
                     runtimeSettings,
                     orderConfirmation: null,
-                    sanitizedPayment: SanitizePaymentForResponse(completeRequest.Payment),
-                    ct);
-                return ProtocolResponse.BadRequest(
-                    $"Checkout session is not ready for completion (status: '{sessionState.Status}').");
+                    sanitizedPayment: null,
+                    ct));
             }
 
             // Enforce AP2 Mandates cryptographic verification when dev.ucp.common.payment.ap2_mandate is active
@@ -960,7 +1097,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 var ap2Validation = await ValidateAp2CheckoutMandateAsync(
                     completeRequest.Ap2?.CheckoutMandate,
                     agentIdentity,
-                    sessionState,
+                    sessionState.SessionId,
+                    shown?.Currency ?? sessionState.Currency,
+                    shown?.Total ?? sessionState.Totals.Total,
                     ct);
                 if (!ap2Validation.IsValid)
                 {
@@ -984,13 +1123,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.BadRequest("Payment instrument 'handler_id' is required.", ProtocolMessageCodes.PaymentFailed);
             }
 
-            var exportedHandlers = await _paymentHandlerExporter.ExportHandlersAsync(ProtocolAliases.Ucp, sessionId, ct);
-            var matchedHandler = exportedHandlers.FirstOrDefault(h =>
-                string.Equals(h.HandlerId, handlerId, StringComparison.OrdinalIgnoreCase));
-
+            var matchedHandler = await FindPaymentHandlerAsync(handlerId, basketId, ct);
             if (matchedHandler == null)
             {
-                return ProtocolResponse.BadRequest($"Payment handler '{handlerId}' is not enabled or available.", ProtocolMessageCodes.PaymentFailed);
+                return RefuseUnknownHandler(handlerId, sessionState, runtimeSettings);
             }
 
             var handlerParts = matchedHandler.HandlerId.Split(':', 2);
@@ -1007,26 +1143,73 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.BadRequest(credError, ProtocolMessageCodes.PaymentFailed);
             }
 
+            // Before anything that depends on the buyer: the answer must not tell whose address the shop knows
+            if (IsPurchaseOrder(providerAlias, methodAlias) && PurchaseOrderNumber.Read(formData).Error is { } numberError)
+            {
+                return ProtocolResponse.BadRequest(numberError, ProtocolMessageCodes.PaymentFailed);
+            }
+
+            // The fee of the payment method must be in the total before the payment.
+            if (await SelectPaymentMethodAsync(basketId, providerAlias, methodAlias, GetDefaultShippingCountry(runtimeSettings), ct))
+            {
+                sessionState = await GetCheckoutStateAsync(basketId, [], runtimeSettings, ct) ?? sessionState;
+            }
+
+            // The fee, a delivery option or a price that changed may have made the total another one than the agent has seen.
+            // Once the total came from an invoice, only the invoice below decides.
+            if (shown is { InvoiceId: null } &&
+                await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct) is { } changedBasket &&
+                shown.FindChange(
+                    sessionState.Totals.Total,
+                    sessionState.Currency,
+                    changedBasket,
+                    await ReadSelectedDeliveryAsync(basketId, ct)) is { } change)
+            {
+                return await AnswerWithCheckoutAsync(basketId, [change], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+            }
+
             // Serialize concurrent completions on the same session and atomically claim it in SQL
             // before creating an invoice or charging payment so distinct Idempotency-Keys cannot double-charge.
             var sessionLock = GetCompletionSessionLock(basketId);
             await sessionLock.WaitAsync(ct);
             var claimedForCompletion = false;
             var paymentAttemptedOrSucceeded = false;
+            Guid? unansweredInvoiceId = null;
             var statusToRestore = sessionState.Status;
+            ProtocolSession? claim = null;
             try
             {
                 var claimTask = _protocolSessionStore.TryClaimForCompletionAsync(basketId, ct);
                 claimedForCompletion = claimTask == null || await claimTask;
                 if (!claimedForCompletion)
                 {
+                    var claimedSession = await _protocolSessionStore.GetByIdAsync(basketId, ct);
+                    if (claimedSession?.Status == ProtocolSessionStatuses.BuyerIsPaying)
+                    {
+                        return await AnswerWithCheckoutAsync(basketId, [], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+                    }
+
                     return ProtocolResponse.Conflict(
                         $"Checkout session '{sessionId}' is already completing or has already completed.");
                 }
 
+                claim = await _protocolSessionStore.GetByIdAsync(basketId, ct);
+
                 // Reload fresh basket & checkout session right before invoice creation (prevents stale totals/discounts!)
                 basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct) ?? basket;
                 var checkoutSession = await _checkoutSessionService.GetSessionAsync(basketId, ct);
+                checkoutSession.SelectedPaymentProviderAlias = providerAlias;
+                checkoutSession.SelectedPaymentMethodAlias = methodAlias;
+
+                if (IsPurchaseOrder(providerAlias, methodAlias) &&
+                    (_invoiceService is not ICheckoutInvoiceService accounts ||
+                     await accounts.NeedsSignInForPurchaseOrderAsync(checkoutSession.BillingAddress.Email ?? basket.BillingAddress.Email, ct)))
+                {
+                    await ReleaseOwnClaimAsync(basketId, claim, statusToRestore);
+                    claimedForCompletion = false;
+                    return await AnswerWithCheckoutAsync(
+                        basketId, [SignInForPurchaseOrderMessage], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+                }
 
                 // Reuse existing unpaid invoice on retry or create new invoice with UCP source metadata
                 var invoice = await _invoiceService.GetUnpaidInvoiceForBasketAsync(basketId, ct);
@@ -1046,7 +1229,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                         Metadata = sourceMetadata
                     };
 
-                    var orderResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession, invoiceSource, ct);
+                    // The shop hears of the order once it is paid
+                    var orderResult = await _invoiceService.CreateOrderFromBasketAsync(
+                        basket, checkoutSession, invoiceSource, ct, suppressNotifications: true);
                     if (!orderResult.Success || orderResult.ResultObject == null)
                     {
                         var errors = string.Join("; ", orderResult.Messages.Select(m => m.Message));
@@ -1054,6 +1239,20 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     }
 
                     invoice = orderResult.ResultObject;
+                }
+
+                // The invoice is what gets charged, so it is what the agent must have seen and signed.
+                var invoiceTotals = UcpCompletedCheckout.MapTotals(invoice, sessionState.Totals.Currency, _currencyService);
+                if (shown?.FindChange(invoiceTotals.Total, invoiceTotals.Currency, basket, checkoutSession.SelectedShippingOptions) is { } invoiceChange)
+                {
+                    await ReleaseOwnClaimAsync(basketId, claim, statusToRestore);
+                    claimedForCompletion = false;
+                    await SaveShownAsync(
+                        basketId,
+                        stateData,
+                        ShownCheckout.From(invoiceTotals.Total, invoiceTotals.Currency, basket, checkoutSession.SelectedShippingOptions, invoice.Id),
+                        ct);
+                    return await AnswerWithCheckoutAsync(basketId, [invoiceChange], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
                 }
 
                 var rawPaymentIdempotencyKey = !string.IsNullOrWhiteSpace(completeRequest.IdempotencyKey)
@@ -1098,6 +1297,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     ProviderAlias = providerAlias,
                     MethodAlias = methodAlias,
                     Amount = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
                     PaymentMethodToken = methodToken,
                     AuthorizationToken = authToken,
                     RedirectParams = redirectParams,
@@ -1105,10 +1305,32 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     IdempotencyKey = paymentIdempotencyKey
                 };
 
-                var paymentResult = await _paymentService.ProcessPaymentAsync(processRequest, ct);
-
-                if (!paymentResult.Success)
+                if (claim != null && !await _protocolSessionStore.TryRenewCompletionClaimAsync(claim, ct))
                 {
+                    claimedForCompletion = false;
+                    return ProtocolResponse.Conflict(
+                        $"Completing checkout session '{sessionId}' took too long, so nothing was charged. Get the checkout again.");
+                }
+
+                // From here on the buyer may be charged. Without a clear answer nobody may pay this session again.
+                paymentAttemptedOrSucceeded = true;
+                unansweredInvoiceId = invoice.Id;
+                var paymentResult = await _paymentService.ProcessPaymentAsync(processRequest, ct);
+                unansweredInvoiceId = null;
+
+                var isUnanswered = !paymentResult.Success && paymentResult.ResultObject?.PaymentResult?.IsTransientFailure == true;
+                if (!paymentResult.Success && !isUnanswered)
+                {
+                    paymentAttemptedOrSucceeded = false;
+                    if (paymentResult.ResultObject?.PaymentResult?.Status == PaymentResultStatus.RequiresAction)
+                    {
+                        // A new payment of the buyer or the agent ends this one at the gateway first
+                        await ReleaseOwnClaimAsync(basketId, claim, statusToRestore);
+                        claimedForCompletion = false;
+                        return await AnswerWithCheckoutAsync(
+                            basketId, [BuyerMustConfirmMessage], stateData, agentIdentity, effectiveUcp, runtimeSettings, ct);
+                    }
+
                     var paymentErrors = string.Join("; ", paymentResult.Messages.Select(m => m.Message));
                     return ProtocolResponse.BadRequest(
                         $"Payment failed: {paymentErrors}",
@@ -1117,27 +1339,22 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
                 // Payment succeeded (or entered Pending settlement): never revert completion claim and isolate all
                 // post-charge persistence, cleanup, and notifications with CancellationToken.None (AGENTS.md Invariant #11).
-                paymentAttemptedOrSucceeded = true;
-
                 // Treat Completed, Authorized, AND SkipPaymentRecording (e.g., PO/manual where PaymentResult/ResultObject is null) as completed
-                // Only Pending keeps checkout in complete_in_progress
+                // Only Pending and a payment without a clear answer keep checkout in complete_in_progress
+                // The invoice decides whether everything is paid: a gift card or a gateway can take a part of the total.
                 var paymentStatus = paymentResult.ResultObject?.PaymentResult?.Status;
-                var isCompleted = paymentStatus is null or PaymentResultStatus.Completed or PaymentResultStatus.Authorized;
+                var isAccepted = !isUnanswered &&
+                                 paymentStatus is null or PaymentResultStatus.Completed or PaymentResultStatus.Authorized;
+                var isPartlyPaid = isAccepted &&
+                                   paymentResult.ResultObject != null &&
+                                   await _invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) is { } paidInvoice &&
+                                   !UcpCompletedCheckout.IsPaid(paidInvoice, _paymentService);
+                var isCompleted = isAccepted && !isPartlyPaid;
                 var finalStatus = isCompleted
                     ? ProtocolSessionStatuses.Completed
                     : ProtocolSessionStatuses.CompleteInProgress;
 
-                var publicBaseUrl = ResolvePublicBaseUrl(runtimeSettings);
-                var orderPermalink = BuildAbsoluteUrl(publicBaseUrl, $"/order/{invoice.Id}");
-
-                object? orderConfirmation = isCompleted
-                    ? new
-                    {
-                        id = invoice.Id.ToString(),
-                        label = string.IsNullOrWhiteSpace(invoice.InvoiceNumber) ? null : invoice.InvoiceNumber,
-                        permalink_url = orderPermalink
-                    }
-                    : null;
+                var orderConfirmation = isCompleted ? BuildOrderConfirmation(invoice, runtimeSettings) : null;
 
                 // Update status on sessionState snapshot for canonical full Checkout response
                 var finalSessionState = new CheckoutSessionState
@@ -1154,8 +1371,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     ShippingSameAsBilling = sessionState.ShippingSameAsBilling,
                     Discounts = sessionState.Discounts,
                     Fulfillment = sessionState.Fulfillment,
-                    Totals = BuildInvoiceTotalsState(invoice, sessionState.Totals),
-                    Messages = [],
+                    Totals = UcpCompletedCheckout.MapTotals(invoice, sessionState.Totals.Currency, _currencyService),
+                    Messages = isCompleted ? [] : [isPartlyPaid ? PartlyPaidMessage : PaymentProcessingMessage],
                     ContinueUrl = isCompleted ? null : sessionState.ContinueUrl,
                     BuyerEmail = sessionState.BuyerEmail
                 };
@@ -1175,27 +1392,44 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
                 if (isCompleted)
                 {
+                    // While the session waits for its order to be announced, the delivery job does that too. So nothing is lost
+                    // when the process stops here.
                     stateData.TerminalSnapshotJson = responsePayload.ToJsonString(UcpJsonOptions);
                     await MergeAndSaveProtocolSessionMetadataAsync(
                         basketId,
                         stateData,
-                        ProtocolSessionStatuses.Completed,
+                        ProtocolSessionStatuses.CompleteInProgress,
                         invoice.Id,
                         CancellationToken.None);
 
-                    await _checkoutSessionService.ClearSessionAsync(basketId, CancellationToken.None);
-                    await _checkoutService.DeleteBasket(basketId, CancellationToken.None);
+                    await _invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
+                    if (await _invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) is { } announced &&
+                        !UcpCompletedCheckout.IsPlaced(announced))
+                    {
+                        _logger.LogWarning("UCP order {InvoiceId} is paid but was not announced yet. The delivery job tries again.", invoice.Id);
+                        return ProtocolResponse.Ok(responsePayload);
+                    }
 
-                    await _notificationPublisher.PublishAsync(
-                        new ProtocolSessionCompletedNotification(
-                            finalSessionState,
-                            invoice.Id.ToString(),
-                            ProtocolAliases.Ucp,
-                            agentIdentity),
-                        CancellationToken.None);
+                    var isFirst = await _protocolSessionStore.TryCompleteAsync(basketId, invoice.Id, CancellationToken.None);
+                    await RemoveBasketOfEndedSessionAsync(basketId);
+                    if (isFirst)
+                    {
+                        await _notificationPublisher.PublishAsync(
+                            new ProtocolSessionCompletedNotification(
+                                finalSessionState,
+                                invoice.Id.ToString(),
+                                ProtocolAliases.Ucp,
+                                agentIdentity),
+                            CancellationToken.None);
+                    }
                 }
                 else
                 {
+                    if (isPartlyPaid)
+                    {
+                        await TellStaffAboutPartPaymentAsync(invoice.Id);
+                    }
+
                     await _checkoutSessionService.SetInvoiceIdAsync(basketId, invoice.Id, CancellationToken.None);
                     await MergeAndSaveProtocolSessionMetadataAsync(
                         basketId,
@@ -1209,18 +1443,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             }
             finally
             {
+                if (unansweredInvoiceId is { } pendingInvoiceId)
+                {
+                    await KeepUnansweredPaymentAsync(basketId, stateData, pendingInvoiceId);
+                }
+
                 if (claimedForCompletion && !paymentAttemptedOrSucceeded)
                 {
                     try
                     {
-                        var releaseTask = _protocolSessionStore.ReleaseCompletionClaimAsync(
-                            basketId,
-                            statusToRestore,
-                            CancellationToken.None);
-                        if (releaseTask != null)
-                        {
-                            await releaseTask;
-                        }
+                        await ReleaseOwnClaimAsync(basketId, claim, statusToRestore);
                     }
                     catch (Exception releaseEx)
                     {
@@ -1239,6 +1471,211 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         {
             _logger.LogError(ex, "Failed to complete UCP checkout session {SessionId}", sessionId);
             return ProtocolResponse.InternalError("Failed to complete checkout session.");
+        }
+    }
+
+    private static readonly CheckoutMessageState CannotBeModifiedMessage = new()
+    {
+        Type = ProtocolMessageTypes.Error,
+        Code = ProtocolMessageCodes.Invalid,
+        Content = "Checkout cannot be modified while payment completion is in progress.",
+        Severity = ProtocolMessageSeverities.Recoverable
+    };
+
+    private static readonly CheckoutMessageState PaymentProcessingMessage = new()
+    {
+        Type = ProtocolMessageTypes.Info,
+        Code = ProtocolMessageCodes.PaymentProcessing,
+        Content = "The payment is being processed. Do not pay again. Get the checkout again to see the result."
+    };
+
+    private static readonly CheckoutMessageState PartlyPaidMessage = new()
+    {
+        Type = ProtocolMessageTypes.Info,
+        Code = ProtocolMessageCodes.PaymentIncomplete,
+        Content = "Only a part of the total was paid. The shop contacts the buyer about the rest. Do not pay again."
+    };
+
+    private static readonly CheckoutMessageState BuyerMustConfirmMessage = new()
+    {
+        Type = ProtocolMessageTypes.Error,
+        Code = ProtocolMessageCodes.PaymentRequiresBuyer,
+        Path = "$.payment",
+        Content = "The bank wants the buyer to confirm this payment, so nothing was charged. The buyer can pay on the shop's checkout page.",
+        Severity = ProtocolMessageSeverities.RequiresBuyerInput
+    };
+
+    private static readonly CheckoutMessageState SignInForPurchaseOrderMessage = new()
+    {
+        Type = ProtocolMessageTypes.Error,
+        Code = ProtocolMessageCodes.AccountRequired,
+        Path = "$.buyer.email",
+        Content = "The buyer must place this purchase order on the shop's checkout page and may have to sign in there.",
+        Severity = ProtocolMessageSeverities.RequiresBuyerInput
+    };
+
+    private static bool IsPurchaseOrder(string providerAlias, string methodAlias) =>
+        string.Equals(providerAlias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(methodAlias, Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase);
+
+    private async Task TellStaffAboutPartPaymentAsync(Guid invoiceId)
+    {
+        try
+        {
+            await _invoiceService.AddNoteAsync(
+                new AddInvoiceNoteParameters
+                {
+                    InvoiceId = invoiceId,
+                    Text = "An agent's payment covered only a part of the total. The order is confirmed once the rest is paid.",
+                    AuthorName = "System"
+                },
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to add a note about the part payment of invoice {InvoiceId}.", invoiceId);
+        }
+    }
+
+    private async Task<Dictionary<Guid, string>> ReadSelectedDeliveryAsync(Guid sessionId, CancellationToken ct) =>
+        _protocolSessionStore.DeserializeState(await _protocolSessionStore.GetByIdAsync(sessionId, ct)).SelectedShippingOptions;
+
+    /// <summary>
+    /// Remembers what the agent sees in this answer. It can only pay that, see <see cref="CompleteSessionAsync"/>.
+    /// </summary>
+    private async Task RememberShownAsync(CheckoutSessionState sessionState, ProtocolSessionStateData stateData, CancellationToken ct)
+    {
+        if (sessionState.Status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled or ProtocolSessionStatuses.CompleteInProgress ||
+            !Guid.TryParse(sessionState.SessionId, out var sessionId) ||
+            await _protocolSessionStore.GetByIdAsync(sessionId, ct) is not { } session ||
+            await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = sessionId }, ct) is not { } basket)
+        {
+            return;
+        }
+
+        var current = _protocolSessionStore.DeserializeState(session);
+        var shown = ShownCheckout.From(sessionState.Totals.Total, sessionState.Currency, basket, current.SelectedShippingOptions);
+        if (current.Shown is { } known && known with { InvoiceId = null } == shown)
+        {
+            stateData.Shown = known;
+            return;
+        }
+
+        await SaveShownAsync(sessionId, stateData, shown, ct);
+    }
+
+    private async Task SaveShownAsync(Guid sessionId, ProtocolSessionStateData stateData, ShownCheckout shown, CancellationToken ct)
+    {
+        stateData.Shown = shown;
+        for (var attempt = 0; attempt < MaxShownSaves; attempt++)
+        {
+            if (await _protocolSessionStore.GetByIdAsync(sessionId, ct) is not { } session)
+            {
+                return;
+            }
+
+            var current = _protocolSessionStore.DeserializeState(session);
+            current.Shown = shown;
+            if (await _protocolSessionStore.TryUpdateStateAsync(session, _protocolSessionStore.SerializeState(current), ct))
+            {
+                return;
+            }
+        }
+
+        // The agent is then shown the total once more before it can pay
+        _logger.LogWarning("Could not save what the agent saw of UCP session {SessionId}, because it kept changing.", sessionId);
+    }
+
+    private static bool HasSameProducts(CheckoutSessionState first, CheckoutSessionState second)
+    {
+        return Count(first).SequenceEqual(Count(second));
+
+        static IEnumerable<(string Product, int Quantity)> Count(CheckoutSessionState state) => state.LineItems
+            .GroupBy(line => line.ProductId ?? line.Sku, StringComparer.OrdinalIgnoreCase)
+            .Select(lines => (Product: lines.Key.ToUpperInvariant(), Quantity: lines.Sum(line => line.Quantity)))
+            .OrderBy(line => line.Product, StringComparer.Ordinal);
+    }
+
+    /// <summary>Other lines have no discounts and delivery of their own here; those of the basket would be wrong.</summary>
+    private static CheckoutSessionState With(
+        CheckoutSessionState state,
+        string status,
+        CheckoutTotalsState totals,
+        IReadOnlyList<CheckoutLineItemState>? otherLines = null) => new()
+    {
+        SessionId = state.SessionId,
+        Status = status,
+        CreatedAt = state.CreatedAt,
+        UpdatedAt = state.UpdatedAt,
+        ExpiresAt = state.ExpiresAt,
+        Currency = totals.Currency,
+        LineItems = otherLines ?? state.LineItems,
+        BillingAddress = state.BillingAddress,
+        ShippingAddress = state.ShippingAddress,
+        ShippingSameAsBilling = state.ShippingSameAsBilling,
+        Discounts = otherLines == null ? state.Discounts : [],
+        Fulfillment = otherLines == null ? state.Fulfillment : null,
+        Totals = totals,
+        Messages = state.Messages,
+        ContinueUrl = state.ContinueUrl,
+        BuyerEmail = state.BuyerEmail
+    };
+
+    private ProtocolResponse RefuseUnknownHandler(string? handlerId, CheckoutSessionState sessionState, MerchelloStoreRuntimeSettings? runtimeSettings) =>
+        ProtocolResponse.BadRequest(
+            $"Payment handler '{handlerId}' is not enabled or available.",
+            ProtocolMessageCodes.PaymentFailed,
+            BuildContinueUrl(sessionState, runtimeSettings));
+
+    /// <summary>
+    /// Another request may save the basket at the same moment, so removing it can fail. The session has ended by then, and
+    /// the agent must get that answer and its events.
+    /// </summary>
+    private async Task RemoveBasketOfEndedSessionAsync(Guid sessionId)
+    {
+        try
+        {
+            await _checkoutSessionService.ClearSessionAsync(sessionId, CancellationToken.None);
+            await _checkoutService.DeleteBasket(sessionId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to remove the basket of UCP session {SessionId}, which has ended.", sessionId);
+        }
+    }
+
+    /// <summary>
+    /// Gives up a claim before anything was charged. A claim that somebody else took over meanwhile stays theirs.
+    /// </summary>
+    /// <param name="sessionId">The session.</param>
+    /// <param name="claim">The session as it was read after it was claimed, or null when that failed.</param>
+    /// <param name="statusToRestore">The status from before the claim.</param>
+    private async Task ReleaseOwnClaimAsync(Guid sessionId, ProtocolSession? claim, string statusToRestore)
+    {
+        // Renewing starts the time of the claim again, so nobody can take it over between these two steps
+        if (claim == null || await _protocolSessionStore.TryRenewCompletionClaimAsync(claim, CancellationToken.None))
+        {
+            await _protocolSessionStore.ReleaseCompletionClaimAsync(sessionId, statusToRestore, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// The payment broke off without an answer. The session keeps waiting for this invoice.
+    /// </summary>
+    private async Task KeepUnansweredPaymentAsync(Guid sessionId, ProtocolSessionStateData stateData, Guid invoiceId)
+    {
+        try
+        {
+            await MergeAndSaveProtocolSessionMetadataAsync(
+                sessionId,
+                stateData,
+                ProtocolSessionStatuses.CompleteInProgress,
+                invoiceId,
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to store the invoice {InvoiceId} that UCP session {SessionId} waits for.", invoiceId, sessionId);
         }
     }
 
@@ -1267,6 +1704,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ownershipFailure;
         }
 
+        protocolSession = await EndAbandonedPaymentAsync(protocolSession, ct);
         if (protocolSession?.Status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled)
         {
             return ProtocolResponse.Conflict(
@@ -1281,6 +1719,18 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.NotFound($"Checkout session '{sessionId}' not found.");
         }
 
+        // Nobody can start to pay while the session is being canceled, and it is not canceled while somebody pays.
+        if (protocolSession != null && !await _protocolSessionStore.TryClaimForCompletionAsync(basketId, ct))
+        {
+            var current = await _protocolSessionStore.GetByIdAsync(basketId, ct);
+            return ProtocolResponse.Conflict(current?.Status == ProtocolSessionStatuses.BuyerIsPaying
+                ? BuyerIsPayingMessage
+                : $"A payment for checkout session '{sessionId}' is in progress, so it cannot be canceled. Get the checkout again to see its result.");
+        }
+
+        var claim = await _protocolSessionStore.GetByIdAsync(basketId, ct);
+        var isCanceled = false;
+        var isClaimLost = false;
         try
         {
             var stateData = _protocolSessionStore.DeserializeState(protocolSession);
@@ -1317,15 +1767,17 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 ct);
 
             stateData.TerminalSnapshotJson = responsePayload.ToJsonString(UcpJsonOptions);
-            await MergeAndSaveProtocolSessionMetadataAsync(
-                basketId,
-                stateData,
-                ProtocolSessionStatuses.Canceled,
-                protocolSession?.InvoiceId,
-                ct);
+            if (claim != null &&
+                await ReadMergedMetadataAsync(basketId, stateData, ct) is { } merged &&
+                !await _protocolSessionStore.TryCancelAsync(claim, merged.StateJson, ct))
+            {
+                isClaimLost = true;
+                return ProtocolResponse.Conflict(
+                    $"Canceling checkout session '{sessionId}' took too long, so it was not canceled. Get the checkout again.");
+            }
 
-            await _checkoutSessionService.ClearSessionAsync(basketId, ct);
-            await _checkoutService.DeleteBasket(basketId, ct);
+            isCanceled = true;
+            await RemoveBasketOfEndedSessionAsync(basketId);
 
             return ProtocolResponse.Ok(responsePayload);
         }
@@ -1337,6 +1789,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         {
             _logger.LogError(ex, "Failed to cancel UCP checkout session {SessionId}", sessionId);
             return ProtocolResponse.InternalError("Failed to cancel checkout session.");
+        }
+        finally
+        {
+            if (protocolSession != null && !isCanceled && !isClaimLost)
+            {
+                await ReleaseOwnClaimAsync(basketId, claim, protocolSession.Status);
+            }
         }
     }
 
@@ -1370,6 +1829,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid cart creation payload.");
         }
 
+        if (RefuseTooLarge(
+                createRequest.LineItems,
+                ("buyer", createRequest.Buyer),
+                ("context", createRequest.Context),
+                ("signals", createRequest.Signals),
+                ("attribution", createRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var creatingNotification = new ProtocolCartCreatingNotification(createRequest, ProtocolAliases.Ucp, agentIdentity);
         if (await _notificationPublisher.PublishCancelableAsync(creatingNotification, ct))
         {
@@ -1384,7 +1853,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = _checkoutService.CreateBasket(
                 currency,
                 _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
-            StampUcpCheckoutChannel(basket);
+            AgentBasket.SetAgentBasket(basket);
 
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
             var negotiatedCaps = UcpCapabilityNegotiator.BuildOperationResponseCapabilities(
@@ -1461,11 +1930,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 }
                 else if (_checkoutDiscountService != null)
                 {
-                    var refreshed = await _checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                        basket,
-                        basket.ShippingAddress.CountryCode ?? defaultCountry,
-                        ct);
-                    basket = refreshed.ResultObject ?? basket;
+                    basket = await RefreshAutomaticDiscountsAsync(basket, defaultCountry, ct);
                 }
             }
 
@@ -1567,6 +2032,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid cart update payload.");
         }
 
+        if (RefuseTooLarge(
+                updateRequest.LineItems,
+                ("buyer", updateRequest.Buyer),
+                ("context", updateRequest.Context),
+                ("signals", updateRequest.Signals),
+                ("attribution", updateRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "cart", agentIdentity, ct);
         if (ownershipFailure != null)
         {
@@ -1665,11 +2140,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 }
                 else if (updateRequest.LineItems != null && _checkoutDiscountService != null)
                 {
-                    var refreshed = await _checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                        basket,
-                        basket.ShippingAddress.CountryCode ?? defaultCountry,
-                        ct);
-                    basket = refreshed.ResultObject ?? basket;
+                    basket = await RefreshAutomaticDiscountsAsync(basket, defaultCountry, ct);
                 }
             }
 
@@ -1928,9 +2399,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.Ok(JsonNode.Parse(existingStateData.TerminalSnapshotJson)!);
             }
 
-            var existingSessionState = await _checkoutService.GetSessionStateAsync(
-                new GetSessionStateParameters { BasketId = existingCheckout.Id },
-                ct);
+            var existingSessionState = await GetCheckoutStateAsync(existingCheckout.Id, [], runtimeSettings, ct);
             if (existingSessionState != null)
             {
                 var existingPayload = await BuildCheckoutResponseAsync(
@@ -1967,13 +2436,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             agentIdentity);
 
         stateData.NegotiatedCapabilities = negotiatedCaps.Keys.ToList();
+        stateData.SourceMetadata = await BuildSourceMetadataAsync(agentIdentity, effectiveUcp, ct);
         stateData.SupportsMultiGroup = agentIdentity.SupportsMultiGroupFulfillment;
         stateData.Ap2Required = effectiveUcp.Extensions.Ap2Mandates &&
                                 negotiatedCaps.ContainsKey(UcpExtensionNames.Ap2Mandates);
 
-        var sessionState = await _checkoutService.GetSessionStateAsync(
-            new GetSessionStateParameters { BasketId = cartBasketId },
-            ct);
+        var sessionState = await GetCheckoutStateAsync(cartBasketId, [], runtimeSettings, ct);
         if (sessionState == null)
         {
             return ProtocolResponse.NotFound($"Cart '{cartIdStr}' not found.");
@@ -2017,6 +2485,206 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     #region Response Builders (UCP v2026-08-25 Schemas)
 
+    /// <summary>
+    /// The state of a checkout, with what the buyer must still do on the shop's own checkout page. An agent cannot do that
+    /// for the buyer: UCP gives no proof of who the buyer is, and the terms are the buyer's to accept.
+    /// </summary>
+    private async Task<CheckoutSessionState?> GetCheckoutStateAsync(
+        Guid basketId,
+        IReadOnlyList<CheckoutMessageState> messages,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        CancellationToken ct)
+    {
+        var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct);
+        var session = await _checkoutSessionService.GetSessionAsync(basketId, ct);
+        var protocolSession = await _protocolSessionStore.GetByIdAsync(basketId, ct);
+        var isBuyerPaying = protocolSession?.Status == ProtocolSessionStatuses.BuyerIsPaying;
+        var isAgentPaying = protocolSession?.Status == ProtocolSessionStatuses.CompleteInProgress;
+        List<CheckoutMessageState> allMessages = [.. messages];
+        if (isAgentPaying)
+        {
+            allMessages.Add(PaymentProcessingMessage);
+        }
+
+        if (isBuyerPaying)
+        {
+            allMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.BuyerIsPaying,
+                Content = BuyerIsPayingMessage,
+                Severity = ProtocolMessageSeverities.RequiresBuyerInput
+            });
+        }
+
+        // Once the agent pays an invoice there is nothing left to do.
+        if (basket != null && !isAgentPaying && (isBuyerPaying || session?.InvoiceId.HasValue != true))
+        {
+            var hasDigitalProducts = await _checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket }, ct);
+            var unmet = CheckoutBuyerRequirement.FindUnmet(
+                runtimeSettings?.Checkout,
+                basket.LineItems.Any(li => li.IsSubscriptionLine()),
+                hasDigitalProducts);
+            allMessages.AddRange(FindMissingFields(basket, runtimeSettings?.Checkout));
+            allMessages.AddRange(unmet.Select(requirement => new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = requirement.NeedsAccount
+                    ? ProtocolMessageCodes.AccountRequired
+                    : requirement == CheckoutBuyerRequirement.OrderTerms
+                        ? ProtocolMessageCodes.TermsRequired
+                        : ProtocolMessageCodes.RecurringBillingConsentRequired,
+                Content = requirement.Message,
+                Severity = requirement.NeedsAccount
+                    ? ProtocolMessageSeverities.RequiresBuyerInput
+                    : ProtocolMessageSeverities.RequiresBuyerReview
+            }));
+
+            var handlers = await _paymentHandlerExporter.ExportHandlersAsync(ProtocolAliases.Ucp, basketId.ToString(), ct);
+            if (handlers.Count == 0)
+            {
+                allMessages.Add(new CheckoutMessageState
+                {
+                    Type = ProtocolMessageTypes.Error,
+                    Code = ProtocolMessageCodes.PaymentMethodUnavailable,
+                    Content = "This shop has no payment method that an agent can use. The buyer can pay on the shop's checkout page.",
+                    Severity = ProtocolMessageSeverities.RequiresBuyerInput
+                });
+            }
+        }
+
+        var state = await _checkoutService.GetSessionStateAsync(
+            new GetSessionStateParameters { BasketId = basketId, AdditionalMessages = allMessages },
+            ct);
+        if (state == null)
+        {
+            return null;
+        }
+
+        // What is being paid is the order. A change that was on its way when the payment started is only in the basket.
+        if (isAgentPaying &&
+            protocolSession!.InvoiceId is { } payingInvoiceId &&
+            await _invoiceService.GetInvoiceAsync(payingInvoiceId, ct) is { } paying)
+        {
+            var order = UcpCompletedCheckout.MapState(protocolSession, paying, state.Totals.Currency, _currencyService);
+            return With(state, ProtocolSessionStatuses.CompleteInProgress, order.Totals, HasSameProducts(order, state) ? null : order.LineItems);
+        }
+
+        // The agent must see what it is going to pay: the invoice, once there is one with another total than the basket.
+        var totals = basket != null &&
+                     protocolSession != null &&
+                     _protocolSessionStore.DeserializeState(protocolSession) is { Shown: { InvoiceId: { } invoiceId } shown } current &&
+                     shown.HasSameContents(basket, current.SelectedShippingOptions) &&
+                     await _invoiceService.GetInvoiceAsync(invoiceId, ct) is { IsDeleted: false, IsCancelled: false } invoice &&
+                     basket.DateUpdated <= invoice.DateCreated
+            ? UcpCompletedCheckout.MapTotals(invoice, state.Totals.Currency, _currencyService)
+            : state.Totals;
+        return isAgentPaying || totals != state.Totals
+            ? With(state, isAgentPaying ? ProtocolSessionStatuses.CompleteInProgress : state.Status, totals)
+            : state;
+    }
+
+    private const string BuyerIsPayingMessage =
+        "The buyer has started to pay on the shop's checkout page, so the agent cannot pay or change this checkout. " +
+        "Get the checkout again to see when it is completed.";
+
+    /// <summary>
+    /// What the checkout page would also ask before it takes an order. The state service itself asks for an email address
+    /// and a delivery country.
+    /// </summary>
+    private static IEnumerable<CheckoutMessageState> FindMissingFields(Basket basket, CheckoutSettings? settings)
+    {
+        var products = basket.LineItems.Where(li => li.LineItemType == LineItemType.Product).ToList();
+        if (products.Count == 0)
+        {
+            return [];
+        }
+
+        var needsDelivery = products.Any(li => !UcpOrderMapper.IsDigitalLineItem(li));
+        var hasDestination = !needsDelivery || !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode);
+
+        // Without a billing address of its own the order has the delivery address, so one message per field is enough.
+        return CheckoutRequiredField
+            .FindMissing(basket.BillingAddress, needsDelivery ? basket.ShippingAddress : null, settings)
+            .Where(missing => missing.Field != CheckoutAddressField.Email &&
+                              (hasDestination || missing.Field is CheckoutAddressField.Company or CheckoutAddressField.Phone))
+            .GroupBy(missing => missing.Field)
+            .Select(field => DescribeMissingField(field.Last()));
+    }
+
+    private static CheckoutMessageState DescribeMissingField(CheckoutRequiredField missing)
+    {
+        var address = missing.IsShipping
+            ? "$.fulfillment.methods[0].destinations[0]"
+            : "$.payment.instruments[0].billing_address";
+
+        return new CheckoutMessageState
+        {
+            Type = ProtocolMessageTypes.Error,
+            Code = ProtocolMessageCodes.Missing,
+            Path = missing.Field switch
+            {
+                CheckoutAddressField.Name => "$.buyer.first_name",
+                CheckoutAddressField.Phone => "$.buyer.phone_number",
+                CheckoutAddressField.Address => $"{address}.street_address",
+                CheckoutAddressField.City => $"{address}.address_locality",
+                CheckoutAddressField.Country => $"{address}.address_country",
+                CheckoutAddressField.PostalCode => $"{address}.postal_code",
+                _ => null
+            },
+            Content = missing.Message,
+            // UCP has no field for a company name, so only the buyer can enter it, on the shop's checkout page.
+            Severity = missing.Field == CheckoutAddressField.Company
+                ? ProtocolMessageSeverities.RequiresBuyerInput
+                : ProtocolMessageSeverities.Recoverable
+        };
+    }
+
+    private static readonly HashSet<string> RequiredFieldMessages = Enum.GetValues<CheckoutAddressField>()
+        .SelectMany(field => new[] { new CheckoutRequiredField(field, false).Message, new CheckoutRequiredField(field, true).Message })
+        .ToHashSet(StringComparer.Ordinal);
+
+    private static bool IsMissingField(CheckoutMessageState message) =>
+        message.Code == ProtocolMessageCodes.Missing && RequiredFieldMessages.Contains(message.Content);
+
+    private static bool IsForTheBuyer(CheckoutMessageState message) =>
+        message.Type == ProtocolMessageTypes.Error &&
+        message.Severity is ProtocolMessageSeverities.RequiresBuyerInput or ProtocolMessageSeverities.RequiresBuyerReview;
+
+    /// <summary>
+    /// The link with which the buyer goes on with this basket on the shop's checkout page.
+    /// </summary>
+    private string? BuildContinueUrl(CheckoutSessionState sessionState, MerchelloStoreRuntimeSettings? runtimeSettings)
+    {
+        if (string.IsNullOrWhiteSpace(sessionState.ContinueUrl))
+        {
+            return null;
+        }
+
+        // The buyer opens the store of the session, which can have a domain of its own.
+        var baseUrl = (_storeContext is { IsDefaultStore: false }
+                          ? StoreUrlHelper.NormalizeStoreBaseUrl(runtimeSettings?.Merchello.Store.WebsiteUrl, _protocolSettings.RequireHttps)
+                          : null)
+                      ?? ResolvePublicBaseUrl(runtimeSettings);
+        var ownPath = $"/checkout/{sessionState.SessionId}";
+
+        // A shop with its own checkout page reads the session ID from the path itself.
+        if (_dataProtection == null ||
+            !(runtimeSettings?.Merchello ?? _merchelloSettings).EnableCheckout ||
+            sessionState.Status == ProtocolSessionStatuses.CompleteInProgress ||
+            !sessionState.ContinueUrl.EndsWith(ownPath, StringComparison.OrdinalIgnoreCase) ||
+            !Guid.TryParse(sessionState.SessionId, out var sessionId))
+        {
+            return BuildAbsoluteUrl(baseUrl, sessionState.ContinueUrl);
+        }
+
+        var storePath = sessionState.ContinueUrl[..^ownPath.Length];
+        return BuildAbsoluteUrl(
+            baseUrl,
+            storePath + UcpCheckoutLink.CreatePath(_dataProtection, sessionId, DateTimeOffset.UtcNow.Add(ContinueUrlLifetime)));
+    }
+
     private async Task<JsonObject> BuildCheckoutResponseAsync(
         CheckoutSessionState sessionState,
         ProtocolSessionStateData stateData,
@@ -2044,11 +2712,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                                  responseCaps.ContainsKey(UcpExtensionNames.Fulfillment);
         var includeBuyerConsent = effectiveUcp.Extensions.BuyerConsent &&
                                   responseCaps.ContainsKey(UcpExtensionNames.BuyerConsent);
-
-        var baseUrl = ResolvePublicBaseUrl(runtimeSettings);
-        var continueUrl = !string.IsNullOrWhiteSpace(sessionState.ContinueUrl)
-            ? BuildAbsoluteUrl(baseUrl, sessionState.ContinueUrl)
-            : null;
 
         var ucpMetadata = new UcpMetadata
         {
@@ -2081,7 +2744,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             totals = MapTotalsResponse(sessionState.Totals),
             messages = sessionState.Messages.Count > 0 ? sessionState.Messages.Select(MapMessageResponse).ToList() : null,
             links = BuildLegalLinks(runtimeSettings),
-            continue_url = continueUrl,
+            continue_url = BuildContinueUrl(sessionState, runtimeSettings),
             expires_at = sessionState.ExpiresAt?.ToUniversalTime().ToString("O"),
             order = orderConfirmation
         };
@@ -2100,6 +2763,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             };
         }
 
+        await RememberShownAsync(sessionState, stateData, ct);
         return node;
     }
 
@@ -2120,11 +2784,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                                responseCaps.ContainsKey(UcpExtensionNames.Discount);
         var includeBuyerConsent = effectiveUcp.Extensions.BuyerConsent &&
                                   responseCaps.ContainsKey(UcpExtensionNames.BuyerConsent);
-
-        var baseUrl = ResolvePublicBaseUrl(runtimeSettings);
-        var continueUrl = !string.IsNullOrWhiteSpace(sessionState.ContinueUrl)
-            ? BuildAbsoluteUrl(baseUrl, sessionState.ContinueUrl)
-            : null;
 
         // Filter out checkout-only readiness messages (buyer.email, fulfillment) from pre-checkout Cart responses
         var cartMessages = sessionState.Messages
@@ -2151,7 +2810,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             discounts = includeDiscounts ? MapDiscountsResponse(sessionState.Discounts, stateData.RequestedDiscountCodes) : null,
             totals = MapTotalsResponse(sessionState.Totals),
             messages = cartMessages.Count > 0 ? cartMessages.Select(MapMessageResponse).ToList() : null,
-            continue_url = continueUrl,
+            continue_url = BuildContinueUrl(sessionState, runtimeSettings),
             expires_at = sessionState.ExpiresAt?.ToUniversalTime().ToString("O"),
             links = BuildLegalLinks(runtimeSettings)
         };
@@ -2460,6 +3119,11 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             list.Add(new { type = "tax", amount = totals.Tax, display_text = "Tax" });
         }
 
+        if (totals.Adjustment != 0)
+        {
+            list.Add(new { type = "adjustment", amount = totals.Adjustment, display_text = "Adjustment" });
+        }
+
         list.Add(new { type = "total", amount = totals.Total, display_text = "Total" });
         return list;
     }
@@ -2494,6 +3158,41 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     #region Domain Helpers (Line Items, Addresses, Fulfillment, Discounts, Consent, AP2, Payments)
 
+    /// <summary>
+    /// The answer to a request with more lines or more free data than the shop takes, or null. Ask before anything is read.
+    /// </summary>
+    private static ProtocolResponse? RefuseTooLarge(
+        IReadOnlyCollection<UcpLineItemRequestDto>? lineItems,
+        params (string Name, object? Value)[] freeData)
+    {
+        if (lineItems?.Count > MaxLineItemsPerRequest)
+        {
+            return ProtocolResponse.BadRequest(
+                $"A request can have at most {MaxLineItemsPerRequest} line items (received {lineItems.Count}).",
+                ProtocolErrorCodes.RequestTooLarge);
+        }
+
+        var tooLong = freeData.FirstOrDefault(part => SerializeOptional(part.Value)?.Length > MaxFreeDataLength).Name;
+        return tooLong == null
+            ? null
+            : ProtocolResponse.BadRequest(
+                $"'{tooLong}' can have at most {MaxFreeDataLength} characters.", ProtocolErrorCodes.RequestTooLarge);
+    }
+
+    /// <summary>The products that the lines ask for, read in one go.</summary>
+    private async Task<RequestedProducts> LoadRequestedProductsAsync(IEnumerable<UcpLineItemRequestDto> requestedItems, CancellationToken ct)
+    {
+        var productIds = requestedItems
+            .Where(item => item.Quantity > 0)
+            .Select(item => Guid.TryParse(item.Item?.Id?.Trim(), out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty);
+        var products = await _productService.GetVariantsByIds(productIds, ct);
+        return new RequestedProducts(products.ToDictionary(p => p.Id), await GetAllowedProductRootIdsForActiveStoreAsync(ct));
+    }
+
+    /// <summary>
+    /// Adds the products that can be bought, with a message for each that cannot.
+    /// </summary>
     private async Task AddRequestedLineItemsAsync(
         Basket basket,
         IReadOnlyList<UcpLineItemRequestDto> requestedItems,
@@ -2502,100 +3201,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         List<CheckoutMessageState> transientMessages,
         CancellationToken ct)
     {
-        var allowedRootIds = await GetAllowedProductRootIdsForActiveStoreAsync(ct);
-
+        var products = await LoadRequestedProductsAsync(requestedItems, ct);
         for (var i = 0; i < requestedItems.Count; i++)
         {
-            var itemReq = requestedItems[i];
-            var quantity = itemReq.Quantity;
-            if (quantity <= 0)
-            {
-                continue;
-            }
-
-            var rawProductId = itemReq.Item?.Id?.Trim();
-            if (string.IsNullOrWhiteSpace(rawProductId) || !Guid.TryParse(rawProductId, out var productId))
-            {
-                transientMessages.Add(new CheckoutMessageState
-                {
-                    Type = ProtocolMessageTypes.Error,
-                    Code = ProtocolMessageCodes.ItemUnavailable,
-                    Path = $"$.line_items[{i}].item.id",
-                    Content = $"Invalid product identifier '{rawProductId}'.",
-                    Severity = ProtocolMessageSeverities.Recoverable
-                });
-                continue;
-            }
-
-            var product = await _productService.GetProduct(new GetProductParameters
-            {
-                ProductId = productId,
-                IncludeProductRoot = true,
-                IncludeProductWarehouses = true,
-                NoTracking = true
-            }, ct);
-
-            if (product == null ||
-                !product.CanPurchase ||
-                (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished()) ||
-                (allowedRootIds != null && !allowedRootIds.Contains(product.ProductRootId)))
-            {
-                transientMessages.Add(new CheckoutMessageState
-                {
-                    Type = ProtocolMessageTypes.Error,
-                    Code = ProtocolMessageCodes.ItemUnavailable,
-                    Path = $"$.line_items[{i}]",
-                    Content = $"Product '{rawProductId}' is unavailable.",
-                    Severity = ProtocolMessageSeverities.Recoverable
-                });
-                continue;
-            }
-
-            if (!product.AvailableForPurchase)
-            {
-                transientMessages.Add(new CheckoutMessageState
-                {
-                    Type = ProtocolMessageTypes.Error,
-                    Code = ProtocolMessageCodes.OutOfStock,
-                    Path = $"$.line_items[{i}]",
-                    Content = $"Product '{product.Name ?? product.Sku ?? rawProductId}' is out of stock.",
-                    Severity = ProtocolMessageSeverities.Recoverable
-                });
-                continue;
-            }
-
-            if (_sellingPlanService != null)
-            {
-                var spResolution = await _sellingPlanService.ResolveSellingPlanForProductAsync(
-                    product.ProductRootId,
-                    sellingPlanId: null,
-                    preloadedProductRoot: product.ProductRoot,
-                    ct);
-                if (!spResolution.IsValid)
-                {
-                    transientMessages.Add(new CheckoutMessageState
-                    {
-                        Type = ProtocolMessageTypes.Error,
-                        Code = ProtocolMessageCodes.Invalid,
-                        Path = $"$.line_items[{i}]",
-                        Content = spResolution.ErrorMessage ?? $"Product '{product.Name ?? product.Sku ?? rawProductId}' requires a subscription selling plan.",
-                        Severity = ProtocolMessageSeverities.Recoverable
-                    });
-                    continue;
-                }
-            }
-
-            StampUcpCheckoutChannel(basket);
-            var lineItem = _checkoutService.CreateLineItem(product, quantity);
-            lineItem.ExtendedData[UcpProtocolMetadataKey] = ProtocolAliases.Ucp;
-            lineItem.ExtendedData[UcpAgentIdMetadataKey] = agentId;
-
-            if (product.ProductRoot?.IsDigitalProduct == true)
-            {
-                lineItem.ExtendedData["IsDigital"] = true;
-            }
-
-            await _checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
+            await AddRequestedLineItemAsync(basket, requestedItems[i], i, products, countryCode, agentId, transientMessages, ct);
         }
 
         // Recalculate once after batch insertion
@@ -2604,6 +3213,112 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             Basket = basket,
             CountryCode = countryCode
         }, ct);
+    }
+
+    /// <summary>
+    /// Adds a product that can be bought, or a message when it cannot. Returns the line that it is on. The basket is not
+    /// recalculated.
+    /// </summary>
+    private async Task<Guid?> AddRequestedLineItemAsync(
+        Basket basket,
+        UcpLineItemRequestDto requested,
+        int index,
+        RequestedProducts products,
+        string countryCode,
+        string agentId,
+        List<CheckoutMessageState> transientMessages,
+        CancellationToken ct)
+    {
+        var quantity = requested.Quantity;
+        if (quantity <= 0)
+        {
+            return null;
+        }
+
+        var rawProductId = requested.Item?.Id?.Trim();
+        if (string.IsNullOrWhiteSpace(rawProductId) || !Guid.TryParse(rawProductId, out var productId))
+        {
+            transientMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.ItemUnavailable,
+                Path = $"$.line_items[{index}].item.id",
+                Content = $"Invalid product identifier '{rawProductId}'.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            });
+            return null;
+        }
+
+        var product = products.Find(productId);
+        var unavailable = FindUnavailability(product, products.AllowedRootIds, rawProductId, index);
+        if (product == null || unavailable != null)
+        {
+            transientMessages.Add(unavailable!);
+            return null;
+        }
+
+        // The same product twice in one request becomes one line
+        var alreadyInBasket = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Product && li.ProductId == productId)
+            .Sum(li => (long)li.Quantity);
+        if (alreadyInBasket + quantity > Constants.Basket.MaxLineItemQuantity)
+        {
+            transientMessages.Add(CreateQuantityLimitMessage(index));
+            return null;
+        }
+
+        if (_sellingPlanService != null)
+        {
+            var spResolution = await _sellingPlanService.ResolveSellingPlanForProductAsync(
+                product.ProductRootId,
+                sellingPlanId: null,
+                preloadedProductRoot: product.ProductRoot,
+                ct);
+            if (!spResolution.IsValid)
+            {
+                transientMessages.Add(new CheckoutMessageState
+                {
+                    Type = ProtocolMessageTypes.Error,
+                    Code = ProtocolMessageCodes.Invalid,
+                    Path = $"$.line_items[{index}]",
+                    Content = spResolution.ErrorMessage ?? $"Product '{product.Name ?? product.Sku ?? rawProductId}' requires a subscription selling plan.",
+                    Severity = ProtocolMessageSeverities.Recoverable
+                });
+                return null;
+            }
+        }
+
+        AgentBasket.SetAgentBasket(basket);
+        var lineItem = _checkoutService.CreateLineItem(product, quantity);
+        lineItem.ExtendedData[UcpProtocolMetadataKey] = ProtocolAliases.Ucp;
+        lineItem.ExtendedData[UcpAgentIdMetadataKey] = agentId;
+
+        if (product.ProductRoot?.IsDigitalProduct == true)
+        {
+            lineItem.ExtendedData["IsDigital"] = true;
+        }
+
+        await _checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
+
+        var refusals = basket.Errors.Where(e => e.RelatedLineItemId == lineItem.Id).ToList();
+        if (refusals.Count > 0)
+        {
+            basket.Errors.RemoveAll(refusals.Contains);
+            transientMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.ItemUnavailable,
+                Path = $"$.line_items[{index}]",
+                Content = refusals[0].Message ?? $"Product '{rawProductId}' is unavailable.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            });
+            return null;
+        }
+
+        // The product can have joined an equal line that was already in the basket.
+        var line = basket.LineItems.FirstOrDefault(li => li.Id == lineItem.Id)
+            ?? basket.LineItems.FirstOrDefault(li => li.LineItemType == LineItemType.Product && li.ProductId == productId);
+        return line?.Id;
     }
 
     private async Task ReplaceLineItemsAsync(
@@ -2621,6 +3336,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             .ToList();
 
         var keptIds = new HashSet<Guid>();
+        var products = await LoadRequestedProductsAsync(requestedItems, ct);
 
         for (var i = 0; i < requestedItems.Count; i++)
         {
@@ -2636,6 +3352,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 keptIds.Add(existing.Id);
                 if (existing.Quantity != req.Quantity)
                 {
+                    if (await RefuseQuantityAsync(existing, req.Quantity, i, products, ct) is { } refusal)
+                    {
+                        transientMessages.Add(refusal);
+                        continue;
+                    }
+
                     var oldQty = existing.Quantity;
                     var changingNotification = new BasketItemQuantityChangingNotification(basket, existing, oldQty, req.Quantity);
                     if (await _notificationPublisher.PublishCancelableAsync(changingNotification, ct))
@@ -2651,7 +3373,15 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     }
                     else
                     {
-                        existing.Quantity = req.Quantity;
+                        if (_checkoutService is ILineQuantityService quantities)
+                        {
+                            await quantities.SetQuantityAsync(basket, existing, req.Quantity, countryCode, ct);
+                        }
+                        else
+                        {
+                            existing.Quantity = req.Quantity;
+                        }
+
                         basket.DateUpdated = DateTime.UtcNow;
                         await _notificationPublisher.PublishAsync(
                             new BasketItemQuantityChangedNotification(basket, existing, oldQty, req.Quantity),
@@ -2659,15 +3389,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     }
                 }
             }
-            else
+            else if (await AddRequestedLineItemAsync(
+                         basket, req, i, products, countryCode, agentId, transientMessages, ct) is { } addedLineId)
             {
-                await AddRequestedLineItemsAsync(basket, [req], countryCode, agentId, transientMessages, ct);
-                // Track newly added line item ID so it is not pruned
-                var added = basket.LineItems.LastOrDefault(li => li.LineItemType == LineItemType.Product);
-                if (added != null)
-                {
-                    keptIds.Add(added.Id);
-                }
+                keptIds.Add(addedLineId);
             }
         }
 
@@ -2685,23 +3410,86 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         }, ct);
     }
 
+    /// <summary>
+    /// Why a line that is already in the basket cannot get this quantity, or null when it can. Fewer of a product is always
+    /// allowed; more of it only when it can still be bought, as for a new line.
+    /// </summary>
+    private async Task<CheckoutMessageState?> RefuseQuantityAsync(
+        LineItem line, int quantity, int index, RequestedProducts products, CancellationToken ct)
+    {
+        if (quantity > Constants.Basket.MaxLineItemQuantity)
+        {
+            return CreateQuantityLimitMessage(index);
+        }
+
+        if (quantity < line.Quantity || line.ProductId is not { } productId)
+        {
+            return null;
+        }
+
+        // A request may name the line only, so its product is not always among those that were read
+        var product = products.Find(productId) ?? (await _productService.GetVariantsByIds([productId], ct)).FirstOrDefault();
+        return FindUnavailability(product, products.AllowedRootIds, productId.ToString(), index);
+    }
+
+    private static CheckoutMessageState CreateQuantityLimitMessage(int index) => new()
+    {
+        Type = ProtocolMessageTypes.Error,
+        Code = ProtocolMessageCodes.QuantityLimitExceeded,
+        Path = $"$.line_items[{index}].quantity",
+        Content = $"Quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.",
+        Severity = ProtocolMessageSeverities.Recoverable
+    };
+
+    private static CheckoutMessageState? FindUnavailability(Product? product, IReadOnlySet<Guid>? allowedRootIds, string requestedId, int index)
+    {
+        if (product == null ||
+            !product.CanPurchase ||
+            (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished()) ||
+            (allowedRootIds != null && !allowedRootIds.Contains(product.ProductRootId)))
+        {
+            return new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.ItemUnavailable,
+                Path = $"$.line_items[{index}]",
+                Content = $"Product '{requestedId}' is unavailable.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            };
+        }
+
+        return product.AvailableForPurchase
+            ? null
+            : new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.OutOfStock,
+                Path = $"$.line_items[{index}]",
+                Content = $"Product '{product.Name ?? product.Sku ?? requestedId}' is out of stock.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            };
+    }
+
+    /// <summary>
+    /// The line that the agent means. A line ID with another product is a request to replace the product of that line.
+    /// </summary>
     private static LineItem? FindMatchingLineItem(IReadOnlyList<LineItem> existing, UcpLineItemRequestDto req)
     {
-        if (!string.IsNullOrWhiteSpace(req.Id) && Guid.TryParse(req.Id, out var lineItemId))
+        var byLineId = Guid.TryParse(req.Id, out var lineItemId)
+            ? existing.FirstOrDefault(li => li.Id == lineItemId)
+            : null;
+
+        // The response gives the line ID as the item ID of a line without a product.
+        var itemId = req.Item?.Id?.Trim();
+        if (string.IsNullOrEmpty(itemId) ||
+            (byLineId != null && Guid.TryParse(itemId, out var id) && id == (byLineId.ProductId ?? byLineId.Id)))
         {
-            var byLineId = existing.FirstOrDefault(li => li.Id == lineItemId);
-            if (byLineId != null)
-            {
-                return byLineId;
-            }
+            return byLineId;
         }
 
-        if (!string.IsNullOrWhiteSpace(req.Item?.Id) && Guid.TryParse(req.Item.Id, out var productId))
-        {
-            return existing.FirstOrDefault(li => li.ProductId == productId);
-        }
-
-        return null;
+        return Guid.TryParse(itemId, out var productId)
+            ? existing.FirstOrDefault(li => li.ProductId == productId)
+            : null;
     }
 
     private void ApplyBuyerMetadataAndConsent(
@@ -2841,12 +3629,15 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (string.IsNullOrWhiteSpace(shippingDto.Phone) && !string.IsNullOrWhiteSpace(effectivePhone)) shippingDto.Phone = effectivePhone;
 
         var billingDto = MapToAddressDto(basket.BillingAddress);
-        var hasExplicitBilling = billingAddressOverride != null;
+        var hasExplicitBilling = billingAddressOverride != null || HasOwnBillingAddress(basket);
         if (billingAddressOverride != null)
         {
-            billingDto = MergeAddressDto(billingDto, billingAddressOverride, buyerName, effectivePhone, effectiveEmail);
+            // A new billing address must not keep the city or postal code of the delivery address.
+            var isNewAddress = !string.IsNullOrWhiteSpace(billingAddressOverride.StreetAddress) && !HasOwnBillingAddress(basket);
+            billingDto = MergeAddressDto(
+                isNewAddress ? new AddressDto { Company = billingDto.Company } : billingDto, billingAddressOverride, buyerName, effectivePhone, effectiveEmail);
         }
-        else if (string.IsNullOrWhiteSpace(billingDto.CountryCode) && !string.IsNullOrWhiteSpace(shippingDto.CountryCode))
+        else if (!hasExplicitBilling && !string.IsNullOrWhiteSpace(shippingDto.CountryCode))
         {
             // Default billing address from shipping destination when not separately provided
             billingDto = CloneAddressDto(shippingDto);
@@ -2905,6 +3696,24 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         }
 
         return updatedBasket;
+    }
+
+    /// <summary>
+    /// Whether the agent gave a billing address before that is not the delivery address. Without one, the billing address
+    /// follows the delivery address.
+    /// </summary>
+    private static bool HasOwnBillingAddress(Basket basket)
+    {
+        var billing = basket.BillingAddress;
+        var shipping = basket.ShippingAddress;
+        return !string.IsNullOrWhiteSpace(billing.AddressOne) &&
+               !(IsSame(billing.AddressOne, shipping.AddressOne) &&
+                 IsSame(billing.TownCity, shipping.TownCity) &&
+                 IsSame(billing.PostalCode, shipping.PostalCode) &&
+                 IsSame(billing.CountryCode, shipping.CountryCode));
+
+        static bool IsSame(string? first, string? second) =>
+            string.Equals(first?.Trim() ?? string.Empty, second?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<Basket> ApplyFulfillmentGroupSelectionsAsync(
@@ -2995,6 +3804,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             ?? basket;
     }
 
+    /// <summary>
+    /// Brings the delivery of the checkout up to date before the agent sees it: chooses the only option of a group, lets go of
+    /// an option that is gone, and puts today's price of the chosen options in the total. The invoice has that price too.
+    /// </summary>
     private async Task<Basket> AutoSelectSingleOptionGroupsAsync(Basket basket, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
@@ -3012,34 +3825,52 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return basket;
         }
 
-        var updatedSelections = new Dictionary<Guid, string>(session.SelectedShippingOptions);
-        var anyAdded = false;
+        var selections = new Dictionary<Guid, string>(session.SelectedShippingOptions);
+        var isSelectionChanged = false;
+        var delivery = 0m;
 
         foreach (var group in orderGroups.Groups)
         {
-            if (!string.IsNullOrWhiteSpace(group.SelectedShippingOptionId) ||
-                updatedSelections.ContainsKey(group.GroupId))
+            var selectedKey = group.SelectedShippingOptionId ?? selections.GetValueOrDefault(group.GroupId);
+            var selected = group.AvailableShippingOptions.FirstOrDefault(o =>
+                string.Equals(o.SelectionKey, selectedKey, StringComparison.OrdinalIgnoreCase));
+
+            if (selected == null)
             {
-                continue;
+                isSelectionChanged |= selections.Remove(group.GroupId);
+                if (group.AvailableShippingOptions.Count != 1)
+                {
+                    continue;
+                }
+
+                selected = group.AvailableShippingOptions[0];
+                selections[group.GroupId] = selected.SelectionKey;
+                isSelectionChanged = true;
             }
 
-            if (group.AvailableShippingOptions.Count == 1)
-            {
-                updatedSelections[group.GroupId] = group.AvailableShippingOptions[0].SelectionKey;
-                anyAdded = true;
-            }
+            delivery += selected.Cost;
         }
 
-        if (!anyAdded)
+        if (!isSelectionChanged && (selections.Count == 0 || BasketCalculationService.GetSelectedShipping(basket) == delivery))
         {
             return basket;
+        }
+
+        // An invoice charges today's price of the shop's own options. Only the price of a carrier is kept for a while.
+        var current = CheckoutSessionService.CloneCheckoutSession(session);
+        foreach (var (groupId, quoted) in session.QuotedShippingCosts)
+        {
+            if (!SelectionKeyExtensions.IsDynamicProvider(quoted.SelectionKey))
+            {
+                current.QuotedShippingCosts.Remove(groupId);
+            }
         }
 
         var saveResult = await _checkoutService.SaveShippingSelectionsAsync(new SaveShippingSelectionsParameters
         {
             Basket = basket,
-            Session = session,
-            Selections = updatedSelections
+            Session = current,
+            Selections = selections
         }, ct);
 
         return saveResult.ResultObject
@@ -3219,7 +4050,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private async Task<(bool IsValid, string? ErrorCode, string? ErrorMessage)> ValidateAp2CheckoutMandateAsync(
         string? checkoutMandate,
         AgentIdentity? agentIdentity,
-        CheckoutSessionState sessionState,
+        string sessionId,
+        string currency,
+        long total,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(checkoutMandate))
@@ -3253,9 +4086,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             checkoutMandate,
             agentKeys,
             merchantKeys,
-            sessionState.SessionId,
-            sessionState.Currency,
-            sessionState.Totals.Total);
+            sessionId,
+            currency,
+            total);
     }
 
     private async Task<ProtocolResponse> BuildCompleteValidationFailureResponseAsync(
@@ -3360,6 +4193,92 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         return (token, formData, null);
     }
 
+    private async Task<Basket> RefreshAutomaticDiscountsAsync(Basket basket, string defaultCountry, CancellationToken ct)
+    {
+        if (_checkoutDiscountService == null)
+        {
+            return basket;
+        }
+
+        var refreshed = await _checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+            basket,
+            basket.ShippingAddress.CountryCode ?? defaultCountry,
+            ct);
+        basket = refreshed?.ResultObject ?? basket;
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        return basket;
+    }
+
+    private async Task<ProtocolPaymentHandler?> FindPaymentHandlerAsync(string handlerId, Guid sessionId, CancellationToken ct)
+    {
+        var handlers = await _paymentHandlerExporter.ExportHandlersAsync(ProtocolAliases.Ucp, sessionId.ToString(), ct);
+        return handlers.FirstOrDefault(h => string.Equals(h.HandlerId, handlerId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Puts the fee of the payment method that the agent chose in the total. Without a choice nothing changes.
+    /// </summary>
+    private async Task<Basket> ApplyRequestedPaymentMethodAsync(
+        Basket basket,
+        UcpPaymentRequestDto? payment,
+        string defaultCountry,
+        List<CheckoutMessageState> transientMessages,
+        CancellationToken ct)
+    {
+        var (instrument, _) = ResolvePaymentInstrument(payment);
+        var handlerId = instrument?.HandlerId?.Trim();
+        if (string.IsNullOrEmpty(handlerId))
+        {
+            return basket;
+        }
+
+        var handler = await FindPaymentHandlerAsync(handlerId, basket.Id, ct);
+        if (handler?.HandlerId.Split(':', 2) is not [var providerAlias, var methodAlias])
+        {
+            transientMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Warning,
+                Code = ProtocolMessageCodes.PaymentMethodUnavailable,
+                Path = "$.payment.instruments",
+                Content = $"Payment handler '{handlerId}' is not enabled or available."
+            });
+            return basket;
+        }
+
+        await SelectPaymentMethodAsync(basket.Id, providerAlias, methodAlias, defaultCountry, ct);
+        return await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basket.Id }, ct) ?? basket;
+    }
+
+    /// <summary>
+    /// Stores the payment method on the basket and calculates the basket with its fee, as the checkout page does.
+    /// Returns false when the basket already had this payment method.
+    /// </summary>
+    private async Task<bool> SelectPaymentMethodAsync(
+        Guid basketId,
+        string providerAlias,
+        string methodAlias,
+        string defaultCountry,
+        CancellationToken ct)
+    {
+        var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, ct);
+        if (basket == null || BasketCalculationService.IsPaymentMethodSelected(basket, providerAlias, methodAlias))
+        {
+            return false;
+        }
+
+        await _checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = basket.ShippingAddress.CountryCode ?? defaultCountry,
+            RegionCode = basket.ShippingAddress.CountyState?.RegionCode,
+            SelectedPaymentProviderAlias = providerAlias,
+            SelectedPaymentMethodAlias = methodAlias
+        }, ct);
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        await RefreshAutomaticDiscountsAsync(basket, defaultCountry, ct);
+        return true;
+    }
+
     private static object? SanitizePaymentForResponse(UcpPaymentRequestDto? payment)
     {
         if (payment?.Instruments == null || payment.Instruments.Count == 0)
@@ -3379,84 +4298,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 billing_address = i.BillingAddress,
                 display = i.Display
             }).ToList()
-        };
-    }
-
-    private CheckoutTotalsState BuildInvoiceTotalsState(Invoice invoice, CheckoutTotalsState fallback)
-    {
-        var currency = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? fallback.Currency : invoice.CurrencyCode;
-        var subtotal = ToMinorUnits(invoice.SubTotal, currency);
-        var discount = Math.Abs(ToMinorUnits(invoice.Discount, currency));
-        var shipping = ToMinorUnits(invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m, currency);
-        var fee = ToMinorUnits(invoice.PaymentFee ?? 0m, currency);
-        var tax = ToMinorUnits(invoice.Tax, currency);
-        var total = ToMinorUnits(invoice.Total, currency);
-
-        var computed = subtotal - discount + shipping + fee + tax;
-        if (invoice.PricesIncludeTax && computed > total)
-        {
-            var excess = computed - total;
-            if (shipping > 0 &&
-                invoice.ExtendedData != null &&
-                invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
-                decimal.TryParse(rateObj.UnwrapJsonElement()?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var shipRate) &&
-                shipRate > 0m)
-            {
-                var netShip = Math.Round(shipping / (1m + (shipRate / 100m)), 0, MidpointRounding.AwayFromZero);
-                var embeddedShipVat = Math.Max(0L, shipping - (long)netShip);
-                if (embeddedShipVat > 0 && excess >= embeddedShipVat)
-                {
-                    var reduceShip = Math.Min(excess, Math.Min(embeddedShipVat, shipping));
-                    shipping -= reduceShip;
-                    excess -= reduceShip;
-                }
-            }
-
-            var reduceSubtotal = Math.Min(excess, subtotal);
-            subtotal -= reduceSubtotal;
-            excess -= reduceSubtotal;
-            if (excess > 0 && shipping > 0)
-            {
-                var reduceShipping = Math.Min(excess, shipping);
-                shipping -= reduceShipping;
-            }
-
-            computed = subtotal - discount + shipping + fee + tax;
-        }
-
-        if (computed != total)
-        {
-            var drift = total - computed;
-            if (Math.Abs(drift) <= 2 && tax + drift >= 0)
-            {
-                tax += drift;
-            }
-            else
-            {
-                total = Math.Max(0L, computed);
-            }
-        }
-
-        var breakdown = new List<CheckoutTotalBreakdown>
-        {
-            new() { Type = "subtotal", Label = "Subtotal", Amount = subtotal }
-        };
-        if (discount > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "discount", Label = "Discount", Amount = -discount });
-        if (shipping > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fulfillment", Label = "Shipping", Amount = shipping });
-        if (fee > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fee", Label = "Payment Fee", Amount = fee });
-        if (tax > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "tax", Label = "Tax", Amount = tax });
-        breakdown.Add(new CheckoutTotalBreakdown { Type = "total", Label = "Total", Amount = total });
-
-        return new CheckoutTotalsState
-        {
-            Subtotal = subtotal,
-            Discount = discount,
-            Fulfillment = shipping,
-            Fee = fee,
-            Tax = tax,
-            Total = total,
-            Currency = currency,
-            Breakdown = breakdown
         };
     }
 
@@ -3540,10 +4381,41 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         Guid? invoiceId,
         CancellationToken ct)
     {
-        var persisted = await _protocolSessionStore.GetByIdAsync(sessionId, ct);
+        var persisted = await ReadMergedMetadataAsync(sessionId, updatedMetadata, ct);
         if (persisted == null)
         {
             return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            persisted.Status = status;
+        }
+        else
+        {
+            persisted.WithoutClaim();
+        }
+
+        if (invoiceId.HasValue)
+        {
+            persisted.InvoiceId = invoiceId;
+        }
+
+        await _protocolSessionStore.UpsertAsync(persisted, ct);
+    }
+
+    /// <summary>
+    /// The stored session with the UCP metadata of a request put into its state. Saves nothing.
+    /// </summary>
+    private async Task<ProtocolSession?> ReadMergedMetadataAsync(
+        Guid sessionId,
+        ProtocolSessionStateData updatedMetadata,
+        CancellationToken ct)
+    {
+        var persisted = await _protocolSessionStore.GetByIdAsync(sessionId, ct);
+        if (persisted == null)
+        {
+            return null;
         }
 
         // Preserve shipping/address fields written by CheckoutSessionService while updating UCP metadata fields
@@ -3572,24 +4444,21 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             : current.NegotiatedCapabilities;
         current.SupportsMultiGroup = updatedMetadata.SupportsMultiGroup ?? current.SupportsMultiGroup;
         current.Ap2Required = updatedMetadata.Ap2Required;
+        current.SourceMetadata = updatedMetadata.SourceMetadata ?? current.SourceMetadata;
         current.TerminalSnapshotJson = updatedMetadata.TerminalSnapshotJson ?? current.TerminalSnapshotJson;
-
-        if (!string.IsNullOrWhiteSpace(status))
-        {
-            persisted.Status = status;
-        }
-
-        if (invoiceId.HasValue)
-        {
-            persisted.InvoiceId = invoiceId;
-        }
-
+        current.Shown = updatedMetadata.Shown ?? current.Shown;
         persisted.StateJson = _protocolSessionStore.SerializeState(current);
-        await _protocolSessionStore.UpsertAsync(persisted, ct);
+        return persisted;
     }
 
     private async Task UpdateProtocolSessionStatusAsync(Guid sessionId, string status, CancellationToken ct)
     {
+        // Only a payment itself says that it goes on. The one that was read here may have ended.
+        if (status == ProtocolSessionStatuses.CompleteInProgress)
+        {
+            return;
+        }
+
         var persisted = await _protocolSessionStore.GetByIdAsync(sessionId, ct);
         if (persisted == null || string.Equals(persisted.Status, status, StringComparison.Ordinal))
         {
@@ -3666,19 +4535,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     Version = v,
                     Spec = $"https://ucp.dev/{v}/specification/catalog/",
                     Schema = $"https://ucp.dev/{v}/schemas/shopping/catalog_lookup.json"
-                }
-            ];
-        }
-
-        if (settings.Capabilities.IdentityLinking)
-        {
-            map[UcpCapabilityNames.IdentityLinking] =
-            [
-                new UcpCapability
-                {
-                    Version = v,
-                    Spec = $"https://ucp.dev/{v}/specification/identity-linking/",
-                    Schema = $"https://ucp.dev/{v}/schemas/common/identity_linking.json"
                 }
             ];
         }
@@ -4068,20 +4924,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Failed to load runtime store settings in UCPProtocolAdapter; falling back to appsettings.");
-            return null;
-        }
+        return _storeSettingsService == null ? null : await _storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
     private UcpSettings GetEffectiveUcp(MerchelloStoreRuntimeSettings? runtimeSettings)
@@ -4099,7 +4942,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
@@ -4162,13 +5004,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private static string? FirstNonEmpty(params string?[] values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
-
-    private static void StampUcpCheckoutChannel(Basket basket)
-    {
-        var protectedData = basket.GetProtectedExtendedData();
-        protectedData[Constants.ExtendedDataKeys.CheckoutChannel] = ProtocolAliases.Ucp;
-        basket.SetProtectedExtendedData(protectedData);
-    }
 
     #endregion
 }

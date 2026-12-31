@@ -1,7 +1,9 @@
 ﻿using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Merchello.Core.Products.Mapping;
 
@@ -47,7 +49,14 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         builder.Property(x => x.ViewAlias).HasMaxLength(200);
 
         // Extended data for digital products and plugin metadata
-        builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+        builder.Property(x => x.ExtendedData).HasConversion(
+            new ValueConverter<Dictionary<string, object>, string>(
+                v => ProductRootExtendedData.Serialize(v),
+                v => ProductRootExtendedData.Deserialize(v)),
+            new ValueComparer<Dictionary<string, object>>(
+                (l, r) => ProductRootExtendedData.Serialize(l) == ProductRootExtendedData.Serialize(r),
+                v => ProductRootExtendedData.Serialize(v).GetHashCode(),
+                v => ProductRootExtendedData.Deserialize(ProductRootExtendedData.Serialize(v))));
 
         // Shipping restriction
         builder.Property(x => x.AllowExternalCarrierShipping).HasDefaultValue(true);

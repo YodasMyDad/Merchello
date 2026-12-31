@@ -6,7 +6,7 @@ namespace Merchello.Core.Customers.Models;
 public enum MergeMarketingStrategy
 {
     /// <summary>
-    /// Opts the surviving customer in if either source or target accepted marketing.
+    /// Opts the surviving customer in if either source or target accepted marketing and neither opted out after that.
     /// </summary>
     OptInIfEither = 0,
 

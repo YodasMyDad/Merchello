@@ -6,6 +6,7 @@ using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.PayPal;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -56,6 +57,20 @@ public class PayPalPaymentProviderTests
         }
 
         return provider;
+    }
+
+    [Fact]
+    public void GetAvailablePaymentMethods_UsesPayPalBrandLogoForPayPalAndPayLater()
+    {
+        var factoryMock = new Mock<IHttpClientFactory>();
+        var loggerMock = new Mock<ILogger<PayPalPaymentProvider>>();
+        var provider = new PayPalPaymentProvider(factoryMock.Object, currencyService: null, logger: loggerMock.Object);
+
+        provider.Metadata.IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
+
+        var methods = provider.GetAvailablePaymentMethods();
+        methods.Single(m => m.Alias == "paypal").IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
+        methods.Single(m => m.Alias == "paylater").IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
     }
 
     [Fact]
@@ -954,6 +969,575 @@ public class PayPalPaymentProviderTests
         patchBodies.Count.ShouldBe(1);
         patchBodies[0].ShouldNotContain("/shipping/options");
     }
+
+    [Fact]
+    public async Task GetAvailablePaymentMethods_OnlyPayPalSupportsSubscriptions()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.NotFound, "{}"));
+        var methods = (await CreateConfiguredProviderAsync(handler)).GetAvailablePaymentMethods();
+
+        methods.Single(m => m.Alias == "paypal").SupportsSubscriptions.ShouldBeTrue();
+        methods.Single(m => m.Alias == "paylater").SupportsSubscriptions.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("connection-lost", true)]
+    [InlineData("timeout", true)]
+    [InlineData("unparseable", true)]
+    [InlineData("408", true)]
+    [InlineData("500", true)]
+    [InlineData("503", true)]
+    [InlineData("401", false)]
+    [InlineData("403", false)]
+    [InlineData("422", false)]
+    [InlineData("429", false)]
+    public async Task CaptureFailure_IsOnlyTransientWhenTheShopperMayHaveBeenCharged(string failure, bool isTransient)
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => CreateFailure(failure));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        result.Success.ShouldBeFalse();
+        result.Status.ShouldBe(PaymentResultStatus.Failed);
+        result.IsTransientFailure.ShouldBe(isTransient);
+
+        var expressResult = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        expressResult.Success.ShouldBeFalse();
+        expressResult.Status.ShouldBe(PaymentResultStatus.Failed);
+        expressResult.IsTransientFailure.ShouldBe(isTransient);
+    }
+
+    [Theory]
+    [InlineData("DECLINED", false)]
+    [InlineData("FAILED", false)]
+    [InlineData("SOME_NEW_STATUS", true)]
+    public async Task CaptureStatus_IsOnlyTransientWhenUnrecognised(string captureStatus, bool isTransient)
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => JsonResponse(HttpStatusCode.Created, OrderJson("COMPLETED", invoiceId.ToString(), captureStatus)));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isTransient);
+
+        var expressResult = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        expressResult.Success.ShouldBeFalse();
+        expressResult.IsTransientFailure.ShouldBe(isTransient);
+    }
+
+    [Fact]
+    public async Task OrderLookupFailure_IsNotTransient_BecauseNothingWasCaptured()
+    {
+        var captureCalls = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal))
+            {
+                return JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_sdk","token_type":"Bearer","expires_in":3600}""");
+            }
+
+            if (req.Method == HttpMethod.Post)
+            {
+                captureCalls++;
+            }
+
+            return JsonResponse(HttpStatusCode.ServiceUnavailable, "{}");
+        });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(Guid.NewGuid()));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+        captureCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RetryAfterLostCaptureResponse_ReturnsTheExistingCaptureInsteadOfADecline()
+    {
+        var invoiceId = Guid.NewGuid();
+        var captureCalls = 0;
+        using var handler = CreateOrderHandler(
+            OrderJson("COMPLETED", invoiceId.ToString(), "COMPLETED"),
+            () =>
+            {
+                captureCalls++;
+                return CreateFailure("422");
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        result.TransactionId.ShouldBe("CAP-1");
+        result.Amount.ShouldBe(50m);
+
+        var expressResult = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        expressResult.Status.ShouldBe(PaymentResultStatus.Completed);
+        expressResult.TransactionId.ShouldBe("CAP-1");
+        captureCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RetryAfterLostAuthorizeResponse_ReturnsTheExistingAuthorization()
+    {
+        var invoiceId = Guid.NewGuid();
+        var orderJson = OrderJson("COMPLETED", invoiceId.ToString(), "CREATED")
+            .Replace("\"intent\": \"CAPTURE\"", "\"intent\": \"AUTHORIZE\"")
+            .Replace("\"captures\"", "\"authorizations\"");
+        using var handler = CreateOrderHandler(orderJson, () => CreateFailure("422"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        result.Status.ShouldBe(PaymentResultStatus.Authorized);
+        result.TransactionId.ShouldBe("CAP-1");
+
+        var expressResult = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        expressResult.Status.ShouldBe(PaymentResultStatus.Authorized);
+        expressResult.TransactionId.ShouldBe("CAP-1");
+    }
+
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_RejectsAnOrderAlreadyCapturedForAnotherInvoice()
+    {
+        using var handler = CreateOrderHandler(
+            OrderJson("COMPLETED", Guid.NewGuid().ToString(), "COMPLETED"),
+            () => CreateFailure("422"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(Guid.NewGuid()));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_LinksOrderToInvoiceBeforeCapturing_SoWebhooksCanBeMatched()
+    {
+        var invoiceId = Guid.NewGuid();
+        List<string> calls = [];
+        string? patchBody = null;
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", customId: null),
+            () =>
+            {
+                calls.Add("capture");
+                return JsonResponse(HttpStatusCode.Created, OrderJson("COMPLETED", invoiceId.ToString(), "PENDING"));
+            },
+            body =>
+            {
+                calls.Add("patch");
+                patchBody = body;
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+
+        result.Status.ShouldBe(PaymentResultStatus.Pending);
+        string.Join(",", calls).ShouldBe("patch,capture");
+        using var doc = JsonDocument.Parse(patchBody!);
+        var patch = doc.RootElement.EnumerateArray().Single();
+        patch.GetProperty("path").GetString().ShouldBe("/purchase_units/@reference_id=='default'/custom_id");
+        patch.GetProperty("value").GetString().ShouldBe(invoiceId.ToString());
+    }
+
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_StillCapturesWhenLinkingTheInvoiceFails()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", customId: null),
+            () => JsonResponse(HttpStatusCode.Created, OrderJson("COMPLETED", customId: null, "COMPLETED")),
+            _ => CreateFailure("422"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        result.TransactionId.ShouldBe("CAP-1");
+    }
+
+    [Theory]
+    [InlineData("connection-lost", true)]
+    [InlineData("timeout", true)]
+    [InlineData("unparseable", true)]
+    [InlineData("408", true)]
+    [InlineData("500", true)]
+    [InlineData("403", false)]
+    [InlineData("422", false)]
+    [InlineData("429", false)]
+    public async Task ChargeVaultedMethodAsync_IsOnlyTransientWhenTheShopperMayHaveBeenCharged(string failure, bool isTransient)
+    {
+        using var handler = new StubHttpMessageHandler((req, _) =>
+            req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)
+                ? JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_vault","expires_in":3600}""")
+                : CreateFailure(failure));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ChargeVaultedMethodAsync(CreateVaultedChargeRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isTransient);
+    }
+
+    [Theory]
+    [InlineData("connection-lost")]
+    [InlineData("timeout")]
+    [InlineData("503")]
+    public async Task ChargeVaultedMethodAsync_IsNotTransientWhenPayPalCouldNotBeReachedToAuthenticate(string failure)
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => CreateFailure(failure));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ChargeVaultedMethodAsync(CreateVaultedChargeRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_RefundFailed_MapsToRefundFailure()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.NotFound, "{}"));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessWebhookAsync(
+            """
+            {
+              "id": "WH-REFUND-FAILED",
+              "event_type": "PAYMENT.REFUND.FAILED",
+              "resource": {
+                "id": "REFUND-1",
+                "status": "FAILED",
+                "amount": { "currency_code": "GBP", "value": "12.50" },
+                "links": [
+                  { "href": "https://api.paypal.com/v2/payments/refunds/REFUND-1", "rel": "self", "method": "GET" },
+                  { "href": "https://api.paypal.com/v2/payments/captures/CAP-1", "rel": "up", "method": "GET" }
+                ]
+              }
+            }
+            """,
+            new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.RefundFailed);
+        result.TransactionId.ShouldBe("REFUND-1");
+        result.OriginalTransactionId.ShouldBe("CAP-1");
+    }
+
+    [Theory]
+    [InlineData("PAYMENT.CAPTURE.DENIED")]
+    [InlineData("PAYMENT.CAPTURE.DECLINED")]
+    public async Task ProcessWebhookAsync_CaptureDeclined_MapsToPaymentFailed(string eventType)
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.NotFound, "{}"));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessWebhookAsync(
+            $$"""
+            {
+              "id": "WH-DECLINED",
+              "event_type": "{{eventType}}",
+              "resource": { "id": "CAP-1", "status": "DECLINED", "custom_id": "{{invoiceId}}" }
+            }
+            """,
+            new Dictionary<string, string>());
+
+        result.EventType.ShouldBe(WebhookEventType.PaymentFailed);
+        result.TransactionId.ShouldBe("CAP-1");
+        result.InvoiceId.ShouldBe(invoiceId);
+    }
+
+    [Theory]
+    [InlineData(-71, true)]
+    [InlineData(-74, false)]
+    [InlineData(1, false)]
+    public async Task ValidateWebhookAsync_AcceptsPayPalsThreeDayRetryPeriod(int hoursFromNow, bool isValid)
+    {
+        using var handler = new StubHttpMessageHandler((req, _) =>
+            req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)
+                ? JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_wh","expires_in":3600}""")
+                : JsonResponse(HttpStatusCode.OK, """{"verification_status":"SUCCESS"}"""));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ValidateWebhookAsync("""{"id":"WH-1"}""", new Dictionary<string, string>
+        {
+            ["PAYPAL-TRANSMISSION-ID"] = "tx-id",
+            ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.AddHours(hoursFromNow).ToString("O"),
+            ["PAYPAL-CERT-URL"] = "https://api.sandbox.paypal.com/cert",
+            ["PAYPAL-AUTH-ALGO"] = "SHA256withRSA",
+            ["PAYPAL-TRANSMISSION-SIG"] = "sig-value"
+        });
+
+        result.ShouldBe(isValid);
+    }
+
+    private static Dictionary<string, string> CreateSignatureHeaders() => new()
+    {
+        ["PAYPAL-TRANSMISSION-ID"] = "tx-id",
+        ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.ToString("O"),
+        ["PAYPAL-CERT-URL"] = "https://api.sandbox.paypal.com/cert?a=1&b=2",
+        ["PAYPAL-AUTH-ALGO"] = "SHA256withRSA",
+        ["PAYPAL-TRANSMISSION-SIG"] = "sig+value/=="
+    };
+
+    private static StubHttpMessageHandler CreateVerifyHandler(Func<string?, HttpResponseMessage> verify) => new((req, body) =>
+        req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)
+            ? JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_wh","expires_in":3600}""")
+            : verify(body));
+
+    /// <summary>PayPal compares the event with what it sent, so an event written anew does not pass.</summary>
+    [Fact]
+    public async Task ValidateWebhookAsync_ReturnsTheEventToPayPal_CharacterForCharacter()
+    {
+        const string payload = """
+            {"id":"WH-1",  "amount" : 10.00, "price":1.50E+2,
+              "summary":"Men's jacket for José & Zoë <b>+1</b> \/ \u00e9 \"new\" 😀", "empty":{ }}
+            """;
+        string? sent = null;
+        using var handler = CreateVerifyHandler(body =>
+        {
+            sent = body;
+            return JsonResponse(HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        });
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        (await provider.ValidateWebhookAsync(payload, CreateSignatureHeaders())).ShouldBeTrue();
+
+        sent.ShouldNotBeNull().ShouldContain(payload);
+        using var request = JsonDocument.Parse(sent);
+        request.RootElement.GetProperty("webhook_id").GetString().ShouldBe("WH-TEST-123");
+        request.RootElement.GetProperty("transmission_id").GetString().ShouldBe("tx-id");
+        request.RootElement.GetProperty("transmission_sig").GetString().ShouldBe("sig+value/==");
+        request.RootElement.GetProperty("cert_url").GetString().ShouldBe("https://api.sandbox.paypal.com/cert?a=1&b=2");
+        request.RootElement.GetProperty("auth_algo").GetString().ShouldBe("SHA256withRSA");
+        request.RootElement.TryGetProperty("transmission_time", out _).ShouldBeTrue();
+        request.RootElement.GetProperty("webhook_event").GetProperty("id").GetString().ShouldBe("WH-1");
+    }
+
+    /// <summary>"Invalid signature" is final for the caller, so it may only be said when PayPal said it.</summary>
+    [Theory]
+    [InlineData("connection-lost")]
+    [InlineData("timeout")]
+    [InlineData("500")]
+    [InlineData("503")]
+    [InlineData("429")]
+    [InlineData("401")]
+    [InlineData("not-json")]
+    [InlineData("no-status")]
+    public async Task ValidateWebhookAsync_PayPalGivesNoVerdict_IsNotCalledInvalid(string answer)
+    {
+        using var handler = CreateVerifyHandler(_ => answer switch
+        {
+            "connection-lost" => throw new HttpRequestException("connection lost"),
+            "timeout" => throw new TaskCanceledException("timeout"),
+            "not-json" => JsonResponse(HttpStatusCode.OK, "<html>"),
+            "no-status" => JsonResponse(HttpStatusCode.OK, "{}"),
+            _ => JsonResponse((HttpStatusCode)int.Parse(answer), "{}")
+        });
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        await Should.ThrowAsync<Exception>(() => provider.ValidateWebhookAsync("""{"id":"WH-1"}""", CreateSignatureHeaders()));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.OK, """{"verification_status":"FAILURE"}""")]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.BadRequest, """{"name":"VALIDATION_ERROR"}""")]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.NotFound, "{}")]
+    [InlineData("""{"id":""", HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""")]
+    [InlineData("""{"id":"WH-1"},"webhook_event":{"id":"WH-2"}""", HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""")]
+    public async Task ValidateWebhookAsync_RefusedByPayPalOrUnreadable_IsInvalid(string payload, HttpStatusCode status, string answer)
+    {
+        using var handler = CreateVerifyHandler(_ => JsonResponse(status, answer));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        (await provider.ValidateWebhookAsync(payload, CreateSignatureHeaders())).ShouldBeFalse();
+    }
+
+    private static ProcessPaymentRequest CreateProcessRequest(Guid invoiceId) => new()
+    {
+        InvoiceId = invoiceId,
+        ProviderAlias = "paypal",
+        MethodAlias = "paypal",
+        AuthorizationToken = "ORDER-1",
+        Amount = 50m,
+        CurrencyCode = "GBP",
+        IdempotencyKey = "attempt-1"
+    };
+
+    [Theory]
+    [InlineData("\"value\": \"49.00\"", "GBP")]
+    [InlineData("\"value\": \"50.00\"", "USD")]
+    public async Task ProcessExpressCheckoutAsync_CapturedWithAnotherAmountOrCurrency_IsNotCalledFailed(string value, string currency)
+    {
+        var invoiceId = Guid.NewGuid();
+        var captured = OrderJson("COMPLETED", invoiceId.ToString(), "COMPLETED")
+            .Replace("\"payments\": { \"captures\": [ { \"id\": \"CAP-1\", \"status\": \"COMPLETED\", \"amount\": { \"currency_code\": \"GBP\", \"value\": \"50.00\" }",
+                $"\"payments\": {{ \"captures\": [ {{ \"id\": \"CAP-1\", \"status\": \"COMPLETED\", \"amount\": {{ \"currency_code\": \"{currency}\", {value} }}");
+        captured.ShouldContain(value);
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => JsonResponse(HttpStatusCode.Created, captured));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var process = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        process.IsTransientFailure.ShouldBeTrue("control: " + process.ErrorMessage);
+
+        var express = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBeTrue($"captured, but: {express.Status} '{express.ErrorMessage}'");
+        express.TransactionId.ShouldBe("CAP-1");
+    }
+
+    [Theory]
+    [InlineData("connection-lost")]
+    [InlineData("timeout")]
+    [InlineData("500")]
+    [InlineData("503")]
+    [InlineData("429")]
+    [InlineData("unparseable")]
+    public async Task OneClick_SendsOneCapture(string failure)
+    {
+        var invoiceId = Guid.NewGuid();
+        var captures = 0;
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () =>
+            {
+                captures++;
+                return CreateFailure(failure);
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        captures.ShouldBe(1);
+        await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        captures.ShouldBe(2);
+    }
+
+    /// <summary>
+    /// An earlier request already took the money, and PayPal does not name an invoice. Asking PayPal to capture again
+    /// would only bring a refusal, which says nothing about the first payment.
+    /// </summary>
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_AlreadyCapturedOrderWithoutInvoice_IsUnclearAndNotCapturedAgain()
+    {
+        var captures = 0;
+        using var handler = CreateOrderHandler(
+            OrderJson("COMPLETED", customId: null, "COMPLETED"),
+            () =>
+            {
+                captures++;
+                return CreateFailure("422");
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(Guid.NewGuid()));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeTrue();
+        result.TransactionId.ShouldBe("CAP-1");
+        captures.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("none", true)]
+    [InlineData("another", false)]
+    [InlineData("ours-other-amount", true)]
+    public async Task ProcessPaymentAsync_AlreadyCapturedOrderThatDoesNotFit_IsOnlyAFailureWhenItNamesAnotherInvoice(string kind, bool isUnclear)
+    {
+        var invoiceId = Guid.NewGuid();
+        var customId = kind switch { "none" => null, "another" => Guid.NewGuid().ToString(), _ => invoiceId.ToString() };
+        var order = OrderJson("COMPLETED", customId, "COMPLETED");
+        using var handler = CreateOrderHandler(
+            kind == "ours-other-amount" ? order.Replace("50.00", "49.00") : order,
+            () => CreateFailure("422"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isUnclear, result.ErrorMessage);
+        result.TransactionId.ShouldBe(isUnclear ? "CAP-1" : null);
+    }
+
+    private static ExpressCheckoutRequest CreateExpressRequest(Guid invoiceId) => new()
+    {
+        BasketId = Guid.NewGuid(),
+        MethodAlias = "paypal",
+        PaymentToken = "ORDER-1",
+        Amount = 50m,
+        Currency = "GBP",
+        CustomerData = new ExpressCheckoutCustomerData { Email = "buyer@example.com", FullName = "Buyer" },
+        ProviderData = new Dictionary<string, string> { ["invoiceId"] = invoiceId.ToString() }
+    };
+
+    private static ChargeVaultedMethodRequest CreateVaultedChargeRequest() => new()
+    {
+        InvoiceId = Guid.NewGuid(),
+        CustomerId = Guid.NewGuid(),
+        ProviderMethodId = "vault_tok",
+        Amount = 50m,
+        CurrencyCode = "GBP",
+        IdempotencyKey = "attempt-1"
+    };
+
+    private static string OrderJson(string status, string? customId, string? captureStatus = null)
+    {
+        var customIdJson = customId == null ? string.Empty : $"\"custom_id\": \"{customId}\",";
+        var paymentsJson = captureStatus == null
+            ? string.Empty
+            : $$"""
+              , "payments": { "captures": [ { "id": "CAP-1", "status": "{{captureStatus}}", "amount": { "currency_code": "GBP", "value": "50.00" } } ] }
+              """;
+
+        return $$"""
+            {
+              "id": "ORDER-1",
+              "intent": "CAPTURE",
+              "status": "{{status}}",
+              "purchase_units": [
+                { "reference_id": "default", {{customIdJson}} "amount": { "currency_code": "GBP", "value": "50.00" } {{paymentsJson}} }
+              ]
+            }
+            """;
+    }
+
+    private static HttpResponseMessage CreateFailure(string failure) => failure switch
+    {
+        "connection-lost" => throw new HttpRequestException("Connection reset"),
+        "timeout" => throw new TaskCanceledException("The request timed out"),
+        "unparseable" => JsonResponse(HttpStatusCode.Created, "<html>gateway</html>"),
+        _ => JsonResponse((HttpStatusCode)int.Parse(failure), """{"name":"ERROR","message":"Request failed","debug_id":"d1"}""")
+    };
+
+    private static StubHttpMessageHandler CreateOrderHandler(
+        string existingOrderJson,
+        Func<HttpResponseMessage> capture,
+        Func<string?, HttpResponseMessage>? patch = null) => new((req, body) =>
+    {
+        var path = req.RequestUri!.AbsolutePath;
+        if (path.EndsWith("/v1/oauth2/token", StringComparison.Ordinal))
+        {
+            return JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_sdk","token_type":"Bearer","expires_in":3600}""");
+        }
+
+        if (path.EndsWith("/v2/checkout/orders/ORDER-1/capture", StringComparison.Ordinal))
+        {
+            return capture();
+        }
+
+        return req.Method == HttpMethod.Get
+            ? JsonResponse(HttpStatusCode.OK, existingOrderJson)
+            : patch?.Invoke(body) ?? new HttpResponseMessage(HttpStatusCode.NoContent);
+    });
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json) =>
         new(statusCode)

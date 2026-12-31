@@ -34,12 +34,19 @@ public class GiftCardDsarExportContributor(
                     .Where(gc =>
                         gc.PurchasedByCustomerId == customerId ||
                         gc.IssuedToCustomerId == customerId ||
-                        (!string.IsNullOrEmpty(normalizedEmail) &&
+                        (gc.IssuedToCustomerId == null &&
+                         !string.IsNullOrEmpty(normalizedEmail) &&
                          gc.RecipientEmail != null &&
                          gc.RecipientEmail.ToLower() == normalizedEmail))
                     .OrderByDescending(gc => gc.DateCreated)
                     .ToListAsync(ct));
             scope.Complete();
+
+            // SQL Server compares text by its collation, where straße is strasse. That can be the address of somebody else.
+            cards = cards
+                .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId ||
+                             string.Equals(gc.RecipientEmail?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
         else
         {
@@ -55,7 +62,8 @@ public class GiftCardDsarExportContributor(
         foreach (var card in cards)
         {
             var isRecipient = card.IssuedToCustomerId == customerId ||
-                              (!string.IsNullOrEmpty(normalizedEmail) &&
+                              (card.IssuedToCustomerId == null &&
+                               !string.IsNullOrEmpty(normalizedEmail) &&
                                string.Equals(card.RecipientEmail?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
             var isPurchaser = card.PurchasedByCustomerId == customerId;
             var role = isPurchaser && isRecipient ? "PurchaserAndRecipient" : isRecipient ? "Recipient" : "Purchaser";

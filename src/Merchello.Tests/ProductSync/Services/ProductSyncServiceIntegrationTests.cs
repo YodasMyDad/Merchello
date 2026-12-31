@@ -481,6 +481,10 @@ public class ProductSyncServiceIntegrationTests
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CleanupBuckets>>>()))
                     .Returns((Func<MerchelloDbContext, Task<CleanupBuckets>> func) => func(dbContext));
 
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<(Guid, ProductSyncDirection)>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<(Guid, ProductSyncDirection)>>> func) => func(dbContext));
+
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
 

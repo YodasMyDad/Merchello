@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
@@ -9,6 +10,7 @@ using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -26,13 +28,15 @@ public class CustomerDataSyncProcessor(
     DataSyncRunRecordFactory recordFactory,
     ILogger<CustomerDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     private const int BatchSize = 100;
     private const string ShopifyCustomerIdKey = "Shopify:CustomerId";
     private const string AcceptsSmsKey = "Shopify:AcceptsSmsMarketing";
     private const string AcceptsWhatsAppKey = "Shopify:AcceptsWhatsAppMarketing";
     private const string SynthesizedEmailKey = "DataSync:SynthesizedEmail";
+    private const string UnclearCustomer =
+        "the row has no customer ID and no email address, and it can be a customer that exists already, so it was skipped. Fill in the ID or the email address from the export.";
 
     public DataSyncEntityType EntityType => DataSyncEntityType.Customers;
 
@@ -50,87 +54,12 @@ public class CustomerDataSyncProcessor(
 
         var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
 
-        // Preload lookup indexes for existing non-anonymized customers (by Email and by Shopify:CustomerId)
-        Dictionary<string, Guid> emailToCustomerId;
-        Dictionary<string, Guid> externalIdToCustomerId;
-        HashSet<Guid> currentStoreCustomerIds;
-        HashSet<Guid> otherStoreCustomerIds;
-
-        using (var preloadScope = efCoreScopeProvider.CreateScope())
-        {
-            (emailToCustomerId, externalIdToCustomerId, currentStoreCustomerIds, otherStoreCustomerIds) = await preloadScope.ExecuteWithContextAsync(async db =>
-            {
-                var existing = await db.Customers.AsNoTracking()
-                    .Where(c => !c.IsAnonymized)
-                    .Select(c => new { c.Id, c.Email, c.ExtendedData })
-                    .ToListAsync(ct);
-
-                var byEmail = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-                var byExtId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-
-                foreach (var c in existing)
-                {
-                    if (!string.IsNullOrWhiteSpace(c.Email))
-                    {
-                        byEmail.TryAdd(c.Email.Trim(), c.Id);
-                    }
-
-                    if (c.ExtendedData.TryGetValue(ShopifyCustomerIdKey, out var extObj))
-                    {
-                        var extStr = extObj.UnwrapJsonElement()?.ToString();
-                        if (!string.IsNullOrWhiteSpace(extStr))
-                        {
-                            byExtId.TryAdd(extStr.Trim(), c.Id);
-                        }
-                    }
-                }
-
-                var inCurrentStore = new HashSet<Guid>();
-                var inOtherStore = new HashSet<Guid>();
-                if (isRestrictedStoreScope && storeContext != null)
-                {
-                    var scopeFilter = storeContext.GetScopeFilter();
-                    var invoicePairs = await db.Invoices.AsNoTracking()
-                        .Select(i => new { i.CustomerId, i.StoreId })
-                        .Distinct()
-                        .ToListAsync(ct);
-                    foreach (var pair in invoicePairs)
-                    {
-                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
-                        {
-                            inCurrentStore.Add(pair.CustomerId);
-                        }
-                        else
-                        {
-                            inOtherStore.Add(pair.CustomerId);
-                        }
-                    }
-
-                    var runStorePairs = await (
-                        from rec in db.DataSyncRunRecords.AsNoTracking()
-                        join run in db.DataSyncRuns.AsNoTracking() on rec.RunId equals run.Id
-                        where rec.EntityKind == "Customer" && rec.Action == DataSyncRecordAction.Created
-                        select new { rec.EntityId, run.StoreId })
-                        .Distinct()
-                        .ToListAsync(ct);
-                    foreach (var pair in runStorePairs)
-                    {
-                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
-                        {
-                            inCurrentStore.Add(pair.EntityId);
-                        }
-                        else
-                        {
-                            inOtherStore.Add(pair.EntityId);
-                        }
-                    }
-                }
-
-                return (byEmail, byExtId, inCurrentStore, inOtherStore);
-            });
-            preloadScope.Complete();
-        }
-
+        var lookups = await LoadLookupsAsync(isRestrictedStoreScope, ct);
+        FindSharedIds(mappedRows, lookups, truncateEnabled);
+        var rowsByCustomer = GroupByCustomer(mappedRows, lookups, opts, truncateEnabled);
+        var createdIds = new HashSet<Guid>();
+        // Another row of the file may belong to a customer that this import just created, who has nothing to lose
+        var planForCreated = new DataSyncImportPlan { UpdateMode = DataSyncUpdateMode.PatchNonEmpty };
         var addressesCreated = 0;
 
         for (var batchStart = 0; batchStart < mappedRows.Count; batchStart += BatchSize)
@@ -143,26 +72,9 @@ public class CustomerDataSyncProcessor(
             {
                 foreach (var row in batch)
                 {
-                    var extId = CleanLeadingApostrophe(row.Get("ExternalId"));
-                    if (!string.IsNullOrWhiteSpace(extId) && externalIdToCustomerId.TryGetValue(extId, out var byExt))
+                    if (FindExisting(row, lookups, opts, truncateEnabled).CustomerId is { } existing)
                     {
-                        batchExistingIds.Add(byExt);
-                        continue;
-                    }
-
-                    var rawEm = row.Get("Email");
-                    if (!string.IsNullOrWhiteSpace(rawEm))
-                    {
-                        var normEm = rawEm.Trim().ToLowerInvariant();
-                        if (truncateEnabled)
-                        {
-                            normEm = DataSyncHelpers.Truncate(normEm, 254)!;
-                        }
-
-                        if (emailToCustomerId.TryGetValue(normEm, out var byEm))
-                        {
-                            batchExistingIds.Add(byEm);
-                        }
+                        batchExistingIds.Add(existing);
                     }
                 }
             }
@@ -175,48 +87,53 @@ public class CustomerDataSyncProcessor(
                     var localAddressesCreated = 0;
                     // Track entities created/loaded within this scope so duplicate rows in the same batch update cleanly
                     var scopeCustomersById = new Dictionary<Guid, Customer>();
-                    var scopeAddressHashes = new Dictionary<Guid, HashSet<string>>();
+                    var scopeAddresses = new Dictionary<Guid, List<CustomerAddress>>();
 
                     if (batchExistingIds.Count > 0)
                     {
                         var existingIdList = batchExistingIds.ToList();
-                        var preloadedCustomers = await db.Customers
-                            .Where(c => existingIdList.Contains(c.Id))
+                        // A customer can be erased after the file was matched. Their row is skipped then. The update
+                        // changes nothing, but makes an erasure wait for this batch.
+                        var batchCustomers = db.Customers.Where(c => existingIdList.Contains(c.Id) && !c.IsAnonymized);
+                        await batchCustomers.ExecuteUpdateAsync(s => s.SetProperty(c => c.IsAnonymized, c => c.IsAnonymized), ct);
+                        var preloadedCustomers = await batchCustomers
                             .ToListAsync(ct);
                         foreach (var c in preloadedCustomers)
                         {
                             scopeCustomersById[c.Id] = c;
                         }
 
-                        var preloadedAddresses = await db.CustomerAddresses.AsNoTracking()
-                            .Where(a => existingIdList.Contains(a.CustomerId))
-                            .Select(a => new { a.CustomerId, a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode })
-                            .ToListAsync(ct);
-                        foreach (var id in existingIdList)
-                        {
-                            scopeAddressHashes[id] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        }
-
-                        foreach (var a in preloadedAddresses)
-                        {
-                            scopeAddressHashes[a.CustomerId].Add(BuildAddressHash(a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode));
-                        }
+                        scopeAddresses = await LoadAddressesAsync(db.CustomerAddresses, existingIdList, ct);
                     }
 
                     foreach (var row in batch)
                     {
-                        var externalId = CleanLeadingApostrophe(row.Get("ExternalId"));
                         var firstName = DataSyncHelpers.Truncate(row.Get("FirstName"), 200);
                         var lastName = DataSyncHelpers.Truncate(row.Get("LastName"), 200);
                         var rawEmail = row.Get("Email");
-                        var phone = CleanLeadingApostrophe(row.Get("Phone"));
-                        if (truncateEnabled)
+                        var phone = DataSyncHelpers.Truncate(CleanLeadingApostrophe(row.Get("Phone")), 50);
+                        var match = FindExisting(row, lookups, opts, truncateEnabled);
+                        var (existingId, externalId, isErased) = match;
+                        if (match.IsUnclear)
                         {
-                            phone = DataSyncHelpers.Truncate(phone, 50);
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Validation,
+                                "customer_not_identified", $"Row {row.RowNumber}: {UnclearCustomer}", row.RowNumber, $"Row {row.RowNumber}", field: "Email"));
+                            continue;
+                        }
+
+                        if (isErased)
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Validation,
+                                "erased_customer_skipped",
+                                $"Row {row.RowNumber} skipped: this customer was erased after the file was exported and is not created again.",
+                                row.RowNumber, $"Row {row.RowNumber}"));
+                            continue;
                         }
 
                         var synthesizedEmail = false;
-                        if (string.IsNullOrWhiteSpace(rawEmail))
+                        if (string.IsNullOrWhiteSpace(rawEmail) && !existingId.HasValue)
                         {
                             if (opts.MissingEmailPolicy == DataSyncMissingEmailPolicy.SynthesizePlaceholder)
                             {
@@ -242,13 +159,8 @@ public class CustomerDataSyncProcessor(
                             }
                         }
 
-                        var normalizedEmail = rawEmail.Trim().ToLowerInvariant();
-                        if (truncateEnabled)
-                        {
-                            normalizedEmail = DataSyncHelpers.Truncate(normalizedEmail, 254)!;
-                        }
-
-                        if (!synthesizedEmail && !DataSyncHelpers.IsValidEmail(normalizedEmail))
+                        var normalizedEmail = NormalizeEmail(rawEmail, truncateEnabled) ?? string.Empty;
+                        if (normalizedEmail.Length > 0 && !synthesizedEmail && !DataSyncHelpers.IsValidEmail(normalizedEmail))
                         {
                             result.ItemsSkipped++;
                             result.Issues.Add(issueFactory.Create(
@@ -262,17 +174,6 @@ public class CustomerDataSyncProcessor(
                                 field: "Email",
                                 rawValue: normalizedEmail));
                             continue;
-                        }
-
-                        // Match existing customer by ExternalId first, then normalized Email
-                        Guid? existingId = null;
-                        if (!string.IsNullOrWhiteSpace(externalId) && externalIdToCustomerId.TryGetValue(externalId, out var byExt))
-                        {
-                            existingId = byExt;
-                        }
-                        else if (emailToCustomerId.TryGetValue(normalizedEmail, out var byEm))
-                        {
-                            existingId = byEm;
                         }
 
                         var tags = ParseTags(row.Get("Tags"));
@@ -297,8 +198,8 @@ public class CustomerDataSyncProcessor(
                             }
 
                             if (isRestrictedStoreScope &&
-                                !currentStoreCustomerIds.Contains(existingId.Value) &&
-                                otherStoreCustomerIds.Contains(existingId.Value))
+                                !lookups.CurrentStoreCustomerIds.Contains(existingId.Value) &&
+                                lookups.OtherStoreCustomerIds.Contains(existingId.Value))
                             {
                                 result.ItemsSkipped++;
                                 result.Issues.Add(issueFactory.Create(
@@ -326,55 +227,57 @@ public class CustomerDataSyncProcessor(
                             }
 
                             targetCustomer = existingCustomer;
-                            if (!string.IsNullOrWhiteSpace(firstName)) targetCustomer.FirstName = firstName;
-                            if (!string.IsNullOrWhiteSpace(lastName)) targetCustomer.LastName = lastName;
-                            if (!string.IsNullOrWhiteSpace(phone)) targetCustomer.Phone = DataSyncHelpers.Truncate(phone, 50);
-                            if (!string.IsNullOrWhiteSpace(notes)) targetCustomer.Notes = DataSyncHelpers.Truncate(notes, 2000);
-                            if (taxExemptRaw.HasValue)
+                            var addresses = scopeAddresses.GetValueOrDefault(targetCustomer.Id) ?? [];
+                            scopeAddresses[targetCustomer.Id] = addresses;
+                            var update = ReadUpdate(row, rowsByCustomer.GetValueOrDefault(targetCustomer.Id), targetCustomer, addresses, externalId,
+                                createdIds.Contains(targetCustomer.Id) ? planForCreated : context.Plan);
+                            if (update.TaxExempt == true && IsTaxExemptBlocked(targetCustomer, lookups, isRestrictedStoreScope))
                             {
-                                if (isRestrictedStoreScope &&
-                                    taxExemptRaw.Value &&
-                                    !targetCustomer.TaxExempt &&
-                                    (otherStoreCustomerIds.Contains(targetCustomer.Id) || targetCustomer.MemberKey.HasValue))
-                                {
-                                    result.Issues.Add(issueFactory.Create(
-                                        context.Run.Id,
-                                        DataSyncIssueSeverity.Warning,
-                                        DataSyncStage.Validation,
-                                        "tax_exempt_escalation_blocked",
-                                        $"Row {row.RowNumber}: TaxExempt elevation ignored in restricted store scope for a shared or member-linked customer.",
-                                        row.RowNumber,
-                                        externalId ?? $"Row {row.RowNumber}",
-                                        field: "TaxExempt"));
-                                }
-                                else
-                                {
-                                    targetCustomer.TaxExempt = taxExemptRaw.Value;
-                                }
+                                update = update with { TaxExempt = null };
+                                result.Issues.Add(issueFactory.Create(
+                                    context.Run.Id,
+                                    DataSyncIssueSeverity.Warning,
+                                    DataSyncStage.Validation,
+                                    "tax_exempt_escalation_blocked",
+                                    $"Row {row.RowNumber}: TaxExempt elevation ignored in restricted store scope for a shared or member-linked customer.",
+                                    row.RowNumber,
+                                    externalId ?? $"Row {row.RowNumber}",
+                                    field: "TaxExempt"));
                             }
 
-                            if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
-                            if (acceptsEmailRaw.HasValue && acceptsEmailRaw.Value != targetCustomer.AcceptsMarketing)
+                            if (update.IgnoresEmail)
                             {
-                                targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
-                                targetCustomer.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow;
-                                targetCustomer.MarketingConsentSource = Constants.MarketingConsentSources.Import;
-                                targetCustomer.MarketingOptInLevel = acceptsEmailRaw.Value
-                                    ? Customers.Models.MarketingOptInLevel.SingleOptIn
-                                    : Customers.Models.MarketingOptInLevel.Unknown;
+                                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Validation,
+                                    "customer_email_not_changed",
+                                    $"Row {row.RowNumber}: the customer was found by ID, but has another email address. An import does not change the email address of an existing customer.",
+                                    row.RowNumber, externalId ?? $"Row {row.RowNumber}", field: "Email"));
                             }
-                            if (tags.Count > 0)
-                            {
-                                var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                                targetCustomer.SetTags(mergedTags);
-                            }
-
-                            ApplyCustomerExtendedData(targetCustomer.ExtendedData, externalId, acceptsSms, acceptsWhatsApp, synthesizedEmail);
-                            targetCustomer.DateUpdated = DateTime.UtcNow;
-                            db.Entry(targetCustomer).Property(c => c.ExtendedData).IsModified = true;
 
                             result.ItemsUpdated++;
-                            var updatedRecord = recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, normalizedEmail);
+                            update.ApplyTo(targetCustomer);
+                            var (addedAddresses, incompleteAddresses) = AddCustomerAddresses(
+                                db, targetCustomer, row, targetCustomer.FirstName, targetCustomer.LastName, addresses, isNewCustomer: false);
+                            localAddressesCreated += addedAddresses;
+                            if (incompleteAddresses > 0)
+                            {
+                                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                                    "customer_address_incomplete",
+                                    $"Row {row.RowNumber}: the row has an address that this customer does not have, but its street, city, postcode or country is blank, so it was not added.",
+                                    row.RowNumber, externalId ?? $"Row {row.RowNumber}", field: "AddressOne"));
+                            }
+
+                            if (!update.HasChanges && addedAddresses == 0)
+                            {
+                                continue;
+                            }
+
+                            targetCustomer.DateUpdated = DateTime.UtcNow;
+                            if (update.ExtendedData.Count > 0)
+                            {
+                                db.Entry(targetCustomer).Property(c => c.ExtendedData).IsModified = true;
+                            }
+
+                            var updatedRecord = recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, targetCustomer.Email);
                             result.Records.Add(updatedRecord);
                             context.SharedRecords.Add(updatedRecord);
                         }
@@ -399,22 +302,24 @@ public class CustomerDataSyncProcessor(
 
                             db.Customers.Add(targetCustomer);
                             scopeCustomersById[targetCustomer.Id] = targetCustomer;
-                            emailToCustomerId[normalizedEmail] = targetCustomer.Id;
-                            currentStoreCustomerIds.Add(targetCustomer.Id);
+                            lookups.EmailToCustomerId[normalizedEmail] = targetCustomer.Id;
+                            lookups.CustomerIds.Add(targetCustomer.Id);
+                            lookups.CurrentStoreCustomerIds.Add(targetCustomer.Id);
                             if (!string.IsNullOrWhiteSpace(externalId))
                             {
-                                externalIdToCustomerId[externalId] = targetCustomer.Id;
+                                lookups.ExternalIdToCustomerId[externalId] = targetCustomer.Id;
                             }
 
                             result.ItemsCreated++;
                             var createdRecord = recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Created, normalizedEmail);
                             result.Records.Add(createdRecord);
                             context.SharedRecords.Add(createdRecord);
-                        }
 
-                        // Persist default address + any API additional addresses cleanly with deduplication
-                        var existingHashes = await GetOrLoadAddressHashesAsync(db, targetCustomer.Id, existingId.HasValue, scopeAddressHashes, ct);
-                        localAddressesCreated += AddCustomerAddresses(db, targetCustomer, row, firstName, lastName, existingHashes);
+                            // Persist default address + any API additional addresses cleanly with deduplication
+                            createdIds.Add(targetCustomer.Id);
+                            var newAddresses = scopeAddresses[targetCustomer.Id] = [];
+                            localAddressesCreated += AddCustomerAddresses(db, targetCustomer, row, firstName, lastName, newAddresses, isNewCustomer: true).Created;
+                        }
                     }
 
                     await db.SaveChangesAsync(ct);
@@ -563,6 +468,7 @@ public class CustomerDataSyncProcessor(
                         .Where(a => customerIds.Contains(a.CustomerId))
                         .OrderByDescending(a => a.IsDefault)
                         .ThenByDescending(a => a.DateUpdated)
+                        .ThenBy(a => a.Id)
                         .ToListAsync(cancellationToken);
 
                     var addrMap = new Dictionary<Guid, CustomerAddress>();
@@ -619,15 +525,20 @@ public class CustomerDataSyncProcessor(
         }
     }
 
-    private int AddCustomerAddresses(
+    /// <summary>
+    /// Adds the addresses of a row that the customer does not have. A known customer never gets an incomplete one: a blank
+    /// cell is then more likely an edited address than another one.
+    /// </summary>
+    private (int Created, int Incomplete) AddCustomerAddresses(
         MerchelloDbContext db,
         Customer customer,
         DataSyncMappedRow row,
         string? firstName,
         string? lastName,
-        HashSet<string> existingHashes)
+        List<CustomerAddress> existingAddresses,
+        bool isNewCustomer)
     {
-        var created = 0;
+        var (created, incomplete) = (0, 0);
         var addr1 = DataSyncHelpers.Truncate(row.Get("AddressOne"), 500);
         var addr2 = DataSyncHelpers.Truncate(row.Get("AddressTwo"), 500);
         var city = DataSyncHelpers.Truncate(row.Get("AddressCity"), 200);
@@ -638,16 +549,27 @@ public class CustomerDataSyncProcessor(
         var addrPhone = DataSyncHelpers.Truncate(CleanLeadingApostrophe(row.Get("AddressPhone")), 50);
         var fullName = DataSyncHelpers.Truncate($"{firstName} {lastName}".Trim(), 200);
 
-        if (!string.IsNullOrWhiteSpace(addr1) || !string.IsNullOrWhiteSpace(city) || !string.IsNullOrWhiteSpace(countryCode))
+        // The addresses that the row has told about. Another one of the row is never about the same address.
+        var known = new List<CustomerAddress>();
+        var isOwnAddressIncomplete = false;
+        if (HasAddress(row) && FindAddress(row, existingAddresses) is { } found)
         {
-            var hash = BuildAddressHash(addr1, city, zip, countryCode);
-            if (existingHashes.Add(hash))
+            known.Add(found);
+        }
+        else if (HasAddress(row))
+        {
+            if (!isNewCustomer && !IsCompleteAddress(addr1, city, zip, countryCode))
+            {
+                isOwnAddressIncomplete = true;
+                incomplete++;
+            }
+            else
             {
                 var entity = customerAddressFactory.Create(
                     customer.Id,
                     "Default",
                     AddressType.Both,
-                    isDefault: existingHashes.Count == 1,
+                    isDefault: existingAddresses.Count == 0,
                     name: string.IsNullOrWhiteSpace(fullName) ? null : fullName,
                     company: company,
                     addressOne: addr1,
@@ -661,6 +583,8 @@ public class CustomerDataSyncProcessor(
                     phone: addrPhone);
 
                 db.CustomerAddresses.Add(entity);
+                existingAddresses.Add(entity);
+                known.Add(entity);
                 created++;
             }
         }
@@ -675,7 +599,8 @@ public class CustomerDataSyncProcessor(
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
                     var idx = 1;
-                    foreach (var el in doc.RootElement.EnumerateArray())
+                    // An address without a second line may be one that got its second line in the shop, so it chooses last
+                    foreach (var el in doc.RootElement.EnumerateArray().OrderBy(e => string.IsNullOrWhiteSpace(GetJsonStr(e, "address2"))))
                     {
                         var a1 = DataSyncHelpers.Truncate(GetJsonStr(el, "address1"), 500);
                         var cty = DataSyncHelpers.Truncate(GetJsonStr(el, "city"), 200);
@@ -687,9 +612,20 @@ public class CustomerDataSyncProcessor(
                             continue;
                         }
 
+                        var a2 = DataSyncHelpers.Truncate(GetJsonStr(el, "address2"), 500);
                         var hash = BuildAddressHash(a1, cty, zp, cc);
-                        if (!existingHashes.Add(hash))
+                        var sameBuilding = existingAddresses.Where(a => BuildAddressHash(a) == hash).ToList();
+                        var same = sameBuilding.FirstOrDefault(a => IgnoreCaseAndSpaces(a.AddressTwo) == IgnoreCaseAndSpaces(a2)) ??
+                                   (string.IsNullOrWhiteSpace(a2) ? sameBuilding.FirstOrDefault(a => !known.Contains(a)) : null);
+                        if (same != null)
                         {
+                            known.Add(same);
+                            continue;
+                        }
+
+                        if (!isNewCustomer && !IsCompleteAddress(a1, cty, zp, cc))
+                        {
+                            incomplete++;
                             continue;
                         }
 
@@ -702,7 +638,7 @@ public class CustomerDataSyncProcessor(
                             name: DataSyncHelpers.Truncate(GetJsonStr(el, "name"), 200),
                             company: DataSyncHelpers.Truncate(GetJsonStr(el, "company"), 200),
                             addressOne: a1,
-                            addressTwo: DataSyncHelpers.Truncate(GetJsonStr(el, "address2"), 500),
+                            addressTwo: a2,
                             townCity: cty,
                             countyState: pc,
                             countyStateCode: pc,
@@ -712,6 +648,8 @@ public class CustomerDataSyncProcessor(
                             phone: DataSyncHelpers.Truncate(CleanLeadingApostrophe(GetJsonStr(el, "phone")), 50));
 
                         db.CustomerAddresses.Add(extraEntity);
+                        existingAddresses.Add(extraEntity);
+                        known.Add(extraEntity);
                         created++;
                     }
                 }
@@ -722,41 +660,520 @@ public class CustomerDataSyncProcessor(
             }
         }
 
-        return created;
-    }
-
-    private static async Task<HashSet<string>> GetOrLoadAddressHashesAsync(
-        MerchelloDbContext db,
-        Guid customerId,
-        bool isExistingCustomer,
-        Dictionary<Guid, HashSet<string>> cache,
-        CancellationToken ct)
-    {
-        if (cache.TryGetValue(customerId, out var existing))
+        // The JSON column can hold the address that the row's own cells leave incomplete. The cells then complete it now,
+        // and not only when the file is imported again.
+        if (isOwnAddressIncomplete && FindAddress(row, existingAddresses) is { } own)
         {
-            return existing;
+            incomplete--;
+            own.Company = company ?? own.Company;
+            own.AddressTwo = addr2 ?? own.AddressTwo;
+            own.CountyState = provinceCode ?? own.CountyState;
+            own.CountyStateCode = provinceCode ?? own.CountyStateCode;
+            own.Phone = addrPhone ?? own.Phone;
         }
 
-        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (isExistingCustomer)
-        {
-            var addrs = await db.CustomerAddresses.AsNoTracking()
-                .Where(a => a.CustomerId == customerId)
-                .Select(a => new { a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode })
-                .ToListAsync(ct);
+        return (created, incomplete);
+    }
 
-            foreach (var a in addrs)
+    private static bool HasAddress(DataSyncMappedRow row) =>
+        row.Get("AddressOne") != null || row.Get("AddressCity") != null || row.Get("AddressCountryCode") != null;
+
+    private static bool IsCompleteAddress(string? street, string? city, string? postalCode, string? countryCode) =>
+        !string.IsNullOrWhiteSpace(street) &&
+        !string.IsNullOrWhiteSpace(city) &&
+        !string.IsNullOrWhiteSpace(countryCode) &&
+        (!string.IsNullOrWhiteSpace(postalCode) || CheckoutValidator.PostalCodeOptionalCountries.Contains(countryCode.Trim()));
+
+    /// <summary>
+    /// The rows of each customer that exists. A blank in one of them next to a filled cell in another does not clear.
+    /// </summary>
+    private static Dictionary<Guid, List<DataSyncMappedRow>> GroupByCustomer(
+        IEnumerable<DataSyncMappedRow> rows,
+        CustomerLookups lookups,
+        DataSyncImportOptionsDto options,
+        bool truncateEnabled) =>
+        rows.Select(r => (Row: r, FindExisting(r, lookups, options, truncateEnabled).CustomerId))
+            .Where(r => r.CustomerId.HasValue)
+            .GroupBy(r => r.CustomerId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.Row).ToList());
+
+    /// <summary>
+    /// Loads addresses in the order the export uses: the first one is the address an export writes.
+    /// </summary>
+    private static async Task<Dictionary<Guid, List<CustomerAddress>>> LoadAddressesAsync(
+        IQueryable<CustomerAddress> query,
+        List<Guid> customerIds,
+        CancellationToken ct) =>
+        (await query
+            .Where(a => customerIds.Contains(a.CustomerId))
+            .OrderByDescending(a => a.IsDefault)
+            .ThenByDescending(a => a.DateUpdated)
+            .ThenBy(a => a.Id)
+            .ToListAsync(ct))
+        .GroupBy(a => a.CustomerId)
+        .ToDictionary(g => g.Key, g => g.ToList());
+
+    /// <summary>
+    /// Finds the address a row describes: street, city, postcode and country agree. A blank cell or a missing column cannot
+    /// disagree. Addresses can share a building, and then a filled second line decides: another flat is another address, and
+    /// only the single address of a street that has no second line yet can get one. When nothing tells them apart, the row
+    /// is about the default address, which is the one the columns are named after.
+    /// </summary>
+    private static CustomerAddress? FindAddress(DataSyncMappedRow row, IReadOnlyCollection<CustomerAddress> addresses)
+    {
+        var candidates = addresses.Where(a => Agrees(a, blankAgrees: true)).ToList();
+        if (row.Get("AddressTwo") != null)
+        {
+            var isOnlyOneInStreet = addresses.Count(a => candidates.Any(c => HasSameStreet(a, c))) == 1;
+            var sameSecondLine = candidates.Where(HasSameSecondLine).ToList();
+            candidates = sameSecondLine.Count > 0 ? sameSecondLine
+                : isOnlyOneInStreet && string.IsNullOrWhiteSpace(candidates[0].AddressTwo) ? candidates
+                : [];
+        }
+
+        return candidates
+            .OrderByDescending(a => Agrees(a, blankAgrees: false))
+            .ThenByDescending(a => HasSameSecondLine(a) && Details(a).All(IsSameDetail))
+            .ThenByDescending(a => Details(a).Count(d => row.Get(d.Field) != null && IsSameDetail(d)))
+            .ThenByDescending(HasSameSecondLine)
+            .FirstOrDefault();
+
+        bool Agrees(CustomerAddress address, bool blankAgrees)
+        {
+            return Same("AddressOne", address.AddressOne, 500) &&
+                   Same("AddressCity", address.TownCity, 200) &&
+                   Same("AddressPostalCode", address.PostalCode, 20) &&
+                   Same("AddressCountryCode", address.CountryCode, 10);
+
+            bool Same(string field, string? current, int maxLength) =>
+                (blankAgrees && row.Get(field) == null) || IsSameDetail((field, current, maxLength));
+        }
+
+        static bool HasSameStreet(CustomerAddress left, CustomerAddress right) =>
+            IgnoreCaseAndSpaces(left.AddressOne) == IgnoreCaseAndSpaces(right.AddressOne);
+
+        bool HasSameSecondLine(CustomerAddress address) => IsSameDetail(("AddressTwo", address.AddressTwo, 500));
+
+        static (string Field, string? Current, int MaxLength)[] Details(CustomerAddress address) =>
+        [
+            ("AddressCompany", address.Company, 200),
+            ("AddressPhone", address.Phone, 50),
+            ("AddressProvinceCode", address.CountyStateCode ?? address.CountyState, 20)
+        ];
+
+        // A blank cell is the same as an empty value, and a missing column says nothing
+        bool IsSameDetail((string Field, string? Current, int MaxLength) detail)
+        {
+            var cell = row.Get(detail.Field);
+            cell = detail.Field is "AddressPostalCode" or "AddressPhone" ? CleanLeadingApostrophe(cell) : cell;
+            return !row.HasColumn(detail.Field) ||
+                   DataSyncCellComparer.SameText(IgnoreCaseAndSpaces(DataSyncHelpers.Truncate(cell, detail.MaxLength)), IgnoreCaseAndSpaces(detail.Current));
+        }
+    }
+
+    private static string IgnoreCaseAndSpaces(string? value) =>
+        string.Join(' ', (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+
+    private static string BuildAddressHash(CustomerAddress address) =>
+        BuildAddressHash(address.AddressOne, address.TownCity, address.PostalCode, address.CountryCode);
+
+    private static string BuildAddressHash(string? addr1, string? city, string? zip, string? countryCode) =>
+        string.Join('|', new[] { addr1, city, zip, countryCode }.Select(v => DataSyncCellComparer.Normalize(v).ToUpperInvariant()));
+
+    public async Task<DataSyncImportPlan> PlanImportAsync(
+        PlanDataSyncImportParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = new DataSyncImportPlan { UpdateMode = parameters.Options.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0 };
+        var options = parameters.Options;
+        var truncateEnabled = options.EnabledAutoFixes?.Contains(DataSyncAutoFixCodes.TruncateMaxLength, StringComparer.OrdinalIgnoreCase) ?? false;
+        var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, cancellationToken);
+        var lookups = await LoadLookupsAsync(isRestrictedStoreScope, cancellationToken);
+        var rows = parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)).ToList();
+        FindSharedIds(rows, lookups, truncateEnabled);
+        var rowsByCustomer = GroupByCustomer(rows, lookups, options, truncateEnabled);
+        var createdEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ignoredEmails = 0;
+        var incompleteAddresses = 0;
+        var extraAddresses = 0;
+        List<int> unclearRows = [];
+
+        foreach (var batch in rows.Chunk(BatchSize))
+        {
+            var matches = batch.Select(r => (Row: r, Match: FindExisting(r, lookups, options, truncateEnabled))).ToList();
+            var ids = matches.Select(m => m.Match.CustomerId).OfType<Guid>().Distinct().ToList();
+            Dictionary<Guid, Customer> customers;
+            Dictionary<Guid, List<CustomerAddress>> addresses;
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                hashes.Add(BuildAddressHash(a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode));
+                (customers, addresses) = await scope.ExecuteWithContextAsync(async db => (
+                    await db.Customers.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, cancellationToken),
+                    await LoadAddressesAsync(db.CustomerAddresses.AsNoTracking(), ids, cancellationToken)));
+                scope.Complete();
+            }
+
+            foreach (var (row, match) in matches)
+            {
+                if (match.CustomerId is { } id && customers.TryGetValue(id, out var customer))
+                {
+                    if (options.UpdateMode == DataSyncUpdateMode.CreateOnly ||
+                        (isRestrictedStoreScope && !lookups.CurrentStoreCustomerIds.Contains(id) && lookups.OtherStoreCustomerIds.Contains(id)))
+                    {
+                        plan.WillSkipCount++;
+                        continue;
+                    }
+
+                    var customerAddresses = addresses.GetValueOrDefault(id) ?? [];
+                    ignoredEmails += ReadUpdate(row, rowsByCustomer.GetValueOrDefault(id), customer, customerAddresses, match.ExternalId, plan).IgnoresEmail ? 1 : 0;
+                    if (HasAddress(row) && FindAddress(row, customerAddresses) == null)
+                    {
+                        var isComplete = IsCompleteAddress(row.Get("AddressOne"), row.Get("AddressCity"), row.Get("AddressPostalCode"), row.Get("AddressCountryCode"));
+                        incompleteAddresses += isComplete ? 0 : 1;
+                        extraAddresses += isComplete && customerAddresses.Count > 0 ? 1 : 0;
+                    }
+
+                    plan.WillUpdateCount++;
+                }
+                else if (match.IsUnclear)
+                {
+                    unclearRows.Add(row.RowNumber);
+                    plan.WillSkipCount++;
+                }
+                else if (match.IsErased || (match.Email == null && options.MissingEmailPolicy != DataSyncMissingEmailPolicy.SynthesizePlaceholder))
+                {
+                    plan.WillSkipCount++;
+                }
+                else if (match.Email == null || createdEmails.Add(match.Email))
+                {
+                    plan.WillCreateCount++;
+                }
+                else if (options.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                {
+                    plan.WillSkipCount++;
+                }
+                else
+                {
+                    plan.WillUpdateCount++;
+                }
             }
         }
 
-        cache[customerId] = hashes;
-        return hashes;
+        if (unclearRows.Count > 0)
+        {
+            plan.AddWarning($"{unclearRows.Count} row(s) will be skipped (row {string.Join(", ", unclearRows.Take(10))}): {UnclearCustomer}");
+        }
+
+        if (ignoredEmails > 0)
+        {
+            plan.AddWarning($"{ignoredEmails} customer(s) were found by ID and have another email address in the file. An import does not change the email address of an existing customer.");
+        }
+
+        if (extraAddresses > 0)
+        {
+            plan.AddWarning($"{extraAddresses} row(s) have an address that the customer does not have, for example another second address line. It will be added next to the existing addresses, which do not change.");
+        }
+
+        if (incompleteAddresses > 0)
+        {
+            plan.AddWarning($"{incompleteAddresses} row(s) have an address that the customer does not have, but its street, city, postcode or country is blank. It will not be added.");
+        }
+
+        return plan;
     }
 
-    private static string BuildAddressHash(string? addr1, string? city, string? zip, string? countryCode) =>
-        $"{addr1?.Trim().ToLowerInvariant()}|{city?.Trim().ToLowerInvariant()}|{zip?.Trim().ToLowerInvariant()}|{countryCode?.Trim().ToUpperInvariant()}";
+    private static string? NormalizeEmail(string? rawEmail, bool truncateEnabled)
+    {
+        var email = rawEmail?.Trim().ToLowerInvariant();
+        return string.IsNullOrEmpty(email) ? null : truncateEnabled ? DataSyncHelpers.Truncate(email, 254) : email;
+    }
+
+    /// <summary>
+    /// Finds the customer a row belongs to. Exports write our own ID for customers that never came from Shopify, so that
+    /// ID is recognised and is not mistaken for a Shopify customer ID.
+    /// </summary>
+    private static CustomerMatch FindExisting(DataSyncMappedRow row, CustomerLookups lookups, DataSyncImportOptionsDto options, bool truncateEnabled)
+    {
+        var externalId = CleanLeadingApostrophe(row.Get("ExternalId"));
+        externalId = externalId != null && lookups.SharedIds.Contains(externalId) ? null : externalId;
+        var email = NormalizeEmail(row.Get("Email"), truncateEnabled);
+        if (externalId != null && lookups.ExternalIdToCustomerId.TryGetValue(externalId, out var byExternalId))
+        {
+            return new CustomerMatch(byExternalId, externalId, false, email);
+        }
+
+        if (Guid.TryParse(externalId, out var ownId))
+        {
+            if (lookups.ErasedCustomerIds.Contains(ownId))
+            {
+                return new CustomerMatch(null, null, true, email);
+            }
+
+            if (lookups.CustomerIds.Contains(ownId))
+            {
+                return new CustomerMatch(ownId, null, false, email);
+            }
+        }
+
+        if (email == null && options.MissingEmailPolicy == DataSyncMissingEmailPolicy.SynthesizePlaceholder)
+        {
+            email = DataSyncHelpers.SynthesizeMissingEmail(
+                externalId, CleanLeadingApostrophe(row.Get("Phone")), row.Get("FirstName"), row.Get("LastName"), row.RowNumber);
+        }
+
+        var found = email != null && lookups.EmailToCustomerId.TryGetValue(email, out var byEmail) ? byEmail : (Guid?)null;
+        return new CustomerMatch(found, externalId, false, email) { IsUnclear = found == null && IsUnclear(row, lookups) };
+    }
+
+    /// <summary>
+    /// Finds IDs that the shop does not know and that the file gives to rows with different email addresses, one of which
+    /// belongs to a customer. Such an ID says nothing: if a new customer got it, the next import would take the rows of the
+    /// existing customer for that new one.
+    /// </summary>
+    private static void FindSharedIds(IEnumerable<DataSyncMappedRow> rows, CustomerLookups lookups, bool truncateEnabled)
+    {
+        var emailsById = rows
+            .Select(r => (Id: CleanLeadingApostrophe(r.Get("ExternalId")), Email: NormalizeEmail(r.Get("Email"), truncateEnabled)))
+            .Where(r => r.Id != null && r.Email != null && !lookups.ExternalIdToCustomerId.ContainsKey(r.Id) &&
+                        !(Guid.TryParse(r.Id, out var ownId) && (lookups.CustomerIds.Contains(ownId) || lookups.ErasedCustomerIds.Contains(ownId))))
+            .GroupBy(r => r.Id!, r => r.Email!, StringComparer.OrdinalIgnoreCase);
+        lookups.SharedIds.UnionWith(emailsById
+            .Where(g => g.Distinct().Skip(1).Any() && g.Any(lookups.EmailToCustomerId.ContainsKey))
+            .Select(g => g.Key));
+    }
+
+    /// <summary>
+    /// True when the cells that name a customer were emptied, and the other cells fit a customer that exists or say nothing.
+    /// Adding a customer for such a row would make a second record of the same person.
+    /// </summary>
+    private static bool IsUnclear(DataSyncMappedRow row, CustomerLookups lookups)
+    {
+        if (!row.IsBlank("ExternalId") || !row.IsBlank("Email"))
+        {
+            return false;
+        }
+
+        var name = PersonName(row.Get("FirstName"), row.Get("LastName"));
+        var phone = PhoneDigits(row.Get("Phone"));
+        return (name.Length == 0 && phone.Length == 0) || lookups.Names.Contains(name) || lookups.Phones.Contains(phone);
+    }
+
+    private static string PersonName(string? firstName, string? lastName) => IgnoreCaseAndSpaces(DataSyncCellComparer.Normalize($"{firstName} {lastName}"));
+
+    private static string PhoneDigits(string? phone) => string.Concat((phone ?? string.Empty).Where(char.IsAsciiDigit));
+
+    private static bool IsTaxExemptBlocked(Customer customer, CustomerLookups lookups, bool isRestrictedStoreScope) =>
+        isRestrictedStoreScope && (lookups.OtherStoreCustomerIds.Contains(customer.Id) || customer.MemberKey.HasValue);
+
+    /// <summary>
+    /// Works out what one row changes on an existing customer. The preview and the import both use this.
+    /// </summary>
+    private static CustomerRowUpdate ReadUpdate(
+        DataSyncMappedRow row,
+        IReadOnlyCollection<DataSyncMappedRow>? rowsOfCustomer,
+        Customer customer,
+        List<CustomerAddress> addresses,
+        string? externalId,
+        DataSyncImportPlan plan)
+    {
+        var changes = new DataSyncRowChanges(row, plan, customer.Id, rowsOfCustomer);
+        var extendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        // A GUID is the ID of another Merchello site, which must not replace a Shopify customer ID
+        ApplyCustomerExtendedData(
+            extendedData,
+            Guid.TryParse(externalId, out _) || changes.IsContradicted("ExternalId") ? null : externalId,
+            changes.IsContradicted("AcceptsSmsMarketing", r => r.GetBool("AcceptsSmsMarketing")) ? null : row.GetBool("AcceptsSmsMarketing"),
+            changes.IsContradicted("AcceptsWhatsAppMarketing", r => r.GetBool("AcceptsWhatsAppMarketing")) ? null : row.GetBool("AcceptsWhatsAppMarketing"),
+            false);
+        foreach (var (key, value) in extendedData.ToList())
+        {
+            if (customer.ExtendedData.TryGetValue(key, out var current) &&
+                string.Equals(current.UnwrapJsonElement()?.ToString(), value.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                extendedData.Remove(key);
+            }
+        }
+
+        var email = row.Get("Email");
+        return new CustomerRowUpdate
+        {
+            FirstName = ReadName("FirstName", customer.FirstName),
+            LastName = ReadName("LastName", customer.LastName),
+            Phone = changes.Text("Phone", customer.Phone, 50, CleanLeadingApostrophe),
+            Notes = changes.Text("Notes", customer.Notes, 2000),
+            TaxExemptionNumber = changes.Text("TaxExemptionNumber", customer.TaxExemptionNumber, 100),
+            TaxExempt = changes.Flag("TaxExempt", customer.TaxExempt).Value,
+            AcceptsMarketing = changes.Flag("AcceptsEmailMarketing", customer.AcceptsMarketing).Value,
+            Tags = ReadTags(),
+            Address = ReadAddress(),
+            ExtendedData = extendedData,
+            IgnoresEmail = email != null && !string.Equals(email, customer.Email, StringComparison.OrdinalIgnoreCase)
+        };
+
+        // A blank never removes a name
+        DataSyncCellChange<string> ReadName(string field, string? current) =>
+            row.Get(field) == null ? default : changes.Text(field, current, 200);
+
+        List<string>? ReadTags()
+        {
+            var change = changes.Text("Tags", string.Join(", ", customer.Tags));
+            if (change.Kind == DataSyncCellChangeKind.Keep)
+            {
+                return null;
+            }
+
+            if (change.IsClear)
+            {
+                return [];
+            }
+
+            // A tag may contain the separator, so tags the customer already has are recognised as a whole
+            var text = change.Value!;
+            List<string> tags = [];
+            foreach (var tag in customer.Tags.Where(t => t.Contains(',') && text.Contains(t, StringComparison.OrdinalIgnoreCase)))
+            {
+                tags.Add(tag);
+                text = text.Replace(tag, string.Empty, StringComparison.OrdinalIgnoreCase);
+            }
+
+            tags = [.. tags, .. ParseTags(text)];
+            // A tag that the file does not list is only removed in a full import, after confirmation
+            if (customer.Tags.Except(tags, StringComparer.OrdinalIgnoreCase).Any() &&
+                !changes.TryClear("Tags", string.Join(", ", customer.Tags)))
+            {
+                tags = [.. customer.Tags, .. tags];
+            }
+
+            tags = tags.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return tags.SequenceEqual(customer.Tags, StringComparer.Ordinal) ? null : tags;
+        }
+
+        // A row with another street, city, postcode or country describes another address, which is added to the list.
+        // An address is never removed by an import.
+        CustomerAddressUpdate? ReadAddress()
+        {
+            if (!row.HasColumn("AddressOne") && !row.HasColumn("AddressCity") && !row.HasColumn("AddressPostalCode"))
+            {
+                return null;
+            }
+
+            if (FindAddress(row, addresses) is not { } address)
+            {
+                return null;
+            }
+
+            var rowsOfAddress = rowsOfCustomer is { Count: > 1 } ? rowsOfCustomer.Where(r => FindAddress(r, addresses) == address).ToList() : null;
+            var addressChanges = new DataSyncRowChanges(row, plan, address.Id, rowsOfAddress);
+            var update = new CustomerAddressUpdate(
+                address,
+                addressChanges.Text("AddressCompany", address.Company, 200),
+                addressChanges.Text("AddressTwo", address.AddressTwo, 500),
+                addressChanges.Text("AddressProvinceCode", address.CountyStateCode ?? address.CountyState, 20),
+                addressChanges.Text("AddressPhone", address.Phone, 50, CleanLeadingApostrophe));
+            return update.HasChanges ? update : null;
+        }
+    }
+
+    /// <summary>
+    /// Preloads the indexes that find an existing customer (by our own ID, by Shopify customer ID and by email).
+    /// </summary>
+    private async Task<CustomerLookups> LoadLookupsAsync(bool isRestrictedStoreScope, CancellationToken ct)
+    {
+        Dictionary<string, Guid> emailToCustomerId;
+        Dictionary<string, Guid> externalIdToCustomerId;
+        HashSet<Guid> currentStoreCustomerIds;
+        HashSet<Guid> otherStoreCustomerIds;
+        HashSet<Guid> customerIds = [];
+        HashSet<Guid> erasedCustomerIds = [];
+        HashSet<string> names = [];
+        HashSet<string> phones = [];
+
+        using (var preloadScope = efCoreScopeProvider.CreateScope())
+        {
+            (emailToCustomerId, externalIdToCustomerId, currentStoreCustomerIds, otherStoreCustomerIds) = await preloadScope.ExecuteWithContextAsync(async db =>
+            {
+                var existing = await db.Customers.AsNoTracking()
+                    .Select(c => new { c.Id, c.Email, c.FirstName, c.LastName, c.Phone, c.ExtendedData, c.IsAnonymized })
+                    .ToListAsync(ct);
+
+                var byEmail = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+                var byExtId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var c in existing)
+                {
+                    if (c.IsAnonymized)
+                    {
+                        erasedCustomerIds.Add(c.Id);
+                        continue;
+                    }
+
+                    customerIds.Add(c.Id);
+                    names.Add(PersonName(c.FirstName, c.LastName));
+                    phones.Add(PhoneDigits(c.Phone));
+                    if (!string.IsNullOrWhiteSpace(c.Email))
+                    {
+                        byEmail.TryAdd(c.Email.Trim(), c.Id);
+                    }
+
+                    if (c.ExtendedData.TryGetValue(ShopifyCustomerIdKey, out var extObj))
+                    {
+                        var extStr = extObj.UnwrapJsonElement()?.ToString();
+                        if (!string.IsNullOrWhiteSpace(extStr))
+                        {
+                            byExtId.TryAdd(extStr.Trim(), c.Id);
+                        }
+                    }
+                }
+
+                var inCurrentStore = new HashSet<Guid>();
+                var inOtherStore = new HashSet<Guid>();
+                if (isRestrictedStoreScope && storeContext != null)
+                {
+                    var scopeFilter = storeContext.GetScopeFilter();
+                    var invoicePairs = await db.Invoices.AsNoTracking()
+                        .Select(i => new { i.CustomerId, i.StoreId })
+                        .Distinct()
+                        .ToListAsync(ct);
+                    foreach (var pair in invoicePairs)
+                    {
+                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                        {
+                            inCurrentStore.Add(pair.CustomerId);
+                        }
+                        else
+                        {
+                            inOtherStore.Add(pair.CustomerId);
+                        }
+                    }
+
+                    var runStorePairs = await (
+                        from rec in db.DataSyncRunRecords.AsNoTracking()
+                        join run in db.DataSyncRuns.AsNoTracking() on rec.RunId equals run.Id
+                        where rec.EntityKind == "Customer" && rec.Action == DataSyncRecordAction.Created
+                        select new { rec.EntityId, run.StoreId })
+                        .Distinct()
+                        .ToListAsync(ct);
+                    foreach (var pair in runStorePairs)
+                    {
+                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                        {
+                            inCurrentStore.Add(pair.EntityId);
+                        }
+                        else
+                        {
+                            inOtherStore.Add(pair.EntityId);
+                        }
+                    }
+                }
+
+                return (byEmail, byExtId, inCurrentStore, inOtherStore);
+            });
+            preloadScope.Complete();
+        }
+
+        names.Remove(string.Empty);
+        phones.Remove(string.Empty);
+        return new CustomerLookups(emailToCustomerId, externalIdToCustomerId, customerIds, erasedCustomerIds, currentStoreCustomerIds, otherStoreCustomerIds, names, phones);
+    }
 
     private static void ApplyCustomerExtendedData(
         Dictionary<string, object> extendedData,
@@ -783,6 +1200,99 @@ public class CustomerDataSyncProcessor(
         if (synthesizedEmail)
         {
             extendedData[SynthesizedEmailKey] = true;
+        }
+    }
+
+    private sealed record CustomerLookups(
+        Dictionary<string, Guid> EmailToCustomerId,
+        Dictionary<string, Guid> ExternalIdToCustomerId,
+        HashSet<Guid> CustomerIds,
+        HashSet<Guid> ErasedCustomerIds,
+        HashSet<Guid> CurrentStoreCustomerIds,
+        HashSet<Guid> OtherStoreCustomerIds,
+        HashSet<string> Names,
+        HashSet<string> Phones)
+    {
+        public HashSet<string> SharedIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed record CustomerMatch(Guid? CustomerId, string? ExternalId, bool IsErased, string? Email)
+    {
+        public bool IsUnclear { get; init; }
+
+        public void Deconstruct(out Guid? customerId, out string? externalId, out bool isErased) =>
+            (customerId, externalId, isErased) = (CustomerId, ExternalId, IsErased);
+    }
+
+    private sealed record CustomerAddressUpdate(
+        CustomerAddress Address,
+        DataSyncCellChange<string> Company,
+        DataSyncCellChange<string> AddressTwo,
+        DataSyncCellChange<string> Province,
+        DataSyncCellChange<string> Phone)
+    {
+        public bool HasChanges => Company.IsChange || AddressTwo.IsChange || Province.IsChange || Phone.IsChange;
+
+        public void Apply()
+        {
+            Address.Company = Company.Or(Address.Company);
+            Address.AddressTwo = AddressTwo.Or(Address.AddressTwo);
+            Address.Phone = Phone.Or(Address.Phone);
+            if (Province.IsChange)
+            {
+                Address.CountyState = Province.Value;
+                Address.CountyStateCode = Province.Value;
+            }
+
+            Address.DateUpdated = DateTime.UtcNow;
+        }
+    }
+
+    private sealed record CustomerRowUpdate
+    {
+        public DataSyncCellChange<string> FirstName { get; init; }
+        public DataSyncCellChange<string> LastName { get; init; }
+        public DataSyncCellChange<string> Phone { get; init; }
+        public DataSyncCellChange<string> Notes { get; init; }
+        public DataSyncCellChange<string> TaxExemptionNumber { get; init; }
+        public bool? TaxExempt { get; init; }
+        public bool? AcceptsMarketing { get; init; }
+        public List<string>? Tags { get; init; }
+        public CustomerAddressUpdate? Address { get; init; }
+        public required Dictionary<string, object> ExtendedData { get; init; }
+        public bool IgnoresEmail { get; init; }
+
+        public bool HasChanges =>
+            FirstName.IsChange || LastName.IsChange || Phone.IsChange || Notes.IsChange || TaxExemptionNumber.IsChange ||
+            TaxExempt.HasValue || AcceptsMarketing.HasValue || Tags != null || Address != null || ExtendedData.Count > 0;
+
+        public void ApplyTo(Customer customer)
+        {
+            customer.FirstName = FirstName.Or(customer.FirstName);
+            customer.LastName = LastName.Or(customer.LastName);
+            customer.Phone = Phone.Or(customer.Phone);
+            customer.Notes = Notes.Or(customer.Notes);
+            customer.TaxExemptionNumber = TaxExemptionNumber.Or(customer.TaxExemptionNumber);
+            customer.TaxExempt = TaxExempt ?? customer.TaxExempt;
+            if (AcceptsMarketing is { } acceptsMarketing)
+            {
+                customer.AcceptsMarketing = acceptsMarketing;
+                customer.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow;
+                customer.MarketingConsentSource = Constants.MarketingConsentSources.Import;
+                customer.MarketingOptInLevel = acceptsMarketing ? MarketingOptInLevel.SingleOptIn : MarketingOptInLevel.Unknown;
+            }
+
+            if (Tags != null)
+            {
+                customer.SetTags(Tags);
+            }
+
+            foreach (var (key, value) in ExtendedData)
+            {
+                customer.ExtendedData[key] = value;
+            }
+
+            Address?.Apply();
         }
     }
 

@@ -26,6 +26,11 @@ public class ListTaxGroupsMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var countryCode = (McpToolJsonHelper.GetOptionalString(arguments, "countryCode")
             ?? runtime.Merchello.DefaultShippingCountry

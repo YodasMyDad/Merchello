@@ -198,12 +198,20 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             storeContext: storeContext);
 
         var fulfilmentHandler = new GiftCardPurchaseFulfilmentHandler(
-            _fixture.GetService<IInvoiceService>(),
-            _fixture.GetService<IPaymentService>(),
-            giftCardService,
+            null,
+            null,
+            null,
             NullLogger<GiftCardPurchaseFulfilmentHandler>.Instance,
             storeContext,
-            multiStoreMock.Object);
+            multiStoreMock.Object,
+            new PurchasedGiftCardService(
+                scopeProvider,
+                _fixture.GetService<IPaymentService>(),
+                _fixture.GetService<ICurrencyService>(),
+                giftCardService,
+                NullLogger<PurchasedGiftCardService>.Instance,
+                storeContext,
+                multiStoreMock.Object));
 
         // 1. Mint while a competing node issues slot 0 mid-fulfilment, all under All-Stores scope
         using (storeContext.BeginAllStoresScope())
@@ -319,7 +327,14 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             CancellationToken.None);
         (await giftCardService.GetGiftCardAsync(cardId))!.Status.ShouldBe(GiftCardStatus.Suspended);
 
-        // Invoice cancellation cancels the unspent card
+        // The store still has the money, so the card stays as it is
+        await clawbackHandler.HandleAsync(
+            new InvoiceCancelledNotification(invoice, "Cancelled by admin", 0),
+            CancellationToken.None);
+        (await giftCardService.GetGiftCardAsync(cardId))!.Status.ShouldBe(GiftCardStatus.Suspended);
+
+        // Invoice cancellation cancels the unspent card when no money is kept for it
+        await _fixture.DbContext.Payments.Where(p => p.Id == payment.Id).ExecuteUpdateAsync(p => p.SetProperty(x => x.PaymentSuccess, false));
         await clawbackHandler.HandleAsync(
             new InvoiceCancelledNotification(invoice, "Cancelled by admin", 0),
             CancellationToken.None);

@@ -32,7 +32,7 @@
 {
 <mj-section padding="0 20px">
   <mj-column>
-    @Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @Html.Mjml().InvoiceLineItemsTable(shipment.LineItems, invoice)
   </mj-column>
 </mj-section>
 }
@@ -40,7 +40,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about this change, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions about this change, please contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

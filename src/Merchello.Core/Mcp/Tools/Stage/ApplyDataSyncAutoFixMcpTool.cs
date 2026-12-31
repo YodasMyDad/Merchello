@@ -35,7 +35,7 @@ public class ApplyDataSyncAutoFixMcpTool(
         """{"type":"object","required":["sessionId","autoFixCode"],"properties":{"sessionId":{"type":"string"},"autoFixCode":{"type":"string","description":"One of the autoFixCodes returned by stage_product_import or get_datasync_session."}}}""";
 
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(
-        ["message", "sampleMessage", "entityReference", "originalFileName"],
+        ["message", "sampleMessage", "entityReference", "originalFileName", "column", "previewWarnings"],
         StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(

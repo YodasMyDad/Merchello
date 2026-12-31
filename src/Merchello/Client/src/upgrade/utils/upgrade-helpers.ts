@@ -115,7 +115,7 @@ export const PERMISSION_PRESET_OPTIONS: ReadonlyArray<{
   {
     value: "full",
     name: "Full Merchello Access (v1 Parity)",
-    description: "Grants all 18 Merchello capability verbs matching unrestricted v1 behaviour.",
+    description: "Grants all 22 Merchello capability verbs matching unrestricted v1 behaviour.",
   },
   {
     value: "store-manager",

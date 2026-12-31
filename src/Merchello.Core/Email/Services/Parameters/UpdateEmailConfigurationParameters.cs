@@ -1,3 +1,5 @@
+using Merchello.Core.Email.Models;
+
 namespace Merchello.Core.Email.Services.Parameters;
 
 /// <summary>
@@ -5,6 +7,11 @@ namespace Merchello.Core.Email.Services.Parameters;
 /// </summary>
 public class UpdateEmailConfigurationParameters
 {
+    /// <summary>
+    /// Looks at the record as it is inside the save, while the write lock is held. A text stops the save with that error.
+    /// </summary>
+    internal Func<EmailConfiguration, string?>? CheckBeforeSave { get; set; }
+
     /// <summary>
     /// The ID of the email configuration to update.
     /// </summary>

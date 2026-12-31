@@ -634,6 +634,7 @@ public class MerchelloAIToolsTests
             services.AddScoped(_ => inspector.Object);
             services.AddScoped(_ => dataSync.Object);
             services.AddScoped(_ => proposalService.Object);
+            services.AddCopilotStagingPolicy(allowCopilotWriteProposals: true);
         });
         await using var _ = provider;
 

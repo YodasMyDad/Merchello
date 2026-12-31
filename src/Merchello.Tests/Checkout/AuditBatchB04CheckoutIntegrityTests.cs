@@ -200,6 +200,92 @@ public class AuditBatchB04CheckoutIntegrityTests : IClassFixture<ServiceTestFixt
         await dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
+        SetUpPurchaseOrders();
+
+        // Two distinct baskets of $600 each for the same B2B customer with a $1,000 credit limit
+        var (basket1, session1) = await SeedCheckoutBasketAsync("SKU-PO-1", 600m, stock: 10, shippingCost: 0m, customer: poCustomer);
+        var (basket2, session2) = await SeedCheckoutBasketAsync("SKU-PO-2", 600m, stock: 10, shippingCost: 0m, customer: poCustomer);
+        await PersistBasketAndSessionAsync(basket1, session1);
+        await PersistBasketAndSessionAsync(basket2, session2);
+
+        var orch1 = CreatePurchaseOrderCheckout(basket1, session1, memberKey);
+        var orch2 = CreatePurchaseOrderCheckout(basket2, session2, memberKey);
+
+        var dto1 = new ProcessDirectPaymentDto
+        {
+            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
+            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
+            FormData = new Dictionary<string, string> { ["purchaseOrderNumber"] = "PO-1001" },
+            AcceptedTerms = true
+        };
+        var dto2 = new ProcessDirectPaymentDto
+        {
+            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
+            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
+            FormData = new Dictionary<string, string> { ["purchaseOrderNumber"] = "PO-1002" },
+            AcceptedTerms = true
+        };
+
+        var results = await Task.WhenAll(
+            Task.Run(() => orch1.ProcessDirectPaymentAsync(dto1)),
+            Task.Run(() => orch2.ProcessDirectPaymentAsync(dto2)));
+
+        results.Count(r => r.StatusCode == StatusCodes.Status200OK && r.Payload is ProcessPaymentResultDto { Success: true }).ShouldBe(1);
+        results.Count(r => r.StatusCode == StatusCodes.Status400BadRequest).ShouldBe(1);
+
+        var outstanding = await _statementService.GetOutstandingBalanceAsync(poCustomer.Id);
+        outstanding.TotalOutstanding.ShouldBeLessThanOrEqualTo(1000m);
+    }
+
+    /// <summary>
+    /// An order of somebody else with a look-alike address is kept with this customer's record. The customer does not owe it.
+    /// </summary>
+    [Theory]
+    [InlineData(true, StatusCodes.Status200OK)]
+    [InlineData(false, StatusCodes.Status400BadRequest)] // Control: the customer's own unpaid order
+    public async Task PurchaseOrder_IsAccepted_WhenOnlyALookAlikesOrderUsesUpTheCredit(bool isLookAlikes, int expectedStatus)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var memberKey = Guid.NewGuid();
+        var customer = data.CreateCustomer("jo@strasse.example");
+        customer.MemberKey = memberKey;
+        customer.HasAccountTerms = true;
+        customer.CreditLimit = 1000m;
+        customer.PaymentTermsDays = 30;
+        var unpaid = data.CreateInvoice(total: 900m, customer: customer);
+        unpaid.CurrencyCode = unpaid.StoreCurrencyCode = "USD";
+        if (isLookAlikes)
+        {
+            unpaid.BillingAddress.Email = "jo@straße.example";
+            unpaid.ExtendedData[Constants.ExtendedDataKeys.PlacedWithoutAccount] = true;
+            unpaid.ExtendedData[Constants.ExtendedDataKeys.PlacedWithOtherAddress] = true;
+        }
+
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        SetUpPurchaseOrders();
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-PO-LOOK", 600m, stock: 10, shippingCost: 0m, customer: customer);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var result = await CreatePurchaseOrderCheckout(basket, session, memberKey).ProcessDirectPaymentAsync(new ProcessDirectPaymentDto
+        {
+            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
+            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
+            FormData = new Dictionary<string, string> { ["purchaseOrderNumber"] = "PO-1003" },
+            AcceptedTerms = true
+        });
+
+        var payload = result.Payload.ShouldBeOfType<ProcessPaymentResultDto>();
+        result.StatusCode.ShouldBe(expectedStatus, payload.ErrorMessage);
+        payload.Success.ShouldBe(isLookAlikes);
+        if (!isLookAlikes)
+        {
+            payload.ErrorMessage.ShouldNotBeNull().ShouldContain("credit limit", Case.Insensitive);
+        }
+    }
+
+    private void SetUpPurchaseOrders()
+    {
         var manualProviderMock = new Mock<IPaymentProvider>();
         manualProviderMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
         {
@@ -232,94 +318,60 @@ public class AuditBatchB04CheckoutIntegrityTests : IClassFixture<ServiceTestFixt
                 DisplayName = "Manual",
                 IsEnabled = true
             }));
+    }
 
-        // Two distinct baskets of $600 each for the same B2B customer with a $1,000 credit limit
-        var (basket1, session1) = await SeedCheckoutBasketAsync("SKU-PO-1", 600m, stock: 10, shippingCost: 0m, customer: poCustomer);
-        var (basket2, session2) = await SeedCheckoutBasketAsync("SKU-PO-2", 600m, stock: 10, shippingCost: 0m, customer: poCustomer);
-        await PersistBasketAndSessionAsync(basket1, session1);
-        await PersistBasketAndSessionAsync(basket2, session2);
-
+    private CheckoutPaymentsOrchestrationService CreatePurchaseOrderCheckout(Basket targetBasket, CheckoutSession targetSession, Guid memberKey)
+    {
         var memberMock = new Mock<MemberIdentityUser>();
         memberMock.Object.Key = memberKey;
         var memberManagerMock = new Mock<IMemberManager>();
         memberManagerMock.Setup(m => m.GetCurrentMemberAsync()).ReturnsAsync(memberMock.Object);
 
-        CheckoutPaymentsOrchestrationService BuildPoOrchestration(Basket targetBasket, CheckoutSession targetSession)
-        {
-            var checkoutMock = new Mock<ICheckoutService>();
-            checkoutMock
-                .Setup(c => c.GetBasket(It.IsAny<GetBasketParameters>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(targetBasket);
-            checkoutMock
-                .Setup(c => c.BasketHasDigitalProductsAsync(It.IsAny<BasketHasDigitalProductsParameters>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(false);
-            checkoutMock
-                .Setup(c => c.EnsureBasketCurrencyAsync(It.IsAny<EnsureBasketCurrencyParameters>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(targetBasket);
+        var checkoutMock = new Mock<ICheckoutService>();
+        checkoutMock
+            .Setup(c => c.GetBasket(It.IsAny<GetBasketParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(targetBasket);
+        checkoutMock
+            .Setup(c => c.BasketHasDigitalProductsAsync(It.IsAny<BasketHasDigitalProductsParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        checkoutMock
+            .Setup(c => c.EnsureBasketCurrencyAsync(It.IsAny<EnsureBasketCurrencyParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(targetBasket);
 
-            var sessionMock = new Mock<ICheckoutSessionService>();
-            sessionMock
-                .Setup(s => s.GetSessionAsync(targetBasket.Id, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(targetSession);
+        var sessionMock = new Mock<ICheckoutSessionService>();
+        sessionMock
+            .Setup(s => s.GetSessionAsync(targetBasket.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(targetSession);
 
-            var guardService = new CheckoutPaymentGuardService(
-                _paymentService,
-                checkoutMock.Object,
-                sessionMock.Object,
-                _customerService,
-                _postPurchaseUpsellService,
-                new Mock<IMediaService>().Object,
-                new MediaUrlGeneratorCollection(() => []),
-                memberManagerMock.Object,
-                _httpContextAccessor,
-                new Mock<ILogger<CheckoutPaymentGuardService>>().Object);
+        var guardService = new CheckoutPaymentGuardService(
+            _paymentService,
+            checkoutMock.Object,
+            sessionMock.Object,
+            _customerService,
+            _postPurchaseUpsellService,
+            new Mock<IMediaService>().Object,
+            new MediaUrlGeneratorCollection(() => []),
+            memberManagerMock.Object,
+            _httpContextAccessor,
+            new Mock<ILogger<CheckoutPaymentGuardService>>().Object);
 
-            return new CheckoutPaymentsOrchestrationService(
-                _fixture.PaymentProviderManagerMock.Object,
-                _paymentService,
-                _savedPaymentMethodService,
-                _invoiceService,
-                checkoutMock.Object,
-                sessionMock.Object,
-                _customerService,
-                _fixture.GetService<IStorefrontContextService>(),
-                _fixture.GetService<IMerchelloNotificationPublisher>(),
-                memberManagerMock.Object,
-                _httpContextAccessor,
-                guardService,
-                CreateExpressService(),
-                new Mock<ICheckoutSavedPaymentService>().Object,
-                new Mock<ILogger<CheckoutPaymentsOrchestrationService>>().Object,
-                statementService: _statementService);
-        }
-
-        var orch1 = BuildPoOrchestration(basket1, session1);
-        var orch2 = BuildPoOrchestration(basket2, session2);
-
-        var dto1 = new ProcessDirectPaymentDto
-        {
-            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
-            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
-            FormData = new Dictionary<string, string> { ["purchaseOrderNumber"] = "PO-1001" },
-            AcceptedTerms = true
-        };
-        var dto2 = new ProcessDirectPaymentDto
-        {
-            ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
-            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
-            FormData = new Dictionary<string, string> { ["purchaseOrderNumber"] = "PO-1002" },
-            AcceptedTerms = true
-        };
-
-        var results = await Task.WhenAll(
-            Task.Run(() => orch1.ProcessDirectPaymentAsync(dto1)),
-            Task.Run(() => orch2.ProcessDirectPaymentAsync(dto2)));
-
-        results.Count(r => r.StatusCode == StatusCodes.Status200OK && r.Payload is ProcessPaymentResultDto { Success: true }).ShouldBe(1);
-        results.Count(r => r.StatusCode == StatusCodes.Status400BadRequest).ShouldBe(1);
-
-        var outstanding = await _statementService.GetOutstandingBalanceAsync(poCustomer.Id);
-        outstanding.TotalOutstanding.ShouldBeLessThanOrEqualTo(1000m);
+        return new CheckoutPaymentsOrchestrationService(
+            _fixture.PaymentProviderManagerMock.Object,
+            _paymentService,
+            _savedPaymentMethodService,
+            _invoiceService,
+            checkoutMock.Object,
+            sessionMock.Object,
+            _customerService,
+            _fixture.GetService<IStorefrontContextService>(),
+            _fixture.GetService<IMerchelloNotificationPublisher>(),
+            memberManagerMock.Object,
+            _httpContextAccessor,
+            guardService,
+            CreateExpressService(),
+            new Mock<ICheckoutSavedPaymentService>().Object,
+            new Mock<ILogger<CheckoutPaymentsOrchestrationService>>().Object,
+            statementService: _statementService);
     }
 
     [Fact]

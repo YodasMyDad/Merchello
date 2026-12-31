@@ -46,7 +46,7 @@ public class SubscriptionFactory
             CustomerId = customerId,
             ProductId = productId,
             SellingPlanId = sellingPlanId,
-            PlanName = planName.Trim(),
+            PlanName = planName.Trim().Truncate(200),
             PaymentProviderAlias = paymentProviderAlias.Trim().ToLowerInvariant(),
             ProviderSubscriptionId = providerSubscriptionId.Trim(),
             ProviderCustomerId = string.IsNullOrWhiteSpace(providerCustomerId) ? null : providerCustomerId.Trim(),

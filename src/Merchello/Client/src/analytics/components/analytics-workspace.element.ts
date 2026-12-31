@@ -551,7 +551,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       ${this._renderKpiCards()}
 
       <merchello-analytics-line-chart
-        headline=${localizeTerm(this, "merchelloAnalytics_totalSalesOverTime", "Total sales over time")}
+        headline=${localizeTerm(this, "merchelloAnalytics_totalSalesOverTime", "Total sales before returns over time")}
         valuePrefix=${this._currencySymbol}
         currencyCode=${this._currencyCode}
         granularity=${effectiveGranularity}

@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -25,7 +26,8 @@ public class ProductFilterService(
     ILogger<ProductFilterService> logger,
     IMerchelloNotificationPublisher? notificationPublisher = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IProductFilterService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICacheService? cacheService = null) : IProductFilterService
 {
     public async Task<List<ProductFilterGroup>> GetFilterGroups(CancellationToken cancellationToken = default)
     {
@@ -127,6 +129,7 @@ public class ProductFilterService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductFilter>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
 
         if (!ProductInputValidation.TryNormalizeCssHexColor(parameters.HexColour, out var normalizedHexColour))
         {
@@ -194,6 +197,7 @@ public class ProductFilterService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductFilterGroup>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -226,6 +230,7 @@ public class ProductFilterService(
     public async Task<CrudResult<bool>> DeleteFilterGroup(Guid filterGroupId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -259,6 +264,7 @@ public class ProductFilterService(
     public async Task<CrudResult<bool>> ReorderFilterGroups(List<Guid> orderedIds, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
         var idList = orderedIds.Distinct().ToList();
 
         if (idList.Count == 0)
@@ -333,6 +339,7 @@ public class ProductFilterService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductFilter>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
 
         string? normalizedHexColour = null;
         if (parameters.HexColour != null &&
@@ -374,6 +381,7 @@ public class ProductFilterService(
     public async Task<CrudResult<bool>> DeleteFilter(Guid filterId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -403,6 +411,7 @@ public class ProductFilterService(
     public async Task<CrudResult<bool>> ReorderFilters(Guid filterGroupId, List<Guid> orderedIds, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        await using var cacheReset = new CatalogCacheReset(cacheService, logger);
         var idList = orderedIds.Distinct().ToList();
 
         if (idList.Count == 0)

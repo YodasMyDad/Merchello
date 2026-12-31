@@ -7,7 +7,7 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 /// </summary>
 public sealed record ShipBobFulfillmentCenterQuantity
 {
-    [JsonPropertyName("id")]
+    [JsonPropertyName("location_id")]
     public int Id { get; init; }
 
     [JsonPropertyName("name")]
@@ -16,7 +16,7 @@ public sealed record ShipBobFulfillmentCenterQuantity
     [JsonPropertyName("fulfillable_quantity")]
     public int FulfillableQuantity { get; init; }
 
-    [JsonPropertyName("onhand_quantity")]
+    [JsonPropertyName("on_hand_quantity")]
     public int OnhandQuantity { get; init; }
 
     [JsonPropertyName("committed_quantity")]

@@ -15,6 +15,8 @@ export const MERCHELLO_PERMISSIONS = {
   paymentsRefund: "Merchello.Payments.Refund",
   discountsRead: "Merchello.Discounts.Read",
   discountsWrite: "Merchello.Discounts.Write",
+  giftCardsManage: "Merchello.GiftCards.Manage",
+  giftCardsViewCodes: "Merchello.GiftCards.ViewCodes",
   customersRead: "Merchello.Customers.Read",
   customersWrite: "Merchello.Customers.Write",
   customersExport: "Merchello.Customers.Export",

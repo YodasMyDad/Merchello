@@ -655,22 +655,19 @@ public class ProductServiceTests
     }
 
     [Fact]
-    public async Task SaveProductOptions_AddValue_DetectsSkuCollisionWithSurvivingVariant()
+    public async Task SaveProductOptions_AddValue_DetectsSkuCollisionWithAnotherProduct()
     {
         // Arrange: Size(S/M/L) x Colour(Red/Blue) = 6 variants
         var (productRootId, sizeOption, colourOption) = await SetupProductWithVariantOptions();
 
-        // Manually set a surviving variant's SKU to what "Green" would generate,
-        // so that the new "Green" variant collides with the surviving variant's SKU
-        var variants = await GetVariants(productRootId);
-        var smallRed = variants.Single(v => v.Name == "Small - Red");
-        // The surgical path generates SKUs as slug of "{RootName} - {Size} - {Colour}"
-        // so "Small - Green" would become "TEST-CHAIR-SMALL-GREEN"
-        smallRed.Sku = "TEST-CHAIR-SMALL-GREEN";
-        await _fixture.DbContext.SaveChangesAsync();
+        // Another product has the SKU that the new "Small - Green" variant gets.
+        // A SKU of the product itself is no collision: the new variant then gets the next free one.
+        var data = _fixture.CreateDataBuilder();
+        data.CreateProduct("Other", data.CreateProductRoot("Other")).Sku = "TEST-CHAIR-SMALL-GREEN";
+        await data.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
-        // Act: Add "Green" to Colour option — should collide with Small-Red's rigged SKU
+        // Act: Add "Green" to Colour option — should collide with the SKU of the other product
         colourOption.Values.Add(new SaveOptionValueDto { Name = "Green", SortOrder = 2 });
         var result = await _productService.SaveProductOptions(productRootId, [sizeOption, colourOption]);
 

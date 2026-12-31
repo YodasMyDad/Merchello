@@ -1,4 +1,3 @@
-using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -7,6 +6,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -279,7 +279,7 @@ public class DefaultOrderGroupingStrategy(
             orderGroups,
             context,
             storeCurrencyCode,
-            effectiveSettings.EnableCrossBorderDynamicVat,
+            effectiveSettings.ReplacesHomeTax(context.ShippingAddress.CountryCode),
             homeTaxRatesByGroup);
 
         // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.
@@ -1235,7 +1235,7 @@ public class DefaultOrderGroupingStrategy(
                     quote.ProviderKey, warehouseId, string.Join("; ", quote.Errors));
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex,
                 "Failed to fetch dynamic provider rates for warehouse {WarehouseId} in group {GroupId}",
@@ -1329,22 +1329,8 @@ public class DefaultOrderGroupingStrategy(
             .ToDictionary(group => group.Key, group => group.First());
     }
 
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-        {
-            return 0m;
-        }
-
-        try
-        {
-            return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture);
-        }
-        catch
-        {
-            return 0m;
-        }
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 
     private static void RecordConsumedStock(
         Dictionary<(Guid ProductId, Guid WarehouseId), int> consumedStock,

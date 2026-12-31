@@ -88,7 +88,8 @@ public interface IAbandonedCheckoutService
     // =====================================================
 
     /// <summary>
-    /// Marks an abandoned checkout as recovered (customer returned via recovery link).
+    /// Marks an abandoned checkout as recovered (customer returned via recovery link). Does nothing when it is already
+    /// recovered, converted or expired.
     /// </summary>
     Task MarkAsRecoveredAsync(Guid id, CancellationToken ct = default);
 
@@ -203,4 +204,12 @@ public interface IAbandonedCheckoutService
     /// Expires old recovery tokens past the expiry threshold.
     /// </summary>
     Task ExpireOldRecoveriesAsync(TimeSpan expiryThreshold, CancellationToken ct = default);
+
+    /// <summary>
+    /// Hard-deletes expired and converted abandoned checkouts older than the retention period.
+    /// When the shopper unsubscribed from cart emails, the address and the opt-out stay, and the rest of the row goes.
+    /// Returns the number of deleted rows.
+    /// </summary>
+    Task<int> PurgeFinishedCheckoutsAsync(TimeSpan retentionPeriod, CancellationToken ct = default)
+        => Task.FromResult(0);
 }

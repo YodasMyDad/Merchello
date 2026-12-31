@@ -30,6 +30,12 @@ public class LineItemForEditDto
     public Guid? ProductId { get; set; }
     public int Quantity { get; set; }
     public decimal Amount { get; set; }
+
+    /// <summary>
+    /// The unit price to show, so that the lines add up to the subtotal shown. <see cref="Amount"/> is the stored price,
+    /// which edits and discounts work with.
+    /// </summary>
+    public decimal ShownAmount { get; set; }
     public decimal? OriginalAmount { get; set; }
     public string? ImageUrl { get; set; }
     public bool IsTaxable { get; set; }

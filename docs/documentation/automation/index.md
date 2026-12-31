@@ -51,7 +51,7 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
 | `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
 | --- | --- | --- | --- |
 | **`2.x`** | `net10.0` | `[17.6.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`3.x`** | `net10.0` | `[18.1.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
@@ -124,7 +124,7 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 | Workspace | Service Account Group Permissions | Example Workflows |
 | --- | --- | --- |
 | **Store Operations** | `Orders.Read`, `Orders.Write`, `Orders.Fulfil`, `Customers.Read`, `Customers.Write` | Order review holds, VIP tagging, fulfilment retries, shipment alerts |
-| **Marketing & Growth** | `Orders.Read`, `Customers.Read`, `Customers.Write`, `Discounts.Read`, `Discounts.Write` | Abandoned checkout win-back coupons, segment promotion |
+| **Marketing & Growth** | `Orders.Read`, `Customers.Read`, `Customers.Write`, `Discounts.Read`, `Discounts.Write` | Abandoned checkout win-back coupons, segment promotion. Add `GiftCards.Manage` if a workflow issues gift cards |
 | **Inventory & Catalog** | `Catalog.Read`, `Catalog.Write`, `Reports.Read` | Low-stock alerts, stock adjustments, product feed rebuilds |
 | **Finance & Refunds** | `Orders.Read`, `Payments.Refund` + **Refund Cap** (e.g., `$50` cumulative/invoice) | Courtesy refunds up to cap *(requires `AllowFinancialMutations = true`)* |
 
@@ -132,15 +132,28 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 
 - **`merchello.capturePayment`** (`Orders.Write`), **`merchello.voidAuthorization`** (`Orders.Write`), and **`merchello.processRefund`** (`Payments.Refund`) declare `RequiresFinancialMutation = true` and are **blocked by default** until `"Merchello:Automate:AllowFinancialMutations": true` is explicitly configured in `appsettings.json` (otherwise failing with `StepRunErrorCategory.Authentication` before touching `IPaymentService`).
 - **`Process Refund`** additionally calls `IMerchelloAutomateAuthorizer.AuthorizeRefundAsync(...)` → **`IRefundAuthorizationService`**, evaluating the Service Account's `MerchelloRefundCap` in **canonical store currency** (via the invoice's locked `PricingExchangeRate`) with **per-invoice cumulative anti-split enforcement**.
-- Refund and capture actions automatically generate deterministic idempotency keys (`automate-refund-{runId}-{stepId}` / `automate-capture-{runId}-{stepId}`) unless overridden, preventing duplicate charges on retries.
+- Refund and capture actions automatically generate deterministic idempotency keys (`automate-refund-{runId}-{stepId}` / `automate-capture-{runId}-{stepId}`, with a code for the round added in every round but the first) unless overridden, preventing duplicate refunds and captures on retries. See [Payments Inside a Loop](extending-and-loops.md#payments-inside-a-loop).
 
 ### 3. Dynamic `IMerchelloAction` Authorization
 
 `merchello.invokeMerchelloAction` permits only `ActionBehavior.ServerSide` actions (rejecting Sidebar UI and Download actions) and checks the target action's `ActionMetadata.RequiredPermission` (or category default) against the Workspace Service Account before execution.
 
-### 4. GDPR Zero-PII & Zero-Secret Run History
+### 4. Personal Data in Run History
 
-Because Automate persists trigger and action payloads in Run History:
+Umbraco Automate stores what each trigger and action returned, and you can see it in Run History. **Some of it is personal data**, such as the email address, name or phone number of the buyer:
+
+- **Triggers** about orders, invoices, payments, returns, shipments, checkouts, customers, draft orders, gift cards, digital products and fulfilment.
+- **Actions** *Get Customer*, *Get Invoice* and *Issue Gift Card*.
+
+Merchello cannot remove a customer from these runs. Exports and erasures [say so](../customers/gdpr-and-privacy.md#what-you-have-to-do-yourself), and Automate deletes the runs when they are old. By default it keeps a run for 90 days, and at most 1,000 runs per automation. A shorter time is better for privacy:
+
+```json
+{
+  "Umbraco": { "Automate": { "RunCleanup": { "Enabled": true, "RetentionDays": 30, "MaxRunsPerAutomation": 1000 } } }
+}
+```
+
+What is never stored there:
 
 - **`Customer Erased (GDPR)` (`merchello.customerErased`):** Emits **strictly zero PII** (`customerId`, `anonymizedAtUtc`, `anonymizedBy`, `linkedMemberDeleted`, `invoicesPreservedAndScrubbed` only).
 - **Anonymized Customer Suppression:** `MerchelloAutomateNotificationBridgeHandler` skips `CustomerSavedNotification` when `customer.IsAnonymized == true` so erasure never fires `Customer Updated`.

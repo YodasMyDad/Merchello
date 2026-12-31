@@ -88,6 +88,31 @@ public class SupplierServiceTests
     }
 
     [Fact]
+    public async Task UpdateSupplier_ClearsBlankFields_AndKeepsTheFieldsThatWereNotSent()
+    {
+        var supplier = _dataBuilder.CreateSupplier("Supplier", "CODE");
+        supplier.ContactName = "Alex";
+        supplier.ContactEmail = "alex@example.com";
+        supplier.ContactPhone = "555-0101";
+        supplier.ExtendedData = new Dictionary<string, object> { ["priority"] = "high" };
+        await _dataBuilder.SaveChangesAsync();
+
+        (await _service.UpdateSupplierAsync(new UpdateSupplierParameters
+        {
+            SupplierId = supplier.Id, Code = "", ContactName = " ", ContactEmail = ""
+        })).Success.ShouldBeTrue();
+
+        await using var db = _fixture.CreateDbContext();
+        var saved = await db.Suppliers.SingleAsync(s => s.Id == supplier.Id);
+        saved.Code.ShouldBeNull();
+        saved.ContactName.ShouldBeNull();
+        saved.ContactEmail.ShouldBeNull();
+        saved.Name.ShouldBe("Supplier");
+        saved.ContactPhone.ShouldBe("555-0101");
+        saved.ExtendedData.ShouldContainKey("priority");
+    }
+
+    [Fact]
     public async Task DeleteSupplier_WithLinkedWarehousesAndNoForce_ReturnsError()
     {
         var supplier = _dataBuilder.CreateSupplier("Warehouse Supplier");

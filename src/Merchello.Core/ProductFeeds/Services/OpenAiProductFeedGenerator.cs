@@ -4,6 +4,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -37,7 +38,9 @@ public class OpenAiProductFeedGenerator(
     ILogger<OpenAiProductFeedGenerator> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingCostResolver? shippingCostResolver = null,
-    ITaxProviderManager? taxProviderManager = null) : IOpenAiProductFeedGenerator
+    ITaxProviderManager? taxProviderManager = null,
+    IPriceResolutionService? priceResolutionService = null,
+    IMarketService? marketService = null) : IOpenAiProductFeedGenerator
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializerOptions CompactJsonOptions = new()
@@ -89,7 +92,9 @@ public class OpenAiProductFeedGenerator(
         logger,
         storeSettingsService,
         shippingCostResolver,
-        taxProviderManager);
+        taxProviderManager,
+        priceResolutionService,
+        marketService);
 
     internal int BatchSize { get; set; } = 500;
 
@@ -186,6 +191,7 @@ public class OpenAiProductFeedGenerator(
             }
 
             _pipeline.PreloadBatchMediaUrls(run, batch);
+            await _pipeline.PreloadBatchPricesAsync(run, batch, cancellationToken);
 
             foreach (var product in batch)
             {

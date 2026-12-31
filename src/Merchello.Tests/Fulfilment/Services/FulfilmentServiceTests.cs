@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
@@ -240,6 +241,8 @@ public class FulfilmentServiceTests
         var service = CreateFulfilmentServiceWithProvider(config);
         _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RECLAIMED-REF-001");
 
+        _testProvider.RecognisesRepeatedOrders = true;
+
         // Act
         var result = await service.SubmitOrderAsync(order.Id);
 
@@ -320,6 +323,35 @@ public class FulfilmentServiceTests
     }
 
     [Fact]
+    public async Task GetOrdersReadyForRetryAsync_SkipsTheOrderOfAnErasedCustomer()
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        Order AddFailedOrder(Customer customer)
+        {
+            var order = _dataBuilder.CreateOrder(
+                _dataBuilder.CreateInvoice(customer.Email, 10m, customer), warehouse, shippingOption, OrderStatus.Processing);
+            order.FulfilmentProviderConfigurationId = config.Id;
+            order.FulfilmentErrorMessage = "The provider did not answer.";
+            order.FulfilmentRetryCount = 1;
+            order.DateUpdated = DateTime.UtcNow.AddDays(-2);
+            return order;
+        }
+
+        var erased = _dataBuilder.CreateCustomer("erased@example.com");
+        erased.IsAnonymized = true;
+        AddFailedOrder(erased);
+        var due = AddFailedOrder(_dataBuilder.CreateCustomer("buyer@example.com"));
+        await _dataBuilder.SaveChangesAsync();
+
+        var ready = await CreateFulfilmentService().GetOrdersReadyForRetryAsync();
+
+        ready.Select(o => o.Id).ShouldBe([due.Id]);
+    }
+
+    [Fact]
     public async Task GetOrdersReadyForRetryAsync_IncludesStaleInFlightClaims_AndExcludesFreshAndExhaustedClaims()
     {
         // Arrange
@@ -385,6 +417,8 @@ public class FulfilmentServiceTests
 
         var service = CreateFulfilmentServiceWithProvider(config);
         _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RETRY-STALE-REF");
+
+        _testProvider.RecognisesRepeatedOrders = true;
 
         // Act
         var result = await service.RetrySubmissionAsync(order.Id);
@@ -998,7 +1032,7 @@ public class FulfilmentServiceTests
         // Act
         var results = await Task.WhenAll(
             Enumerable.Range(0, 12)
-                .Select(_ => service.TryLogWebhookAsync(config.Id, "msg-concurrent", "shipment.created", "{}")));
+                .Select(_ => Task.Run(() => service.TryLogWebhookAsync(config.Id, "msg-concurrent", "shipment.created", "{}"))));
 
         // Assert
         results.Count(x => x).ShouldBe(1);

@@ -23,20 +23,23 @@ public class SearchDraftOrdersMcpTool(IDraftOrderService draftOrderService) : IM
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         DraftOrderStatus? status = null;
         var statusRaw = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusRaw))
         {
-            if (!Enum.TryParse<DraftOrderStatus>(statusRaw, ignoreCase: true, out var parsed))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown draft order status '{statusRaw}'.");
-            }
-            status = parsed;
+            status = Enum.Parse<DraftOrderStatus>(statusRaw, ignoreCase: true);
         }
 
         var result = await draftOrderService.QueryAsync(new DraftOrderQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
+            CanSearchCustomerEmail = canReadCustomers,
             Status = status,
             CustomerId = McpToolJsonHelper.GetOptionalGuid(arguments, "customerId"),
             Page = McpToolJsonHelper.GetInt(arguments, "page", 1, 1, 1000),
@@ -48,13 +51,14 @@ public class SearchDraftOrdersMcpTool(IDraftOrderService draftOrderService) : IM
             page = result.PageIndex,
             totalItems = result.TotalItems,
             totalPages = result.TotalPages,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             items = result.Items.Select(d => new
             {
                 d.Id,
                 d.DraftNumber,
                 status = d.Status.ToString(),
                 d.CustomerId,
-                customerName = d.BillingAddress?.Name,
+                customerName = canReadCustomers ? d.BillingAddress?.Name : null,
                 maskedCustomerEmail = SearchCustomersMcpTool.MaskEmail(d.CustomerEmail),
                 d.CurrencyCode,
                 d.SubTotal,

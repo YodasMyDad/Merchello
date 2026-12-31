@@ -40,4 +40,7 @@ public class PostPurchasePreviewDto
     // Validation
     public bool IsAvailable { get; set; }
     public string? UnavailableReason { get; set; }
+
+    /// <summary>The item is unavailable for a moment only, for example because its tax is not known: the shopper can try again.</summary>
+    public bool CanRetry { get; set; }
 }

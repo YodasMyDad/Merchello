@@ -21,12 +21,12 @@ public class ExchangeRateSnapshotDto
     public required Dictionary<string, decimal> Rates { get; set; }
 
     /// <summary>
-    /// When the rates were fetched from the provider
+    /// The provider's own time of the rates
     /// </summary>
     public DateTime TimestampUtc { get; set; }
 
     /// <summary>
-    /// When the cache was last refreshed
+    /// When the rates of this base currency were last fetched. Null when that is unknown.
     /// </summary>
     public DateTime? LastFetchedAt { get; set; }
 }

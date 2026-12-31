@@ -89,17 +89,28 @@ public class GiftCardExpirationJob(
 
     private async Task RunCycleAsync(CancellationToken ct)
     {
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(GiftCardExpirationJob),
-            async (sp, _, token) =>
+            async (sp, store, token) =>
             {
                 var giftCardService = sp.GetRequiredService<IGiftCardService>();
-                var expiredCount = await giftCardService.ProcessExpirationsAsync(expiringWarningDays: 7, token);
+                // Nobody can spend a card in an archived store, so it sends no reminder to do so.
+                var expiredCount = store is { IsActive: false }
+                    ? 0
+                    : await giftCardService.ProcessExpirationsAsync(expiringWarningDays: 7, token);
                 if (expiredCount > 0)
                 {
                     logger.LogInformation("GiftCardExpirationJob expired {Count} gift card(s).", expiredCount);
+                }
+
+                var recoveredCount = await giftCardService.RecoverLostReversalsAsync(token);
+                if (recoveredCount > 0)
+                {
+                    logger.LogWarning(
+                        "GiftCardExpirationJob put back {Count} gift card redemption(s) that did not become a payment.",
+                        recoveredCount);
                 }
             },
             ct);

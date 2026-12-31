@@ -2,7 +2,6 @@ import { getCurrencySymbol, getCurrencyCode } from "@api/store-settings.js";
 import { getActiveBackofficeLocale, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 const MILLISECONDS_IN_DAY = 1000 * 60 * 60 * 24;
-const UTC_SUFFIX_REGEX = /(?:[zZ]|[+-]\d{2}:\d{2})$/;
 
 function resolveLocale(explicitLocale?: string): string | undefined {
   return explicitLocale || getActiveBackofficeLocale();
@@ -90,8 +89,21 @@ export function formatNumber(value: number, decimals: number = 0, locale?: strin
 }
 
 /**
+ * Format a tax rate with all the decimals it has, at most four (e.g. New York City's 8.875).
+ * @param rate - The rate as a percentage
+ * @param minDecimals - Number of decimal places to show at least (default: 0)
+ * @returns Formatted rate, without the percent sign
+ */
+export function formatTaxRate(rate: number, minDecimals: number = 0, locale?: string): string {
+  return new Intl.NumberFormat(resolveLocale(locale), {
+    minimumFractionDigits: minDecimals,
+    maximumFractionDigits: 4,
+  }).format(rate);
+}
+
+/**
  * Format a date string in a human-readable relative format.
- * Shows "Today", "Yesterday", weekday names for recent dates, or full date for older dates.
+ * Shows "Today", "Yesterday", weekday names for recent dates, or full date for older dates, in the reader's time zone.
  * Respects Umbraco's active Backoffice UI culture and localization dictionary.
  * @param dateString - ISO date string to format
  * @returns Human-readable date string
@@ -103,36 +115,26 @@ export function formatRelativeDate(dateString: string, locale?: string): string 
   }
 
   const activeLocale = resolveLocale(locale);
-  const useUtc = UTC_SUFFIX_REGEX.test(dateString);
   const now = new Date();
-  const diffDays = useUtc
-    ? Math.round(
-        (Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
-          Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())) /
-          MILLISECONDS_IN_DAY
-      )
-    : Math.round(
-        (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
-          new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) /
-          MILLISECONDS_IN_DAY
-      );
-
-  const timeZone = useUtc ? "UTC" : undefined;
-  const formattedTime = formatTime(date, timeZone, activeLocale);
+  const diffDays = Math.round(
+    (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
+      new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) /
+      MILLISECONDS_IN_DAY
+  );
+  const formattedTime = formatTime(date, activeLocale);
 
   if (diffDays === 0) {
     return lookupLocalizedTerm("merchelloCommon_todayAt", formattedTime) ?? `Today at ${formattedTime}`;
   } else if (diffDays === 1) {
     return lookupLocalizedTerm("merchelloCommon_yesterdayAt", formattedTime) ?? `Yesterday at ${formattedTime}`;
   } else if (diffDays > 1 && diffDays < 7) {
-    const weekday = date.toLocaleDateString(activeLocale, { weekday: "long", timeZone });
+    const weekday = date.toLocaleDateString(activeLocale, { weekday: "long" });
     return lookupLocalizedTerm("merchelloCommon_dateAtTime", weekday, formattedTime) ?? `${weekday} at ${formattedTime}`;
   } else {
     return date.toLocaleDateString(activeLocale, {
       month: "short",
       day: "numeric",
       year: "numeric",
-      timeZone,
     });
   }
 }
@@ -150,7 +152,7 @@ export function formatDateTime(dateString: string, locale?: string): string {
     month: "long",
     year: "numeric",
   });
-  const formattedTime = formatTime(date, undefined, activeLocale);
+  const formattedTime = formatTime(date, activeLocale);
   return lookupLocalizedTerm("merchelloCommon_dateAtTime", formattedDate, formattedTime) ?? `${formattedDate} at ${formattedTime}`;
 }
 
@@ -168,6 +170,21 @@ export function formatShortDate(dateString: string, locale?: string): string {
 }
 
 /**
+ * Format a date that means a day and not a moment, such as a due date, an expiry date or a billing period. The server
+ * counts such days in UTC, so in another time zone the local day could be the one before or after.
+ * @param dateString - ISO date string to format
+ * @returns Formatted short date string
+ */
+export function formatCalendarDay(dateString: string, locale?: string): string {
+  return new Date(dateString).toLocaleDateString(resolveLocale(locale), {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/**
  * Format a date string as a localized date.
  * @param dateString - ISO date string to format
  * @returns Formatted date string
@@ -181,8 +198,8 @@ export function formatDate(dateString: string, locale?: string): string {
  * @param date - Date object to format
  * @returns Formatted time string
  */
-function formatTime(date: Date, timeZone?: string, locale?: string): string {
-  return date.toLocaleTimeString(resolveLocale(locale), { hour: "2-digit", minute: "2-digit", timeZone });
+function formatTime(date: Date, locale?: string): string {
+  return date.toLocaleTimeString(resolveLocale(locale), { hour: "2-digit", minute: "2-digit" });
 }
 
 /**
@@ -257,5 +274,26 @@ export function formatLocalDateInput(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * The moment to send for a day on which something happened. It is on that day both here, where staff see it, and in UTC,
+ * which pages and e-mails for customers and the reports use.
+ * @param day - Value of an <input type="date">
+ */
+export function toMomentOfDay(day: string): string {
+  const noon = new Date(`${day}T12:00:00`);
+
+  // Where the clock is twelve hours or more ahead of UTC, noon is still the day before in UTC, or midnight, which the server
+  // takes as a day without a time.
+  return (noon.getTimezoneOffset() <= -720 ? new Date(`${day}T15:00:00`) : noon).toISOString();
+}
+
+/**
+ * The moment to send for the day on which staff say a payment arrived: none for today, which the server takes as now.
+ * @param day - Value of an <input type="date">
+ */
+export function toReceivedMoment(day: string): string | null {
+  return day && day !== formatLocalDateInput(new Date()) ? toMomentOfDay(day) : null;
 }
 

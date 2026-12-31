@@ -92,7 +92,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
       return false;
     }
 
-    if (summary.openOrderCount > 0 && !this._allowEraseWithOpenOrders) {
+    if ((summary.openOrderCount > 0 || summary.unansweredPaymentInvoiceNumbers?.length) && !this._allowEraseWithOpenOrders) {
       return false;
     }
 
@@ -260,6 +260,44 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
     `;
   }
 
+  /** Unfinished business like an open order, so the same override allows it */
+  private _renderUnansweredPayments(summary: CustomerPrivacySummaryDto): unknown {
+    const invoiceNumbers = summary.unansweredPaymentInvoiceNumbers ?? [];
+    if (invoiceNumbers.length === 0) return nothing;
+
+    const acknowledge = localizeTerm(
+      this,
+      "merchelloCustomers_acknowledgeUnansweredPayments",
+      "I understand, and authorise erasing the personal data now",
+    );
+    return html`
+      <div class="warning-banner" role="status">
+        <uui-icon name="icon-alert"></uui-icon>
+        <div>
+          <p>
+            ${localizeTerm(
+              this,
+              "merchelloCustomers_unansweredPaymentsWarning",
+              "Invoices: %0%. The payment provider has not said what became of a payment, capture or refund. Settle it first: after erasure you can't see whose it was.",
+              invoiceNumbers.join(", "),
+            )}
+          </p>
+          ${summary.openOrderCount > 0
+            ? nothing
+            : html`<uui-checkbox
+                id="erase-allow-unanswered-payments"
+                label=${acknowledge}
+                .checked=${this._allowEraseWithOpenOrders}
+                @change=${(e: Event) => {
+                  this._allowEraseWithOpenOrders = (e.target as HTMLInputElement).checked;
+                }}>
+                ${acknowledge}
+              </uui-checkbox>`}
+        </div>
+      </div>
+    `;
+  }
+
   override render() {
     const summary = this._summary;
     const result = this._result;
@@ -399,6 +437,8 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                                   </div>
                                 `
                               : nothing}
+
+                            ${this._renderUnansweredPayments(summary)}
 
                             ${summary.hasLinkedMember
                               ? html`

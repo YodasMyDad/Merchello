@@ -171,6 +171,8 @@
     "openOrdersWarning": "Faktury: %0%. Odstranění doručovacích údajů před dokončením vyřízení může znemožnit doručení.",
     "acknowledgeOpenOrdersLabel": "Potvrdit otevřené objednávky a pokračovat ve výmazu",
     "acknowledgeOpenOrdersText": "Beru na vědomí, že existují otevřené rozpracované objednávky, a výslovně schvaluji okamžitý výmaz osobních údajů (PII)",
+    "unansweredPaymentsWarning": "Faktury: %0%. Poskytovatel plateb nesdělil, jak dopadla platba, stržení nebo vrácení peněz. Nejprve to vyřešte: po výmazu neuvidíte, komu patřila.",
+    "acknowledgeUnansweredPayments": "Rozumím a schvaluji vymazání osobních údajů nyní",
     "deleteLinkedMemberLabel": "Také trvale smazat propojený členský účet Umbraco",
     "deleteLinkedMemberText": "Také trvale smazat propojený členský účet Umbraco (%0%)",
     "deleteLinkedMemberHint": "Ponechte nezaškrtnuté, pokud je člen Umbraco sdílen s částmi webu mimo obchod. Vazba MemberKey zákazníka je vymazána vždy.",

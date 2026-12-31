@@ -171,6 +171,8 @@
     "openOrdersWarning": "Hóa đơn: %0%. Việc xóa sạch thông tin giao hàng trước khi hoàn tất xử lý đơn có thể ngăn cản việc giao hàng.",
     "acknowledgeOpenOrdersLabel": "Xác nhận có đơn hàng đang mở và tiếp tục xóa dữ liệu",
     "acknowledgeOpenOrdersText": "Tôi hiểu rằng có đơn hàng đang mở đang được xử lý và cho phép xóa PII ngay bây giờ",
+    "unansweredPaymentsWarning": "Hóa đơn: %0%. Nhà cung cấp thanh toán chưa cho biết kết quả của một khoản thanh toán, thu tiền hoặc hoàn tiền. Hãy xử lý trước: sau khi xóa, bạn không thể biết khoản đó của ai.",
+    "acknowledgeUnansweredPayments": "Tôi hiểu và cho phép xóa dữ liệu cá nhân ngay bây giờ",
     "deleteLinkedMemberLabel": "Đồng thời xóa vĩnh viễn tài khoản thành viên Umbraco đã liên kết",
     "deleteLinkedMemberText": "Đồng thời xóa vĩnh viễn tài khoản thành viên Umbraco đã liên kết (%0%)",
     "deleteLinkedMemberHint": "Bỏ chọn nếu thành viên Umbraco được dùng chung với các khu vực không thuộc thương mại điện tử của trang web. Liên kết MemberKey của khách hàng luôn bị xóa.",

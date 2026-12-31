@@ -18,6 +18,7 @@ import { MERCHELLO_URL_REDIRECT_MODAL } from "@products/modals/url-redirect-moda
 import { MERCHELLO_URL_REDIRECT_CSV_IMPORT_MODAL } from "@products/modals/url-redirect-csv-import-modal.token.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatNumber, formatRelativeDate, getSafeHttpOrRelativeUrl } from "@shared/utils/formatting.js";
@@ -583,9 +584,9 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     const data = value.result;
     this._importResult = data;
     this._showAllImportErrors = false;
-    this.#notificationContext?.peek(data.errorCount > 0 ? "warning" : "positive", {
+    this.#notificationContext?.peek(data.errorCount > 0 || data.notProcessedCount > 0 ? "warning" : "positive", {
       data: {
-        headline: localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished"),
+        headline: this._csvImportHeadline(data),
         message: localizeTerm(
           this,
           "merchelloSeo_csvImportSummary",
@@ -599,6 +600,12 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     });
     this._redirectPage = 1;
     await this._loadRedirects();
+  }
+
+  private _csvImportHeadline(result: UrlRedirectCsvImportResultDto): string {
+    return result.notProcessedCount > 0
+      ? localizeTerm(this, "merchelloSeo_csvImportStoppedHeadline", "CSV import stopped")
+      : localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished");
   }
 
   private _clearHistoryFilters(): void {
@@ -1152,9 +1159,9 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
             const hasMoreReturned = !this._showAllImportErrors && this._importResult.errors.length > 10;
             const isServerTruncated = this._importResult.errorCount > this._importResult.errors.length;
             return html`
-              <div class="import-result-banner ${this._importResult.errorCount > 0 ? "has-errors" : ""}" role="status">
+              <div class="import-result-banner ${this._importResult.errorCount > 0 || this._importResult.notProcessedCount > 0 ? "has-errors" : ""}" role="status">
                 <div class="import-result-header">
-                  <strong>${localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished")}</strong>
+                  <strong>${this._csvImportHeadline(this._importResult)}</strong>
                   <uui-button
                     compact
                     look="default"
@@ -1177,6 +1184,16 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                     this._importResult.errorCount,
                   )}
                 </p>
+                ${this._importResult.notProcessedCount > 0
+                  ? html`<p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSeo_csvImportStoppedMessage",
+                        "%0% rows were not imported. The redirects counted here are saved. Import the same file again to finish.",
+                        this._importResult.notProcessedCount,
+                      )}
+                    </p>`
+                  : nothing}
                 ${visibleErrors.length > 0
                   ? html`
                       <ul class="import-errors">
@@ -1410,6 +1427,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     collectionLayoutStyles,
     merchelloTableStyles,
     badgeStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;
@@ -1488,15 +1506,6 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
       .seo-tabs {
         --uui-tab-divider: var(--uui-color-border);
         padding-top: 6px;
-      }
-
-      .seo-tabs uui-tab {
-        position: relative;
-        overflow: visible;
-      }
-
-      .seo-tabs uui-tab::part(button) {
-        overflow: visible;
       }
 
       .tab-warning-badge {

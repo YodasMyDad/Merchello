@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Mail;
 using System.Text.Json;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.BackInStock.Dtos;
 using Merchello.Core.BackInStock.Factories;
 using Merchello.Core.BackInStock.Models;
@@ -12,6 +13,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
@@ -21,6 +23,7 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -42,7 +45,8 @@ public class BackInStockService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IProductBundleService? productBundleService = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : IBackInStockService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ITaxService? taxService = null) : IBackInStockService
 {
     private const string UnsubscribeProtectorPurpose = "Merchello.BackInStock.Unsubscribe.v1";
     private const int MaxNotificationAttempts = 3;
@@ -367,10 +371,70 @@ public class BackInStockService(
         }
     }
 
+    public async Task<int> PurgeFinishedSubscriptionsAsync(
+        TimeSpan retentionPeriod,
+        CancellationToken ct = default)
+    {
+        if (retentionPeriod <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        var cutoffUtc = DateTime.UtcNow - retentionPeriod;
+
+        var deletedCount = await TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var deleted = await scope.ExecuteWriteWithContextAsync(db => db.BackInStockSubscriptions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Where(s =>
+                    (s.Status == BackInStockSubscriptionStatus.Notified &&
+                     (s.NotifiedAtUtc ?? s.DateCreatedUtc) < cutoffUtc) ||
+                    (s.Status == BackInStockSubscriptionStatus.Unsubscribed &&
+                     (s.UnsubscribedAtUtc ?? s.DateCreatedUtc) < cutoffUtc) ||
+                    (s.Status == BackInStockSubscriptionStatus.Expired &&
+                     (s.ExpiredAtUtc ?? s.DateCreatedUtc) < cutoffUtc))
+                .ExecuteDeleteAsync(ct));
+            scope.Complete();
+            return deleted;
+        }, logger, "purge finished back-in-stock subscriptions", ct);
+
+        if (deletedCount > 0)
+        {
+            logger.LogInformation(
+                "Purged {Count} finished back-in-stock subscription(s) older than {CutoffUtc:O}",
+                deletedCount,
+                cutoffUtc);
+        }
+
+        return deletedCount;
+    }
+
     private async Task<int> ProcessRestockNotificationsCoreAsync(CancellationToken ct)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var backInStockSettings = runtimeSettings.BackInStock;
+
+        // Purge old finished waitlist entries even when new signups/alerts are disabled
+        // so finished customer email addresses do not accumulate indefinitely.
+        if (backInStockSettings.FinishedRetentionDays > 0)
+        {
+            try
+            {
+                await PurgeFinishedSubscriptionsAsync(
+                    TimeSpan.FromDays(Math.Clamp(backInStockSettings.FinishedRetentionDays, 0, 3650)),
+                    ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error purging finished back-in-stock subscriptions.");
+            }
+        }
+
         if (!backInStockSettings.Enabled)
         {
             return 0;
@@ -501,6 +565,21 @@ public class BackInStockService(
         var currencyCode = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
             ? "USD"
             : runtimeSettings.Merchello.StoreCurrencyCode;
+        var currency = currencyService.GetCurrency(currencyCode);
+
+        // The price that somebody who opens the shop sees first
+        var displayContext = new StorefrontDisplayContext(
+            currencyCode,
+            currency.Symbol,
+            currency.DecimalPlaces,
+            ExchangeRate: 1m,
+            currencyCode,
+            DisplayPricesIncTax: runtimeSettings.Merchello.DisplayPricesIncTax || runtimeSettings.Merchello.PricesIncludeTax,
+            TaxCountryCode: runtimeSettings.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode,
+            TaxRegionCode: null)
+        {
+            CatalogPricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax
+        };
 
         var totalNotified = 0;
 
@@ -533,7 +612,9 @@ public class BackInStockService(
                 continue;
             }
 
-            var effectivePrice = product.GetEffectiveSalePricing(nowUtc).EffectivePrice;
+            var effectivePrice = taxService != null
+                ? (await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct)).Amount
+                : product.GetEffectiveSalePricing(nowUtc).EffectivePrice;
             var formattedPrice = currencyService.FormatAmount(effectivePrice, currencyCode);
             var productName = product.ProductRoot.RootName ?? product.Name ?? "Product";
             var variantName = string.Equals(product.Name, productName, StringComparison.OrdinalIgnoreCase)
@@ -797,8 +878,9 @@ public class BackInStockService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
+                var searchEmail = parameters.CanSearchCustomerEmail;
                 query = query.Where(s =>
-                    s.NormalizedEmail.Contains(term) ||
+                    (searchEmail && s.NormalizedEmail.Contains(term)) ||
                     (s.Product.Sku != null && s.Product.Sku.ToLower().Contains(term)) ||
                     (s.Product.Name != null && s.Product.Name.ToLower().Contains(term)) ||
                     (s.ProductRoot.RootName != null && s.ProductRoot.RootName.ToLower().Contains(term)));
@@ -1087,24 +1169,12 @@ public class BackInStockService(
             return (totalImmediate, anyBackorder);
         }
 
-        var relevantWarehouses = allowedWarehouses != null
-            ? product.ProductWarehouses.Where(pw => allowedWarehouses.Contains(pw.WarehouseId)).ToList()
-            : product.ProductWarehouses.ToList();
-
-        if (relevantWarehouses.Count == 0)
-        {
-            if (allowedWarehouses != null &&
-                (allowedWarehouses.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (product.ProductRoot.ProductRootWarehouses.Count > 0 &&
-                  !product.ProductRoot.ProductRootWarehouses.Any(prw => allowedWarehouses.Contains(prw.WarehouseId)))))
-            {
-                return (0, false);
-            }
-
-            // No warehouse stock tracking rows -> treated as unlimited only when AvailableForPurchase is true
-            return (product.AvailableForPurchase ? int.MaxValue : 0, false);
-        }
+        // Without a stock record that checkout can use, the variant is out of stock.
+        var productWarehouseIds = product.ProductRoot.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var relevantWarehouses = product.ProductWarehouses
+            .Where(pw => (allowedWarehouses == null || allowedWarehouses.Contains(pw.WarehouseId)) &&
+                         SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, productWarehouseIds))
+            .ToList();
 
         if (relevantWarehouses.Any(pw => !pw.TrackStock))
         {
@@ -1179,12 +1249,12 @@ public class BackInStockService(
         var cleanRoot = (rootUrl ?? string.Empty).Trim();
         var cleanVariant = (variantUrl ?? string.Empty).Trim();
 
-        if (!string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanVariant, UriKind.Absolute, out _))
+        if (!string.IsNullOrEmpty(cleanVariant) && IsAbsoluteHttpUrl(cleanVariant))
         {
             return cleanVariant;
         }
 
-        if (string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanRoot, UriKind.Absolute, out _))
+        if (string.IsNullOrEmpty(cleanVariant) && IsAbsoluteHttpUrl(cleanRoot))
         {
             return cleanRoot;
         }
@@ -1248,13 +1318,18 @@ public class BackInStockService(
             return null;
         }
 
-        if (Uri.TryCreate(resolved, UriKind.Absolute, out _))
+        if (IsAbsoluteHttpUrl(resolved))
         {
             return resolved;
         }
 
         return StoreUrlHelper.BuildOriginRootUrl(baseUrl, resolved);
     }
+
+    private static bool IsAbsoluteHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+         uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
 
     private static BackInStockSubscriptionDto MapToDto(BackInStockSubscription sub)
     {

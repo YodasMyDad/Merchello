@@ -268,21 +268,6 @@
     }
 </main>
 
-<script>
-(() => {
-    try {
-        if (window.history && typeof window.history.replaceState === "function") {
-            const cleanedPath = window.location.pathname.replace(/\/reviews\/submit\/[^/]+\/?$/i, "/reviews/submit");
-            if (cleanedPath !== window.location.pathname || window.location.search) {
-                window.history.replaceState(null, "", cleanedPath);
-            }
-        }
-    } catch {
-        // Ignore history restrictions
-    }
-})();
-</script>
-
 @if (inv != null && !inv.IsExpired && !inv.IsOptedOut)
 {
 <script>

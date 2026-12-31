@@ -106,7 +106,7 @@ Tracked stock lifecycle (`TrackStock = true`): **Reserve** (`ReservedStock += qt
 | --- | --- |
 | `ProviderConfiguration` | TPH table (`ProviderType` discriminator, paired filtered unique indexes on `StoreId`) for `Payment`, `Shipping`, `Tax`, `Fulfilment`, `ExchangeRate`, `AddressLookup`, and `Review`. |
 | `FulfilmentSyncLog`, `FulfilmentWebhookLog` | 3PL sync history and inbound webhook deduplication. |
-| `WebhookSubscription`, `EmailConfiguration`, `OutboundDelivery` | Outbound webhook subscriptions (with circuit-breaker failure counters), topic-to-MJML email mappings, and unified retry queue (`DeliveryType`: `Webhook=0`, `Email=1`). |
+| `WebhookSubscription`, `EmailConfiguration`, `OutboundDelivery` | Outbound webhook subscriptions (with circuit-breaker failure counters), topic-to-MJML email mappings, and unified retry queue (`DeliveryType`: `Webhook=0`, `Email=1`, `UcpWebhook=2`). |
 | `SigningKey`, `ProtocolSession`, `ProtocolIdempotencyRecord` | UCP ES256 keys, durable protocol sessions (auto-rotated `ConcurrencyStamp`), and idempotency records. |
 | `McpOAuthClient`, `McpOAuthAuthorizeRequest`, `McpOAuthAuthorizationCode`, `McpOAuthGrant`, `McpApiKey`, `McpActionProposal` | Built-in OAuth 2.1 + PKCE MCP server state, scoped API keys, and human-reviewed guarded action proposals (6 tables). |
 | `AuditTrailEntry`, `CommerceApiKey` | Append-only store-scoped Compliance Audit Trail (55 domain notifications + MCP/GDPR/Merge/Activation, CSV/JSON/PDF export) and salted HMAC-SHA256 Scoped M2M Admin API Keys (`mk_live_*`). |

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
@@ -38,6 +39,7 @@ public class OrderAttributionService(
         "/order-status/",
         "/draft/",
         "/recover/",
+        UcpCheckoutLink.Path,
         "/submit/",
         "/activate/",
         "/confirm/",
@@ -634,15 +636,6 @@ public class OrderAttributionService(
     private Guid? ResolveActiveStoreId() =>
         storeContext?.CurrentStoreId is { } id && id != Guid.Empty ? id : null;
 
-    private string ResolveProtectorPurpose()
-    {
-        if (storeContext == null ||
-            storeContext.IsDefaultStore ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return ProtectorPurpose;
-        }
-
-        return $"{ProtectorPurpose}:{storeContext.CurrentStoreId:N}";
-    }
+    private string ResolveProtectorPurpose() =>
+        StorefrontCookieHelper.ResolveProtectorPurpose(ProtectorPurpose, storeContext);
 }

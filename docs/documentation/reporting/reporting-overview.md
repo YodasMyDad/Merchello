@@ -58,7 +58,7 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
 
 | Field | Calculation |
 | --- | --- |
-| `GrossSales` | Sum of ex-VAT invoice subtotals (store currency) |
+| `GrossSales` | Sum of ex-VAT invoice subtotals (store currency), without gift cards that were sold |
 | `Discounts` | Sum of ex-VAT invoice discounts |
 | `Returns` | Absolute sum of successful refunds, partial refunds, lost chargebacks (`PaymentType.Chargeback`), store-credit RMA settlements, and restocking-fee adjustments attributed by payment/return date |
 | `NetSales` | `GrossSales - Discounts - Returns` |
@@ -70,6 +70,21 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
 | `TotalCost` | COGS across `Product`, `Addon`, and `Custom` line items (`CostInStoreCurrency * Quantity`) |
 | `GrossProfit` | `NetSales - TotalCost` |
 | `GrossProfitMargin` | `(GrossProfit / NetSales) * 100` (`GrossProfitMarginChange` is percentage-point delta `pp`) |
+| `GiftCardsSold` | What customers paid for gift cards, less the cards that were refunded. It is in none of the figures above |
+
+!!! note "Gift cards"
+    Selling a gift card is not a sale yet: the shop owes the customer goods. The sale is the order that is paid with the card, and tax is due then. So a sold card is not in the sales, the profit, the average order value or the tax report, and has its own figure, *Gift cards sold*. That figure is what customers paid for the cards: a discount on a card is taken off there, and not from the sales. An order with only gift cards still counts as an order. In the payment report, money paid with a gift card is not in *Net collected*, because the shop got it when it sold the card. It is shown next to it as *Gift cards redeemed*.
+
+    - **Discounts:** a discount on an order with a card stays in *Discounts* in full. The card can be spent for its full value, so the discount on it is a cost.
+    - **Refunds:** a refund does not say what it was for. A return is always for goods. A refund of exactly the price of cards is for these cards. Any other refund is for the goods first, and for the cards when more was refunded.
+    - **Expired cards:** the rest of a card that expires is in no report. Look at it with your accountant.
+    - **Customers:** the customer value report, the customer list and segments count what a customer paid, so they do count gift cards.
+
+!!! note "Refunds of a lowered order"
+    When staff take something off a paid order, its sales and tax go down with the order total. Paying the difference back does not lower them again: only the part of the refunds above *amount paid minus order total* counts as a return. This also goes for an order that was paid twice. Example: an order of 120 is paid, staff lower it to 60 and refund 84. The reports show sales of 60 and a return of 24. Money above the order total is matched with refunds made on the order first, then with returns (RMA) and store credit, then with lost disputes, oldest first. All sales and tax reports, their exports, the customer value reports and the customer spend in lists and segments use this rule. The payment reconciliation report shows every refund in full, because it follows the money.
+
+!!! note "Earlier months can change"
+    The reports use what is known about an order today. A later payment, edit or refund can therefore change the figures of an earlier month. Example: an order is paid in January and refunded in February, so February has a return. In April the customer pays again. The shop then keeps the money for the whole order, and the return disappears from February. Export the figures of a month when you close it, if you need to keep them.
 
 ## Time Series Data
 
@@ -128,7 +143,7 @@ Returns `DimensionalSalesReportDto` sliced across 12 dimensions (`Channel` via `
 GET /umbraco/api/v1/reporting/payment-reconciliation?startDate=2026-11-01&endDate=2026-11-30
 ```
 
-Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `GrossSettledAmount`, `SettledAmount` (net payout), `ProviderFeesAmount` (`GrossSettledAmount - SettledAmount`), `RealizedFxVariance` (`GrossSettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate` (amount-weighted).
+Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `GrossSettledAmount`, `SettledAmount` (net payout), `ProviderFeesAmount` (`GrossSettledAmount - SettledAmount`), `RealizedFxVariance` (`GrossSettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate` (amount-weighted). `GiftCardsRedeemedAmount` is what was paid with gift cards; `NetCollectedAmount` is `0` for them. Payments, refunds and disputes count on the day they happened, also when their invoice was cancelled or deleted later, so the figures match those of the payment provider.
 
 ### 6. Inventory Valuation, Sell-Through, Low Stock & Dead Stock
 
@@ -165,7 +180,7 @@ Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 - **`GET /umbraco/api/v1/orders/stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`: `Merchello.Orders.Read` or `Merchello.Reports.Read`)* → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
 - **`GET /umbraco/api/v1/orders/dashboard-stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`)* → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
-- **`POST /umbraco/api/v1/orders/export`** *(requires composite `MerchelloAuthorizationPolicies.OrdersExport`: **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export`)* → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields.
+- **`POST /umbraco/api/v1/orders/export`** *(requires composite `MerchelloAuthorizationPolicies.OrdersExport`: **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export`)* → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields. `SubTotal - Discount + Shipping + PaymentFee` is the `Total`; add `Tax` when `PricesIncludeTax` is `false`. For a tax-exempt buyer in a shop with tax-inclusive prices, `SubTotal` and `Discount` are without tax, as charged. `Shipping` and `PaymentFee` include their tax when `PricesIncludeTax` is `true` and are without tax otherwise, whichever way the shipping prices were entered. One export holds at most 50,000 orders: a larger range returns `400` with a message to choose a shorter one.
 
 ## API Summary
 

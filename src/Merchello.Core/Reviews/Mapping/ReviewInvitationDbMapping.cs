@@ -18,6 +18,7 @@ public class ReviewInvitationDbMapping : IEntityTypeConfiguration<ReviewInvitati
         builder.Property(x => x.CustomerEmail).IsRequired().HasMaxLength(320);
         builder.Property(x => x.CustomerName).IsRequired().HasMaxLength(200);
         builder.Property(x => x.TokenHash).IsRequired().HasMaxLength(128);
+        builder.Property(x => x.ReminderTokenHash).HasMaxLength(128);
         builder.Property(x => x.TokenExpiresUtc)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
         builder.Property(x => x.ProviderAlias)
@@ -59,6 +60,9 @@ public class ReviewInvitationDbMapping : IEntityTypeConfiguration<ReviewInvitati
         builder.HasIndex(x => x.TokenHash)
             .IsUnique()
             .HasDatabaseName("IX_merchelloReviewInvitations_TokenHash");
+
+        builder.HasIndex(x => x.ReminderTokenHash)
+            .HasDatabaseName("IX_merchelloReviewInvitations_ReminderTokenHash");
 
         builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => x.CustomerId);

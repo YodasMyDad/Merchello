@@ -88,6 +88,19 @@ public class TaxTransactionCommitRequest
     public List<TaxTransactionLifecycleLineItem> LineItems { get; init; } = [];
 
     /// <summary>
+    /// True when Merchello charged the tax without asking the provider, as for a subscription renewal. The provider has no
+    /// calculation of the sale then, so <see cref="TransactionId"/> can be empty. Record the sale with the amounts of this
+    /// request, and return in <see cref="TaxTransactionLifecycleResult.ProviderTax"/> what the provider works out itself.
+    /// </summary>
+    public bool IsTaxCollectedWithoutProvider { get; init; }
+
+    /// <summary>
+    /// The address that decides the tax when that is not <see cref="ShippingAddress"/>: the store taxes by where goods are
+    /// sent from. Only set when <see cref="IsTaxCollectedWithoutProvider"/> is true.
+    /// </summary>
+    public Address? TaxAddress { get; init; }
+
+    /// <summary>
     /// Optional provider-specific extended data (for example <c>taxjar:exemption_type</c>).
     /// </summary>
     public Dictionary<string, string>? ExtendedData { get; init; }

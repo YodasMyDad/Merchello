@@ -1,6 +1,7 @@
 import { html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type {
   UmbTableColumn,
   UmbTableConfig,
@@ -214,6 +215,7 @@ export class MerchelloFilterGroupPickerModalElement extends UmbModalBaseElement<
         <div id="main">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloFilters_searchGroupsPlaceholder", "Search filter groups")}
               placeholder=${localizeTerm(this, "merchelloFilters_searchGroupsPlaceholder", "Search filter groups")}

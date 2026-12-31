@@ -51,7 +51,8 @@ public class PostAuditAccountCsrfTests
         nameof(CustomerAccountApiController.SubmitReturnTracking),
         nameof(CustomerAccountApiController.CancelReturn),
         nameof(CustomerAccountApiController.SignOut),
-        nameof(CustomerAccountApiController.ChangePassword)
+        nameof(CustomerAccountApiController.ChangePassword),
+        nameof(CustomerAccountApiController.ConfirmEmail)
     ];
 
     private static readonly string[] KnownVaultMutatingActions =
@@ -111,9 +112,9 @@ public class PostAuditAccountCsrfTests
         var result = await invocation!;
 
         result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden, $"{actionName} must reject a request without X-Requested-With / X-Merchello-Csrf");
-        if (actionName == nameof(CustomerAccountApiController.SignOut))
+        if (actionName is nameof(CustomerAccountApiController.SignOut) or nameof(CustomerAccountApiController.ConfirmEmail))
         {
-            // SignOut authorizes directly against IMemberManager so unlinked/anonymized members can always clear their cookie.
+            // These authorize directly against IMemberManager, because they also serve members without a customer.
             harness.CustomerService.VerifyNoOtherCalls();
         }
         else

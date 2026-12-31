@@ -1,5 +1,6 @@
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Parameters;
+using Umbraco.Cms.Core.Models.Membership;
 
 namespace Merchello.Core.Authorization.Services.Interfaces;
 
@@ -24,4 +25,10 @@ public interface IRefundAuthorizationService
         AuthorizeInvoiceSettlementParameters parameters,
         CancellationToken ct = default)
         => throw new NotSupportedException("Invoice-level settlement authorization is not implemented by this provider.");
+
+    /// <summary>
+    /// Whether what this user may refund is limited, and the limit is enforced. Such a user cannot state that a refund they
+    /// started themselves was not made: a wrong statement would let them go over their limit.
+    /// </summary>
+    bool HasRefundLimit(IUser user) => false;
 }

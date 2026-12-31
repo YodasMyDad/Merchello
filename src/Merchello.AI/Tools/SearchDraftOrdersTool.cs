@@ -53,16 +53,9 @@ public sealed class SearchDraftOrdersTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        DraftOrderStatus? statusFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.Status))
+        if (!MerchelloAIToolResults.TryParseFilter<DraftOrderStatus>(args.Status, "status", out var statusFilter, out var statusError))
         {
-            if (!Enum.TryParse<DraftOrderStatus>(args.Status, ignoreCase: true, out var parsed))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid status '{args.Status}'. Valid values: Open, LinkSent, Completed, Expired, Cancelled.");
-            }
-
-            statusFilter = parsed;
+            return statusError;
         }
 
         var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
@@ -82,6 +75,7 @@ public sealed class SearchDraftOrdersTool(
             page = result.PageIndex,
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             items = result.Items.Select(d => new
             {
                 draftOrderId = d.Id,

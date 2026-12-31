@@ -24,6 +24,11 @@ public class ListEmailConfigurationsMcpTool(IEmailConfigurationService emailConf
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var page = await emailConfigurationService.QueryAsync(new EmailConfigurationQueryParameters
         {
             Topic = McpToolJsonHelper.GetOptionalString(arguments, "topic"),

@@ -59,4 +59,9 @@ public class InvoiceAggregateChangedNotification(
     /// - Shipment: <see cref="Shipping.Models.Shipment"/>
     /// </summary>
     public object? ChangedEntity { get; } = changedEntity;
+
+    /// <summary>
+    /// Gets the lines that staff added when they edited the invoice. Empty for every other change.
+    /// </summary>
+    public IReadOnlyCollection<Guid> AddedLineItemIds { get; init; } = [];
 }

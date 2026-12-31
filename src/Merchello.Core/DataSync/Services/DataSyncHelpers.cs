@@ -76,6 +76,7 @@ public static partial class DataSyncHelpers
         return normalizedHandle;
     }
 
+    [Obsolete("Does not know whether the prices of the store include tax. The import does not use it any more.")]
     public static decimal ConvertPriceToNetIfNeeded(
         decimal sourcePrice,
         decimal taxRatePercent,
@@ -91,6 +92,39 @@ public static partial class DataSyncHelpers
 
         return currencyService.Round(sourcePrice, currencyCode);
     }
+
+    /// <summary>
+    /// How a price in the file becomes a price of the store. Null when it is stored as it is: both have the same kind of
+    /// prices, nobody said what kind the file has, or the product has no tax.
+    /// </summary>
+    internal static Func<decimal, decimal>? GetPriceConversion(
+        DataSyncTaxPriceMode fileMode,
+        bool storePricesIncludeTax,
+        decimal taxRatePercent,
+        Func<decimal, decimal> round)
+    {
+        var factor = 1m + (taxRatePercent / 100m);
+        return (fileMode, storePricesIncludeTax) switch
+        {
+            _ when taxRatePercent <= 0m => null,
+            (DataSyncTaxPriceMode.GrossIncludingTax, false) => price => round(price / factor),
+            (DataSyncTaxPriceMode.NetExcludingTax, true) => price => round(price * factor),
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// Applies what a file changes to the live stock, so units sold or received since stay counted.
+    /// </summary>
+    public static int AddStockDifference(int liveStock, int stockInFile, int newStock) =>
+        (int)Math.Clamp((long)liveStock + newStock - stockInFile, 0, int.MaxValue);
+
+    /// <summary>
+    /// Shopify writes "not stocked" instead of a quantity when a location does not carry an item.
+    /// </summary>
+    public static bool IsNotStockedMarker(DataSyncEntityType entityType, string? value) =>
+        entityType == DataSyncEntityType.Inventory &&
+        string.Equals(value?.Trim(), "not stocked", StringComparison.OrdinalIgnoreCase);
 
     public static string SynthesizeMissingEmail(string? externalId, string? phone, string? firstName, string? lastName, int rowNumber)
     {

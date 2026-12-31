@@ -8,8 +8,12 @@ import type {
   McpProposalReviewModalData,
   McpProposalReviewModalValue,
 } from "@mcp/modals/mcp-proposal-review-modal.token.js";
+import "@mcp/components/mcp-long-text.element.js";
+import "@mcp/components/mcp-proposal-changes.element.js";
+import { readProposalFailure } from "@mcp/utils/proposal-failure.js";
+import { renderVisibleText } from "@mcp/utils/visible-text.js";
+import { visibleTextStyles } from "@mcp/utils/visible-text.styles.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-mcp-proposal-review-modal")
@@ -67,6 +71,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
     }
 
     this._proposal = data;
+    this._errorMessage = readProposalFailure(data);
   }
 
   private get _isPending(): boolean {
@@ -87,6 +92,10 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
     return this._errorCode === "proposal_stale";
   }
 
+  private get _isOutdatedState(): boolean {
+    return this._errorCode === "proposal_outdated" || (this._isPending && this._proposal?.requiresRestaging === true);
+  }
+
   private get _isTypedConfirmationSatisfied(): boolean {
     const proposal = this._proposal;
     if (!proposal || !proposal.requiresTypedConfirm || !proposal.confirmationPhrase) {
@@ -105,6 +114,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
       !this._isCancelling &&
       !this._isStaleState &&
       !this._isExpiredState &&
+      !this._isOutdatedState &&
       this._isTypedConfirmationSatisfied
     );
   }
@@ -228,6 +238,25 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                         "The underlying store data changed after this proposal was staged. For safety, Merchello blocked execution. Ask your AI assistant to generate a fresh proposal.",
                       )}
                     </p>
+                    ${this._errorMessage ? html`<p class="stale-details">${renderVisibleText(this, this._errorMessage)}</p>` : nothing}
+                  </div>
+                </div>
+              `
+            : nothing}
+
+          ${this._isOutdatedState
+            ? html`
+                <div class="warning-callout" role="alert" data-testid="outdated-proposal-banner">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloMcp_proposalOutdatedTitle", "Proposal must be staged again")}</strong>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_proposalOutdatedBody",
+                        "This proposal was staged by an earlier Merchello version and may not list every change, so it cannot be applied. Cancel it and ask your AI assistant to stage it again.",
+                      )}
+                    </p>
                   </div>
                 </div>
               `
@@ -251,18 +280,19 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
               `
             : nothing}
 
-          ${this._errorMessage && !this._isStaleState && !this._isExpiredState
+          ${this._errorMessage && !this._isStaleState && !this._isExpiredState && !this._isOutdatedState
             ? html`
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
-                  <span>${this._errorMessage}</span>
+                  <span>${renderVisibleText(this, this._errorMessage)}</span>
                 </div>
               `
             : nothing}
 
           ${proposal
             ? html`
-                <uui-box headline=${proposal.title}>
+                <uui-box>
+                  <strong slot="headline">${renderVisibleText(this, proposal.title)}</strong>
                   <div class="proposal-header-meta">
                     ${this._renderStatusBadge(proposal)}
                     ${proposal.storeDisplayName
@@ -291,7 +321,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                       formatDateTime(proposal.expiresAtUtc),
                     )}</span>
                   </div>
-                  <p class="proposal-summary">${proposal.summary}</p>
+                  <merchello-mcp-long-text .value=${proposal.summary}></merchello-mcp-long-text>
                 </uui-box>
 
                 ${warnings.length > 0
@@ -301,7 +331,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                         <div>
                           <strong>${localizeTerm(this, "merchelloMcp_warningsHeadline", "Warnings")}</strong>
                           <ul class="bullet-list">
-                            ${warnings.map((w) => html`<li>${w}</li>`)}
+                            ${warnings.map((w) => html`<li><merchello-mcp-long-text .value=${w}></merchello-mcp-long-text></li>`)}
                           </ul>
                         </div>
                       </div>
@@ -309,49 +339,20 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                   : nothing}
 
                 <uui-box headline=${localizeTerm(this, "merchelloMcp_proposedChangesHeadline", "Proposed Changes")}>
-                  ${changes.length === 0
-                    ? html`<p class="muted-note">${localizeTerm(
-                        this,
-                        "merchelloMcp_noDiffEntries",
-                        "No field-level diff entries provided.",
-                      )}</p>`
-                    : html`
-                        <div class="table-container">
-                          <uui-table>
-                            <uui-table-head>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colEntity", "Entity")}</uui-table-head-cell>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colField", "Field")}</uui-table-head-cell>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colBefore", "Before")}</uui-table-head-cell>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAfter", "After")}</uui-table-head-cell>
-                            </uui-table-head>
-                            ${changes.map(
-                              (change) => html`
-                                <uui-table-row>
-                                  <uui-table-cell>${change.entity}</uui-table-cell>
-                                  <uui-table-cell><code>${change.field}</code></uui-table-cell>
-                                  <uui-table-cell>${change.operation}</uui-table-cell>
-                                  <uui-table-cell class="diff-old">${change.oldValue ?? "—"}</uui-table-cell>
-                                  <uui-table-cell class="diff-new">${change.newValue ?? "—"}</uui-table-cell>
-                                </uui-table-row>
-                              `,
-                            )}
-                          </uui-table>
-                        </div>
-                      `}
+                  <merchello-mcp-proposal-changes .changes=${changes}></merchello-mcp-proposal-changes>
                 </uui-box>
 
                 ${skipped.length > 0
                   ? html`
                       <uui-box headline=${localizeTerm(this, "merchelloMcp_skippedItemsHeadline", "Skipped Items")}>
                         <ul class="bullet-list">
-                          ${skipped.map((item) => html`<li>${item}</li>`)}
+                          ${skipped.map((item) => html`<li><merchello-mcp-long-text .value=${item}></merchello-mcp-long-text></li>`)}
                         </ul>
                       </uui-box>
                     `
                   : nothing}
 
-                ${this._isPending && proposal.requiresTypedConfirm && proposal.confirmationPhrase
+                ${this._isPending && !this._isOutdatedState && proposal.requiresTypedConfirm && proposal.confirmationPhrase
                   ? html`
                       <uui-box headline=${localizeTerm(this, "merchelloMcp_confirmationRequiredHeadline", "Confirmation Required")}>
                         <div class="form-row">
@@ -417,7 +418,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
-    merchelloTableStyles,
+    visibleTextStyles,
     css`
       .loading-center {
         display: flex;
@@ -433,6 +434,11 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
         border-radius: var(--uui-border-radius);
+      }
+
+      .error-banner span {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
       }
 
       .success-banner {
@@ -458,6 +464,11 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
       .warning-callout p {
         margin: var(--uui-size-space-1) 0 0;
         font-size: var(--uui-type-small-size);
+      }
+
+      .stale-details {
+        overflow-wrap: anywhere;
+        font-weight: 600;
       }
 
       .proposal-header-meta {
@@ -506,29 +517,10 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
         background: var(--uui-color-surface-alt);
       }
 
-      .proposal-summary {
-        margin: 0;
-      }
-
-      .diff-old {
-        color: var(--uui-color-text-alt);
-        word-break: break-word;
-      }
-
-      .diff-new {
-        font-weight: 600;
-        word-break: break-word;
-      }
-
       .bullet-list {
+        overflow-wrap: anywhere;
         margin: var(--uui-size-space-1) 0 0;
         padding-inline-start: var(--uui-size-space-5);
-      }
-
-      .muted-note {
-        margin: 0;
-        color: var(--uui-color-text-alt);
-        font-size: var(--uui-type-small-size);
       }
     `,
   ];

@@ -5,9 +5,11 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import type { CreateShippingPostcodeRuleDto, PostcodeMatchType, PostcodeRuleAction } from "@shipping/types/shipping.types.js";
 import type { ShippingPostcodeRuleModalData, ShippingPostcodeRuleModalValue } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -22,6 +24,7 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
   @state() private _countryCode = "";
   @state() private _pattern = "";
   @state() private _matchType: PostcodeMatchType = "Prefix";
@@ -68,12 +71,14 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
     this._isLoadingCountries = true;
 
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      const { data, error } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
     } else {
-      const { data } = await MerchelloApi.getCountries();
+      const { data, error } = await MerchelloApi.getCountries();
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
@@ -98,6 +103,17 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
         selected: c.code === this._countryCode
       });
     });
+
+    if (
+      this._countryCode &&
+      !this._countries.some((c) => c.code.toUpperCase() === this._countryCode.toUpperCase())
+    ) {
+      options.push({
+        name: this.data?.rule?.countryDisplay || this._countryCode,
+        value: this._countryCode,
+        selected: true,
+      });
+    }
 
     return options;
   }
@@ -188,7 +204,19 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
     }
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -209,11 +237,11 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
       return;
     }
 
-    if (this._action === "Surcharge" && this._surcharge <= 0) {
+    if (this._action === "Surcharge" && this._surcharge < 0) {
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
-          message: localizeTerm(this, "merchelloShipping_surchargeGreaterThanZero", "Surcharge must be greater than 0"),
+          message: localizeTerm(this, "merchelloShipping_surchargeNonNegative", "Surcharge must be 0 or greater"),
         },
       });
       return;
@@ -288,6 +316,10 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
     return html`
       <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
             <span>${localizeTerm(this, "merchelloShipping_postcodeRuleInfo", "Create rules to block delivery or add surcharges for specific postcodes. Rules are evaluated by specificity – more specific patterns take precedence.")}</span>
@@ -352,8 +384,8 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
                       id="surcharge"
                       label=${localizeTerm(this, "merchelloShipping_surchargeAmount", "Surcharge Amount")}
                       type="number"
-                      step="0.01"
-                      min="0.01"
+                      step=${getCurrencyStep()}
+                      min="0"
                       .value=${this._surcharge.toString()}
                       @input=${(e: InputEvent) => (this._surcharge = parseFloat((e.target as HTMLInputElement).value) || 0)}
                       placeholder="0.00"
@@ -387,7 +419,7 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
             look="primary"
             color="positive"
             label=${submitLabel}
-            ?disabled=${this._isSaving || !this._countryCode || !this._pattern}
+            ?disabled=${this._isSaving || this._loadError !== null || !this._countryCode || !this._pattern}
             @click=${this._save}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}

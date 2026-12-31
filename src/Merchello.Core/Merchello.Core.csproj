@@ -15,6 +15,7 @@
   <!-- Allow web assembly and test project to access internal members -->
   <ItemGroup>
     <InternalsVisibleTo Include="Merchello" />
+    <InternalsVisibleTo Include="Merchello.AI" />
     <InternalsVisibleTo Include="Merchello.Search" />
     <InternalsVisibleTo Include="Merchello.Tests" />
   </ItemGroup>

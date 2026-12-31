@@ -78,17 +78,18 @@ public sealed class GetDataSyncOverviewTool(
             ? overview.ActiveRun
             : null;
 
+        // A number that the user may not see is left empty: a zero would say that there are none.
         var sanitizedOverview = new
         {
             overview.ProductRootCount,
             overview.VariantCount,
             overview.WarehouseCount,
-            CustomerCount = canReadCustomers ? overview.CustomerCount : 0,
-            CustomerAddressCount = canReadCustomers ? overview.CustomerAddressCount : 0,
-            TotalInvoiceCount = canReadOrders ? overview.TotalInvoiceCount : 0,
-            ImportedInvoiceCount = canReadOrders ? overview.ImportedInvoiceCount : 0,
-            ShippingOptionCount = canReadSettings ? overview.ShippingOptionCount : 0,
-            ReviewCount = canReadReviews ? overview.ReviewCount : 0,
+            CustomerCount = canReadCustomers ? overview.CustomerCount : (int?)null,
+            CustomerAddressCount = canReadCustomers ? overview.CustomerAddressCount : (int?)null,
+            TotalInvoiceCount = canReadOrders ? overview.TotalInvoiceCount : (int?)null,
+            ImportedInvoiceCount = canReadOrders ? overview.ImportedInvoiceCount : (int?)null,
+            ShippingOptionCount = canReadSettings ? overview.ShippingOptionCount : (int?)null,
+            ReviewCount = canReadReviews ? overview.ReviewCount : (int?)null,
             overview.StoreCurrencyCode,
             overview.InvoiceNumberPrefix,
             overview.IsSimpleMode,
@@ -101,7 +102,12 @@ public sealed class GetDataSyncOverviewTool(
         return new
         {
             overview = sanitizedOverview,
-            adapters
+            adapters,
+            withheld = MerchelloAIToolResults.JoinWithheldNotes(
+                MerchelloAIToolResults.GetWithheldNote("Customer counts and runs are", canReadCustomers, MerchelloPermissions.Customers.Read),
+                MerchelloAIToolResults.GetWithheldNote("Order counts and runs are", canReadOrders, MerchelloPermissions.Orders.Read),
+                MerchelloAIToolResults.GetWithheldNote("Shipping counts and runs are", canReadSettings, MerchelloPermissions.Settings.Read),
+                MerchelloAIToolResults.GetWithheldNote("Review counts and runs are", canReadReviews, MerchelloPermissions.Reviews.Read))
         };
     }
 

@@ -87,6 +87,7 @@ public class DataSyncAdaptersTests
                   "tags": ["vip"],
                   "sourceName": "web",
                   "discountCodes": [],
+                  "taxesIncluded": true,
                   "subtotalPriceSet": { "shopMoney": { "amount": "65.00" } },
                   "totalShippingPriceSet": { "shopMoney": { "amount": "10.00" } },
                   "totalTaxSet": { "shopMoney": { "amount": "0.00" } },
@@ -120,9 +121,14 @@ public class DataSyncAdaptersTests
         }
         """;
 
-        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        var query = string.Empty;
+        var handler = new StubHttpHandler(request =>
         {
-            Content = new StringContent(graphQlResponse, Encoding.UTF8, "application/json")
+            query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(graphQlResponse, Encoding.UTF8, "application/json")
+            };
         });
 
         var clientFactory = new Mock<IHttpClientFactory>();
@@ -140,6 +146,10 @@ public class DataSyncAdaptersTests
         doc.ShouldNotBeNull();
         doc!.Rows.Count.ShouldBe(1);
         doc.Rows[0]["Name"].ShouldBe("JITS-9001");
+        query.ShouldContain("taxesIncluded");
+        doc.Rows[0]["Taxes included"].ShouldBe("true");
+        adapter.SuggestMappings(DataSyncEntityType.Orders, doc.Headers, doc.Rows)
+            .Single(m => m.SourceHeader == "Taxes included").TargetField.ShouldBe("TaxesIncluded");
         doc.Rows[0]["Tracking Number"].ShouldBe("RM123456GB");
         doc.Rows[0]["Tracking Company"].ShouldBe("Royal Mail");
         doc.Rows[0]["Tracking URL"].ShouldBe("https://track.example.com/RM123456GB");

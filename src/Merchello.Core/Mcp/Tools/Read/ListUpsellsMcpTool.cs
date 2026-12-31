@@ -23,6 +23,11 @@ public class ListUpsellsMcpTool(IUpsellService upsellService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         UpsellStatus? status = null;
         var statusStr = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusStr) && Enum.TryParse<UpsellStatus>(statusStr, true, out var parsed))

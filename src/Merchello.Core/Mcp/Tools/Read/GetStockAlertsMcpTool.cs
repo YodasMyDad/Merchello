@@ -34,6 +34,11 @@ public class GetStockAlertsMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var warehouseId = McpToolJsonHelper.GetOptionalGuid(arguments, "warehouseId");
         var limit = McpToolJsonHelper.GetInt(arguments, "limit", 50, 1, 100);
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);

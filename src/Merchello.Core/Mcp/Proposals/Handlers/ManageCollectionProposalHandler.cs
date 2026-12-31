@@ -2,21 +2,15 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class ManageCollectionProposalHandler(IProductCollectionService collectionService) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.ManageCollection;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -34,79 +28,68 @@ public class ManageCollectionProposalHandler(IProductCollectionService collectio
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        CollectionPayload? payload;
-        try
+        if (!McpProposalArguments<CollectionPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<CollectionPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid collection arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || string.IsNullOrWhiteSpace(payload.Name))
+        var payload = args.Value;
+        if (string.IsNullOrWhiteSpace(payload.Name))
         {
-            result.AddErrorMessage("name is required.");
-            return result;
+            return McpProposalResult.Rejected("name is required.");
         }
 
-        payload.Name = payload.Name.Trim();
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
-
+        ProductCollection? existing = null;
         if (payload.Id.HasValue)
         {
-            var existing = await collectionService.GetCollection(payload.Id.Value, ct);
+            existing = await collectionService.GetCollection(payload.Id.Value, ct);
             if (existing == null)
             {
-                result.AddErrorMessage($"Collection '{payload.Id}' was not found.");
-                return result;
+                return McpProposalResult.Rejected($"Collection '{payload.Id}' was not found.");
             }
-
-            targetIds.Add($"collection:{existing.Id:D}");
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ProductCollection",
-                Field = "Name",
-                Operation = "update",
-                OldValue = existing.Name,
-                NewValue = payload.Name
-            });
-        }
-        else
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ProductCollection",
-                Field = "Name",
-                Operation = "create",
-                NewValue = payload.Name
-            });
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        IReadOnlyList<string> targetIds = existing != null ? [$"collection:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(existing != null ? args.ToChangePayload() : args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = payload.Id.HasValue ? $"Rename Collection: {payload.Name}" : $"Create Collection: {payload.Name}",
-            Summary = $"{(payload.Id.HasValue ? "Update" : "Create")} product collection '{payload.Name}'.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Rename Collection: {McpProposalText.Quote(payload.Name)}" : $"Create Collection: {McpProposalText.Quote(payload.Name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} product collection {McpProposalText.Quote(payload.Name)}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<CollectionPayload>(McpProposalJson.Options)!;
+        if (!change.Id.HasValue)
+        {
+            return McpProposalState.ForNew($"ProductCollection: {change.Name}");
+        }
+
+        var existing = await collectionService.GetCollection(change.Id.Value, ct);
+        return existing == null
+            ? null
+            : new McpProposalState
+            {
+                Current = McpProposalJson.ToObject(new CollectionPayload { Id = existing.Id, Name = existing.Name ?? string.Empty }),
+                EntityLabels = new Dictionary<string, string> { [string.Empty] = $"ProductCollection: {existing.Name}" },
+                Notes = string.IsNullOrWhiteSpace(existing.Slug)
+                    ? new Dictionary<string, string> { ["name"] = "The collection has no slug yet, and gets one made from this name." }
+                    : new Dictionary<string, string>()
+            };
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -118,11 +101,11 @@ public class ManageCollectionProposalHandler(IProductCollectionService collectio
         {
             var existing = await collectionService.GetCollection(id, ct);
             object snap = existing == null ? new { missing = true, id } : new { missing = false, existing.Id, existing.Name };
-            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap, JsonOptions));
+            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap));
         }
 
         var all = await collectionService.GetProductCollections(ct);
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(all.OrderBy(c => c.Id).Select(c => new { c.Id, c.Name }).ToList(), JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(all.OrderBy(c => c.Id).Select(c => new { c.Id, c.Name }).ToList()));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -130,27 +113,14 @@ public class ManageCollectionProposalHandler(IProductCollectionService collectio
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<CollectionPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid collection payload.");
-            return result;
-        }
-
+        var payload = JsonSerializer.Deserialize<CollectionPayload>(proposal.PayloadJson ?? "{}", McpProposalJson.Options)!;
         var op = payload.Id.HasValue
             ? await collectionService.UpdateProductCollection(payload.Id.Value, payload.Name, ct)
             : await collectionService.CreateProductCollection(payload.Name, ct);
 
-        if (!op.Success || op.ResultObject == null)
-        {
-            foreach (var msg in op.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Collection operation failed.");
-            return result;
-        }
-
-        result.ResultObject = new { id = op.ResultObject.Id, name = op.ResultObject.Name };
-        return result;
+        return op.Success && op.ResultObject != null
+            ? McpProposalResult.Applied(new { id = op.ResultObject.Id, name = op.ResultObject.Name })
+            : McpProposalResult.NotApplied(op, "Collection operation failed.");
     }
 
     private sealed class CollectionPayload

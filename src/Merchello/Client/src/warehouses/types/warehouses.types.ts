@@ -89,6 +89,20 @@ export interface CreateServiceRegionDto {
   isExcluded: boolean;
 }
 
+export interface CreateServiceRegionsBatchDto {
+  countryCodes: string[];
+  regionCode?: string;
+  isExcluded: boolean;
+  updateExisting: boolean;
+}
+
+export interface ServiceRegionsBatchResultDto {
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  regions: ServiceRegionDto[];
+}
+
 // Supplier DTO (used when selecting supplier for warehouses)
 export interface SupplierDto {
   id: string;

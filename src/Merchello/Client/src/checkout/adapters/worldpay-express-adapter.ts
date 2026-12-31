@@ -13,6 +13,7 @@ import {
   fetchWithTimeout,
   formatFixedSdkAmount,
   getCustomerContext,
+  getShownTotal,
   loadScript,
   requestExpressQuote,
   resolveAdapterCheckoutPath,
@@ -176,6 +177,7 @@ async function renderApplePay(
 
     let selectedShippingKey: string | undefined;
     let lastContact: ApplePayContactLike | undefined;
+    let approved = getShownTotal(config);
 
     const paymentRequest: Record<string, unknown> = {
       countryCode: String(sdkConfig.countryCode || config.countryCode || config.country || "GB"),
@@ -229,6 +231,7 @@ async function renderApplePay(
       if (!quote.success || !quote.isShippable) {
         const unshippableMessage = quote.errorMessage || "Cannot ship to this address.";
         const errors = createApplePayShippingError(unshippableMessage);
+        approved = getShownTotal(config);
         session.completeShippingContactSelection({
           status: ApplePayCtor.STATUS_FAILURE,
           ...(errors.length > 0 ? { errors } : {}),
@@ -238,9 +241,13 @@ async function renderApplePay(
       }
 
       selectedShippingKey = quote.selectedSelectionKey ?? undefined;
+      approved = getShownTotal(config, quote.total);
+      const orderedApplePayOptions = [...quote.shippingOptions].sort(
+        (a, b) => Number(Boolean(b.isSelected)) - Number(Boolean(a.isSelected)),
+      );
       session.completeShippingContactSelection({
         status: ApplePayCtor.STATUS_SUCCESS,
-        newShippingMethods: quote.shippingOptions.map((o) => ({
+        newShippingMethods: orderedApplePayOptions.map((o) => ({
           label: o.name,
           detail: o.description || "",
           amount: formatFixedSdkAmount(o.amount, quote.decimalPlaces),
@@ -265,6 +272,7 @@ async function renderApplePay(
       );
 
       const isQuoteValid = quote.success && quote.isShippable;
+      approved = isQuoteValid ? getShownTotal(config, quote.total) : getShownTotal(config);
       session.completeShippingMethodSelection({
         status: isQuoteValid ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
@@ -288,7 +296,7 @@ async function renderApplePay(
           JSON.stringify(event.payment.token.paymentData),
           customerData,
           { selectedShippingKey: selectedShippingKey ?? "" },
-          { deferRedirect: true },
+          { deferRedirect: true, ...approved },
         );
 
         if (result?.success) {
@@ -337,6 +345,7 @@ async function renderGooglePay(
   const isTestMode = sdkConfig.isTestMode !== false;
   const isDigitalOnly = config.isDigitalOnly === true;
   let selectedShippingKey: string | undefined;
+  let approved = getShownTotal(config);
 
   const clientOptions: Record<string, unknown> = {
     environment: isTestMode ? "TEST" : "PRODUCTION",
@@ -373,6 +382,7 @@ async function renderGooglePay(
         }
 
         selectedShippingKey = quote.selectedSelectionKey ?? undefined;
+        approved = { approvedTotal: quote.total, approvedCurrency: quote.currencyCode };
         return {
           newTransactionInfo: {
             currencyCode: quote.currencyCode,
@@ -429,6 +439,7 @@ async function renderGooglePay(
   const button = client.createButton({
     onClick: async () => {
       if (!checkout || checkout.isProcessing) return;
+      approved = getShownTotal(config);
       try {
         const businessMerchantId =
           typeof sdkConfig.googlePayBusinessMerchantId === "string"
@@ -469,6 +480,11 @@ async function renderGooglePay(
         };
         if (!isDigitalOnly) {
           paymentDataRequest.callbackIntents = ["SHIPPING_ADDRESS", "SHIPPING_OPTION"];
+          if (Array.isArray(config.allowedShippingCountries) && config.allowedShippingCountries.length > 0) {
+            paymentDataRequest.shippingAddressParameters = {
+              allowedCountryCodes: config.allowedShippingCountries,
+            };
+          }
         }
 
         const paymentData = await client.loadPaymentData(paymentDataRequest);
@@ -482,7 +498,7 @@ async function renderGooglePay(
 
         const result = await checkout.processExpressCheckout("worldpay", method.methodAlias, token, customerData, {
           selectedShippingKey: selectedShippingKey ?? "",
-        });
+        }, approved);
         if (!result?.success) {
           checkout.error = result?.errorMessage || "Google Pay failed. Please try again.";
           checkout.isProcessing = false;

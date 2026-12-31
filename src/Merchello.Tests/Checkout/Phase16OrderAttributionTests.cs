@@ -165,6 +165,21 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         preserved.LandingPage.ShouldBe("/products/merino-hoodie");
     }
 
+    [Theory]
+    [InlineData("/ucp/checkout/CfDJ8secret")]
+    [InlineData("/uk/ucp/checkout/CfDJ8secret")]
+    public void CaptureFromHttpContext_LinkToAnAgentsCheckout_IsNotKept(string path)
+    {
+        var (service, ctx, _) = CreateAttributionService(new EphemeralDataProtectionProvider());
+        ctx.Request.Method = HttpMethods.Get;
+        ctx.Request.Path = path;
+        ctx.Request.QueryString = new QueryString("?utm_source=assistant");
+
+        service.CaptureFromHttpContext().ShouldBeTrue();
+
+        service.GetCurrentAttribution()!.LandingPage.ShouldBeNull();
+    }
+
     [Fact]
     public void CaptureFromHttpContext_LastNonDirectTouchReplacesPreviousCampaignWithoutLeakingOldClickId()
     {
@@ -237,6 +252,18 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
     [InlineData("GET", "/api/merchello/products", "?utm_source=google", null, false)]
     [InlineData("GET", "/App_Plugins/Merchello/js/app.js", "?utm_source=google", null, false)]
     [InlineData("GET", "/images/hero.webp", "?utm_source=google", null, false)]
+    [InlineData("GET", "/media", "?utm_source=google", null, false)]
+    [InlineData("GET", "/checkout/information", "?utm_source=google", null, false)]
+    [InlineData("GET", "/account", "?utm_source=google", null, false)]
+    [InlineData("GET", "/banners/summer.webp", "?utm_source=google", null, false)]
+    [InlineData("GET", "/favicon.ico", "?utm_source=google", null, false)]
+    [InlineData("GET", "/sitemap-products.xml", "?utm_source=google", null, false)]
+    [InlineData("GET", "/uk/sitemap-products-2.xml", "?utm_source=google", null, false)]
+    [InlineData("GET", "/media-stand", "?utm_source=google", null, true)]
+    [InlineData("GET", "/merchello-mug", "?utm_source=google", null, true)]
+    [InlineData("GET", "/umbraco-hoodie", "?utm_source=google", null, true)]
+    [InlineData("GET", "/checkout-counter", "?utm_source=google", null, true)]
+    [InlineData("GET", "/sitemap-products-poster", "?utm_source=google", null, true)]
     [InlineData("GET", "/products/shoe", "?utm_source=google", "image", false)]
     [InlineData("GET", "/products/shoe", "?utm_source=google", "document", true)]
     [InlineData("GET", "/products/shoe", "?utm_source=pinterest&epik=PIN_99", null, true)]
@@ -276,6 +303,24 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         attributionMock.Verify(
             x => x.CaptureFromHttpContext(),
             expectedCaptureCall ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task OrderAttributionMiddleware_PageWhoseAddressLooksLikeAFile_IsCaptured()
+    {
+        var attributionMock = new Mock<IOrderAttributionService>();
+        var middleware = new OrderAttributionMiddleware(_ => Task.CompletedTask, NullLogger<OrderAttributionMiddleware>.Instance);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton(attributionMock.Object).BuildServiceProvider()
+        };
+        context.Request.Method = "GET";
+        context.Request.Path = "/products/logo.svg";
+        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(), "Product page"));
+
+        await middleware.InvokeAsync(context);
+
+        attributionMock.Verify(x => x.CaptureFromHttpContext(), Times.Once());
     }
 
     [Fact]

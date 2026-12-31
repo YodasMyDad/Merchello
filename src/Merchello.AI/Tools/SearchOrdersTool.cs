@@ -55,28 +55,14 @@ public sealed class SearchOrdersTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        InvoicePaymentStatusFilter? paymentFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.PaymentStatus))
+        if (!MerchelloAIToolResults.TryParseFilter<InvoicePaymentStatusFilter>(args.PaymentStatus, "paymentStatus", out var paymentFilter, out var paymentStatusError))
         {
-            if (!Enum.TryParse<InvoicePaymentStatusFilter>(args.PaymentStatus, ignoreCase: true, out var parsedPayment))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid paymentStatus '{args.PaymentStatus}'. Valid values: All, Paid, Unpaid.");
-            }
-
-            paymentFilter = parsedPayment;
+            return paymentStatusError;
         }
 
-        InvoiceFulfillmentStatusFilter? fulfillmentFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.FulfillmentStatus))
+        if (!MerchelloAIToolResults.TryParseFilter<InvoiceFulfillmentStatusFilter>(args.FulfillmentStatus, "fulfillmentStatus", out var fulfillmentFilter, out var fulfillmentStatusError))
         {
-            if (!Enum.TryParse<InvoiceFulfillmentStatusFilter>(args.FulfillmentStatus, ignoreCase: true, out var parsedFulfillment))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid fulfillmentStatus '{args.FulfillmentStatus}'. Valid values: All, Fulfilled, Unfulfilled.");
-            }
-
-            fulfillmentFilter = parsedFulfillment;
+            return fulfillmentStatusError;
         }
 
         DateTime? dateFrom = null;
@@ -171,6 +157,7 @@ public sealed class SearchOrdersTool(
             page = results.PageIndex,
             totalPages = results.TotalPages,
             totalItems = results.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             items
         };
     }

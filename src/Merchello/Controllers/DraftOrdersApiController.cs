@@ -7,6 +7,8 @@ using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -66,7 +68,7 @@ public class DraftOrdersApiController(
             return err;
         }
 
-        var detail = MapDetail(result.ResultObject!);
+        var detail = MapSaved(result);
         return CreatedAtAction(nameof(GetDraftOrder), new { id = detail.Id }, detail);
     }
 
@@ -82,7 +84,21 @@ public class DraftOrdersApiController(
             return err;
         }
 
-        return Ok(MapDetail(result.ResultObject!));
+        return Ok(MapSaved(result));
+    }
+
+    /// <summary>
+    /// Converts catalogue prices to the currency of the draft order, so staff see what a product costs in it before they save.
+    /// </summary>
+    [HttpPost("draft-orders/{id:guid}/convert-prices")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<ConvertDraftOrderPricesResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ConvertPrices(Guid id, [FromBody] ConvertDraftOrderPricesDto dto, CancellationToken ct = default)
+    {
+        var result = await draftOrderService.ConvertPricesAsync(
+            new ConvertPricesForDraftOrderParameters { DraftOrderId = id, CurrencyCode = dto.CurrencyCode, Prices = dto.Prices }, ct);
+        return CrudErrors(result) ?? Ok(result.ResultObject);
     }
 
     [HttpPost("draft-orders/{id:guid}/payment-link")]
@@ -137,7 +153,8 @@ public class DraftOrdersApiController(
         {
             invoiceId = result.ResultObject!.Id,
             invoiceNumber = result.ResultObject.InvoiceNumber,
-            total = result.ResultObject.Total
+            total = result.ResultObject.Total,
+            warnings = GetWarnings(result)
         });
     }
 
@@ -186,6 +203,19 @@ public class DraftOrdersApiController(
 
         return File(pdf.Content, pdf.ContentType, pdf.FileName);
     }
+
+    private DraftOrderDetailDto MapSaved(CrudResult<DraftOrder> result)
+    {
+        var detail = MapDetail(result.ResultObject!);
+        detail.Warnings = GetWarnings(result);
+        return detail;
+    }
+
+    private static List<string> GetWarnings<T>(CrudResult<T> result) =>
+        result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => m.Message!)
+            .ToList();
 
     private DraftOrderListItemDto MapListItem(DraftOrder draft) => new()
     {
@@ -240,7 +270,10 @@ public class DraftOrdersApiController(
         DiscountDescription = draft.DiscountDescription,
         SubTotal = draft.SubTotal,
         Tax = draft.Tax,
+        TaxEstimate = draft.GetTaxEstimate(),
         ReserveInventoryUntilUtc = draft.ReserveInventoryUntilUtc,
+        StoreCurrencyCode = draft.StoreCurrencyCode,
+        StoreCurrencySymbol = currencyService.GetCurrency(draft.StoreCurrencyCode).Symbol,
         PaymentLinkToken = draft.PaymentLinkToken,
         PaymentLinkUrl = draft.PaymentLinkUrl,
         PaymentLinkLandingUrl = draft.PaymentLinkLandingUrl,
@@ -256,6 +289,7 @@ public class DraftOrdersApiController(
             Name = li.Name,
             Quantity = li.Quantity,
             UnitPrice = li.UnitPrice,
+            PricesIncludeTax = li.GetPricesIncludeTax(),
             Cost = li.Cost,
             IsTaxable = li.IsTaxable,
             TaxGroupId = li.TaxGroupId,

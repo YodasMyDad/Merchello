@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Reviews.Dtos;
@@ -9,6 +10,7 @@ using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -28,8 +30,11 @@ public class MerchelloReviewsProvider(
     IReviewPhotoService photoService,
     IMediaUrlResolver mediaUrlResolver,
     ILogger<MerchelloReviewsProvider> logger,
-    IStoreContext? storeContext = null) : ReviewProviderBase
+    IStoreContext? storeContext = null,
+    IEmailConfigurationService? emailConfigurationService = null) : ReviewProviderBase
 {
+    private const string EmailsQueuedStateKey = "EmailsQueued";
+
     public override ReviewProviderMetadata Metadata => new()
     {
         Alias = Constants.ReviewProviders.Aliases.Merchello,
@@ -170,7 +175,7 @@ public class MerchelloReviewsProvider(
             };
 
             var entities = await ordered
-                .Skip((page - 1) * pageSize)
+                .Skip(PagingHelper.GetSkip(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
 
@@ -270,18 +275,46 @@ public class MerchelloReviewsProvider(
             return ReviewInvitationDispatchResult.Failed("Review submission URL could not be generated.");
         }
 
+        var notification = new ReviewInvitationEmailNotification(
+            request.Invitation,
+            request.SubmitUrl,
+            request.UnsubscribeUrl ?? string.Empty,
+            request.InvoiceNumber,
+            request.Items,
+            request.IsReminder);
+        var sent = ReviewInvitationDispatchResult.Ok(request.Invitation.Id.ToString("N"));
+
         try
         {
-            var notification = new ReviewInvitationEmailNotification(
-                request.Invitation,
-                request.SubmitUrl,
-                request.UnsubscribeUrl ?? string.Empty,
-                request.InvoiceNumber,
-                request.Items,
-                request.IsReminder);
-
             await notificationPublisher.PublishAsync(notification, cancellationToken);
-            return ReviewInvitationDispatchResult.Ok(request.Invitation.Id.ToString("N"));
+            if (IsEmailQueued(notification) || emailConfigurationService == null)
+            {
+                return sent;
+            }
+
+            var topic = request.IsReminder ? Constants.EmailTopics.ReviewReminder : Constants.EmailTopics.ReviewRequest;
+            if ((await emailConfigurationService.GetEnabledByTopicAsync(topic, cancellationToken)).Count > 0)
+            {
+                return ReviewInvitationDispatchResult.Failed("The e-mail could not be put in the queue. The log says why.");
+            }
+
+            logger.LogWarning(
+                "No enabled e-mail for topic {Topic}, so Merchello sent nothing for review invitation {InvitationId}.",
+                topic,
+                request.Invitation.Id);
+
+            // A shop may send the first e-mail with a notification handler of its own
+            return request.IsReminder
+                ? ReviewInvitationDispatchResult.Failed("There is no enabled e-mail for review reminders.") with { ShouldRetry = false }
+                : sent;
+        }
+        catch (Exception ex) when (IsEmailQueued(notification))
+        {
+            logger.LogWarning(
+                ex,
+                "Review invitation {InvitationId} was queued, but another notification handler failed.",
+                request.Invitation.Id);
+            return sent;
         }
         catch (Exception ex)
         {
@@ -292,6 +325,9 @@ public class MerchelloReviewsProvider(
             return ReviewInvitationDispatchResult.Failed(ex.Message);
         }
     }
+
+    private static bool IsEmailQueued(ReviewInvitationEmailNotification notification) =>
+        notification.State.TryGetValue(EmailsQueuedStateKey, out var count) && count is int and > 0;
 
     public override async Task<ReviewProviderValidationResult> TestConnectionAsync(
         CancellationToken cancellationToken = default)

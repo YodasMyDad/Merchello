@@ -24,4 +24,9 @@ public class PaymentReturnQueryDto
     /// Provider alias
     /// </summary>
     public string? Provider { get; set; }
+
+    /// <summary>
+    /// Where the shopper paid: <c>link</c> for a payment link, or nothing for the checkout
+    /// </summary>
+    public string? Source { get; set; }
 }

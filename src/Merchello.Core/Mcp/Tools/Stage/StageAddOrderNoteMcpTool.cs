@@ -23,7 +23,7 @@ public class StageAddOrderNoteMcpTool(IMcpProposalService proposalService) : IMc
     public string InputSchemaJson =>
         """{"type":"object","required":["invoiceId","text"],"properties":{"invoiceId":{"type":"string"},"text":{"type":"string","maxLength":2000},"visibleToCustomer":{"type":"boolean","default":false}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

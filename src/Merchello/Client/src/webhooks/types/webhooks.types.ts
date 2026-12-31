@@ -24,6 +24,7 @@ export enum OutboundDeliveryStatus {
 export enum OutboundDeliveryType {
   Webhook = 0,
   Email = 1,
+  UcpWebhook = 2,
 }
 
 // Webhook Subscription DTOs
@@ -117,6 +118,8 @@ export interface OutboundDeliveryDetailDto extends OutboundDeliveryDto {
   emailSubject: string | null;
   emailFrom: string | null;
   emailBody: string | null;
+  /** The request and response bodies are hidden because this user may not view customers. */
+  isCustomerDataHidden?: boolean;
 }
 
 // Webhook Topic DTOs

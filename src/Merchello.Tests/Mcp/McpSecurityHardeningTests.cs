@@ -664,8 +664,8 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         // Concurrent double-execute CAS race
         var tasks = new[]
         {
-            service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com"),
-            service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com")
+            Task.Run(() => service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com")),
+            Task.Run(() => service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com"))
         };
         var raceResults = await Task.WhenAll(tasks);
         raceResults.Count(r => r.Succeeded).ShouldBe(1);
@@ -862,7 +862,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
 
         ucpRoutes.Intersect(mcpRoutes, StringComparer.OrdinalIgnoreCase).ShouldBeEmpty();
 
-        // 7b. Simultaneous runtime execution returns 200 OK from BOTH controllers with distinct issuers/resources
+        // 7b. The metadata of the sign-in for staff is only at its own address. There is no sign-in for shoppers.
         var protocolManagerMock = new Mock<ICommerceProtocolManager>();
         protocolManagerMock.Setup(m => m.GetAdaptersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
@@ -906,25 +906,20 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
             ControllerContext = new ControllerContext { HttpContext = CreateHttpsContext("shop.example.com") }
         };
 
-        // UCP endpoints all return 200
         var ucpManifest = await ucpController.GetManifest("ucp", CancellationToken.None);
         ucpManifest.ShouldBeOfType<ContentResult>().StatusCode.ShouldBeNull(); // default 200 ContentResult
 
-        var ucpOAuth = (await ucpController.GetOAuthMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
-        var ucpProtected = (await ucpController.GetOAuthProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
+        (await ucpController.GetOAuthMetadata(CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
+        (await ucpController.GetOAuthProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
 
-        // MCP endpoints simultaneously return 200 with path-scoped URLs
+        // MCP endpoints return 200 with path-scoped URLs
         var mcpProtected = (await mcpController.GetProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
         var mcpOAuth = (await mcpController.GetAuthorizationServerMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
 
-        var ucpResourceJson = JsonSerializer.Serialize(ucpProtected.Value);
         var mcpResourceJson = JsonSerializer.Serialize(mcpProtected.Value);
-        ucpResourceJson.ShouldContain("https://shop.example.com/api/v1");
         mcpResourceJson.ShouldContain("https://shop.example.com/merchello/mcp");
 
-        var ucpAuthJson = JsonSerializer.Serialize(ucpOAuth.Value);
         var mcpAuthJson = JsonSerializer.Serialize(mcpOAuth.Value);
-        ucpAuthJson.ShouldContain("https://shop.example.com/oauth/authorize");
         mcpAuthJson.ShouldContain("https://shop.example.com/merchello/oauth/authorize");
 
         // 7c. UCP AgentAuthenticationMiddleware MUST bypass path-scoped MCP .well-known routes (even over local HTTP)
@@ -980,7 +975,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         rawCode.Length.ShouldBeGreaterThanOrEqualTo(6);
 
         var tool = new SearchGiftCardsMcpTool(giftCardService);
-        var execCtx = new McpToolExecutionContext
+        McpToolExecutionContext CreateGiftCardContext(string[] scopes, string[] permissions) => new()
         {
             Auth = new AuthenticatedMcpContext
             {
@@ -989,14 +984,18 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
                 CredentialPrefix = "mch_live_gc",
                 UserKey = Guid.NewGuid(),
                 UserName = "admin",
-                GrantedScopes = new HashSet<string>([McpScopes.McpRead, McpScopes.OrdersRead], StringComparer.OrdinalIgnoreCase),
-                EffectiveScopes = new HashSet<string>([McpScopes.McpRead, McpScopes.OrdersRead], StringComparer.OrdinalIgnoreCase),
-                EffectivePermissions = new HashSet<string>([MerchelloPermissions.Orders.Read], StringComparer.OrdinalIgnoreCase),
+                GrantedScopes = new HashSet<string>(scopes, StringComparer.OrdinalIgnoreCase),
+                EffectiveScopes = new HashSet<string>(scopes, StringComparer.OrdinalIgnoreCase),
+                EffectivePermissions = new HashSet<string>(permissions, StringComparer.OrdinalIgnoreCase),
                 AllowWriteProposals = false
             },
             BaseUrl = "https://shop.example.com",
             RequestId = "gc-oracle"
         };
+
+        var execCtx = CreateGiftCardContext(
+            [McpScopes.McpRead, McpScopes.OrdersRead, McpScopes.CustomersRead],
+            [MerchelloPermissions.Orders.Read, MerchelloPermissions.Customers.Read]);
 
         // Searching by raw gift card code prefix/substring MUST NOT match!
         var codePrefixSearch = await tool.ExecuteAsync(execCtx, JsonDocument.Parse($$"""{"search":"{{rawCode[..6]}}"}""").RootElement);
@@ -1023,6 +1022,14 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         }
         nameJson.ShouldNotContain(rawCode);
         nameJson.ShouldNotContain("secret.oracle@example.com");
+
+        // Without permission to view customers, a name search MUST NOT confirm who has a gift card
+        var ordersOnlyCtx = CreateGiftCardContext([McpScopes.OrdersRead], [MerchelloPermissions.Orders.Read]);
+        var hiddenNameSearch = await tool.ExecuteAsync(ordersOnlyCtx, JsonDocument.Parse("""{"search":"Jane Oracle"}""").RootElement);
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(hiddenNameSearch.Data)))
+        {
+            doc.RootElement.GetProperty("totalItems").GetInt32().ShouldBe(0);
+        }
 
         var batchSearch = await tool.ExecuteAsync(execCtx, JsonDocument.Parse("""{"search":"BATCH-ORACLE-99"}""").RootElement);
         using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(batchSearch.Data)))
@@ -1690,6 +1697,11 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         public bool RequiresTypedConfirm => requiresTypedConfirm;
         public string? BuildConfirmationPhrase(McpProposalPreview preview) => phrase;
 
+        public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default) =>
+            Task.FromResult<McpProposalState?>(McpProposalState.ForNew(
+                "Test",
+                [new McpProposalChangeItem { Entity = "Test", Field = "Value", OldValue = "A", NewValue = "B" }]));
+
         public Task<CrudResult<McpStagedProposalData>> StageAsync(
             McpProposalStageContext context,
             JsonElement arguments,
@@ -1706,8 +1718,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
                     PayloadJson = arguments.GetRawText(),
                     Preview = new McpProposalPreview
                     {
-                        AffectedCount = affectedCount,
-                        Changes = [new McpProposalChangeItem { Entity = "Test", Field = "Value", OldValue = "A", NewValue = "B" }]
+                        AffectedCount = affectedCount
                     },
                     TargetIds = ["target-1"],
                     SnapshotHash = CurrentSnapshotHash,

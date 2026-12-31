@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Merchello.Tests.Discounts;
 
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class DiscountServiceIntegrationTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

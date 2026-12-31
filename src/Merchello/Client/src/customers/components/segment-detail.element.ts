@@ -18,6 +18,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { getSegmentsListHref, replaceToSegmentDetail } from "@shared/utils/navigation.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
@@ -720,6 +721,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    tabBadgeStyles,
     css`
       :host {
         display: block;
@@ -798,15 +800,6 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       uui-tab-group {
         --uui-tab-divider: var(--uui-color-border);
         width: 100%;
-      }
-
-      uui-tab {
-        overflow: visible;
-      }
-
-      uui-tab uui-badge {
-        position: relative;
-        top: -2px;
       }
 
       umb-router-slot {

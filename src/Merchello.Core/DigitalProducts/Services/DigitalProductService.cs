@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
@@ -47,6 +49,9 @@ public class DigitalProductService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IPaymentService? paymentService = null) : IDigitalProductService
 {
+    private const string OrderUnderReviewMessage =
+        "This order is being reviewed. Your download will be available when the review is finished.";
+
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
@@ -113,25 +118,26 @@ public class DigitalProductService(
 
         // Load existing links so we can diff per-(LineItemId, MediaId) and create links for any newly
         // added digital items (e.g., post-purchase upsells or invoice edits) without duplicating existing links.
+        // Orders under review get theirs when the hold ends.
         List<DownloadLink> existingLinks;
+        HashSet<Guid> ordersUnderReview;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            existingLinks = await readScope.ExecuteWithContextAsync(async db =>
-                await db.DownloadLinks
+            (existingLinks, ordersUnderReview) = await readScope.ExecuteWithContextAsync(async db =>
+                (await db.DownloadLinks
                     .AsNoTracking()
                     .Where(l => l.InvoiceId == parameters.InvoiceId)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct),
+                 await GetOrdersUnderReviewAsync(db, parameters.InvoiceId, ct)));
             readScope.Complete();
         }
-
-        var existingKeys = existingLinks
-            .Select(l => (l.LineItemId, MediaId: l.MediaId?.Trim() ?? string.Empty))
-            .ToHashSet();
 
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.ExpiryDaysOverride,
-            existingKeys,
+            existingLinks,
+            replaceExisting: false,
+            ordersUnderReview,
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -141,6 +147,11 @@ public class DigitalProductService(
         }
 
         var newLinks = buildResult.ResultObject;
+        if (parameters.LineItemIds is { } lineItemIds)
+        {
+            newLinks.RemoveAll(link => !lineItemIds.Contains(link.LineItemId));
+        }
+
         if (newLinks.Count == 0)
         {
             if (existingLinks.Count > 0)
@@ -209,6 +220,44 @@ public class DigitalProductService(
     }
 
     /// <inheritdoc />
+    public async Task<int> DeleteLinksOfRemovedLinesAsync(Guid invoiceId, CancellationToken ct = default)
+    {
+        using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
+
+        // Most changes to an order remove no download, and then nothing is locked for writing
+        List<Guid> linkIds;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            linkIds = await readScope.ExecuteWithContextAsync(async db => await db.DownloadLinks
+                .Where(l => l.InvoiceId == invoiceId &&
+                            !db.Orders.Any(o => o.InvoiceId == invoiceId && o.LineItems!.Any(li => li.Id == l.LineItemId)))
+                .Select(l => l.Id)
+                .ToListAsync(ct));
+            readScope.Complete();
+        }
+
+        if (linkIds.Count == 0)
+        {
+            return 0;
+        }
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                db.DownloadLinks.RemoveRange(await db.DownloadLinks.Where(l => linkIds.Contains(l.Id)).ToListAsync(ct));
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        logger.LogInformation(
+            "Deleted {Count} download link(s) of invoice {InvoiceId}, because their lines were removed", linkIds.Count, invoiceId);
+        return linkIds.Count;
+    }
+
+    /// <inheritdoc />
     public async Task<CrudResult<DownloadLink>> ValidateDownloadTokenAsync(
         ValidateDownloadTokenParameters parameters,
         CancellationToken ct = default)
@@ -242,14 +291,15 @@ public class DigitalProductService(
         DownloadLink? link;
         Invoice? owningInvoice = null;
         var isRevokedBySubscription = false;
+        var isUnderReview = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (link, owningInvoice, isRevokedBySubscription) = await scope.ExecuteWithContextAsync(async db =>
+            (link, owningInvoice, isRevokedBySubscription, isUnderReview) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var foundLink = await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct);
                 if (foundLink == null)
                 {
-                    return ((DownloadLink?)null, (Invoice?)null, false);
+                    return ((DownloadLink?)null, (Invoice?)null, false, false);
                 }
 
                 var inv = await db.Invoices
@@ -262,7 +312,11 @@ public class DigitalProductService(
                     [(foundLink.Id, foundLink.InvoiceId, foundLink.LineItemId)],
                     ct);
 
-                return (foundLink, inv, revokedSubIds.Contains(foundLink.Id));
+                return (
+                    foundLink,
+                    inv,
+                    revokedSubIds.Contains(foundLink.Id),
+                    await IsUnderReviewAsync(db, foundLink.InvoiceId, foundLink.LineItemId, ct));
             });
             scope.Complete();
         }
@@ -345,6 +399,17 @@ public class DigitalProductService(
             }
         }
 
+        // Before the expiry and limit checks: the shopper should hear about the review, not that the link is used up.
+        if (isUnderReview)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = OrderUnderReviewMessage
+            });
+            return result;
+        }
+
         // Check if expired
         if (link.ExpiresUtc.HasValue && link.ExpiresUtc < DateTime.UtcNow)
         {
@@ -417,6 +482,11 @@ public class DigitalProductService(
                 if (revokedSubIds.Contains(linkMeta.Id))
                 {
                     return "Download access has been revoked because the associated subscription is no longer active";
+                }
+
+                if (await IsUnderReviewAsync(db, linkMeta.InvoiceId, linkMeta.LineItemId, ct))
+                {
+                    return OrderUnderReviewMessage;
                 }
 
                 var rowsAffected = await db.DownloadLinks
@@ -506,7 +576,7 @@ public class DigitalProductService(
             .Distinct()
             .ToList();
 
-        if (productIds.Count == 0)
+        if (productIds.Count == 0 || lineItems.Any(MayHaveToBeSent))
             return false;
 
         // Load products (variants) with their ProductRoot sequentially - EFCore scopes are not thread-safe
@@ -520,7 +590,18 @@ public class DigitalProductService(
 
         // Fail closed: missing/deleted products must NOT be assumed digital-only
         return productRoots.All(p => p != null && p.IsDigitalProduct);
+
+        // A typed-in item has no product to ask. An add-on is a part of the line it belongs to.
+        bool MayHaveToBeSent(LineItem line) =>
+            !line.ProductId.HasValue &&
+            line.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+            !IsMarkedAsNotPhysical(line) &&
+            !lineItems.Any(line.IsAddonLinkedToParent);
     }
+
+    private static bool IsMarkedAsNotPhysical(LineItem line) =>
+        line.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var value) &&
+        value.UnwrapJsonElement() is false or "false" or "False";
 
     /// <inheritdoc />
     public async Task<CrudResult<List<DownloadLink>>> RegenerateDownloadLinksAsync(
@@ -547,11 +628,24 @@ public class DigitalProductService(
         var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+        List<DownloadLink> existingLinks;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            existingLinks = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DownloadLinks
+                    .AsNoTracking()
+                    .Where(l => l.InvoiceId == parameters.InvoiceId)
+                    .ToListAsync(ct));
+            readScope.Complete();
+        }
+
         // Validate configuration and build replacement links BEFORE deleting any existing links
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.NewExpiryDays,
-            existingKeys: null,
+            existingLinks,
+            replaceExisting: true,
+            ordersToSkip: [],
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -561,6 +655,11 @@ public class DigitalProductService(
         }
 
         var newLinks = buildResult.ResultObject;
+
+        // Files on an order under review that never had a link get one when the hold ends, together with the delivery
+        // email. A link created here would stop that email.
+        var notDeliveredYet = await GetUndeliveredLinesUnderReviewAsync(parameters.InvoiceId, ct);
+        var waitingCount = newLinks.RemoveAll(l => notDeliveredYet.Contains(l.LineItemId));
 
         // Atomically invalidate old links and persist fresh links in a single transaction
         var invalidatedCount = 0;
@@ -597,19 +696,66 @@ public class DigitalProductService(
 
         await PopulateDownloadUrlsAsync(newLinks, ct);
         result.ResultObject = newLinks;
-        result.Messages.Add(new ResultMessage
+        var lostCount = CountLostFiles(existingLinks, newLinks);
+        if (lostCount > 0)
         {
-            ResultMessageType = ResultMessageType.Success,
-            Message = $"Regenerated {newLinks.Count} download link(s)"
-        });
+            logger.LogWarning(
+                "Regenerating the download links of invoice {InvoiceId} left the buyer with {Count} file(s) less than before",
+                parameters.InvoiceId, lostCount);
+            result.AddWarningMessage(
+                $"Regenerated {newLinks.Count} download link(s), but the buyer has {lostCount} file(s) less than before. " +
+                "Check the files of the digital products on this order.");
+        }
+        else
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Success,
+                Message = $"Regenerated {newLinks.Count} download link(s)"
+            });
+        }
+
+        if (waitingCount > 0)
+        {
+            result.AddWarningMessage(
+                $"{waitingCount} file(s) are on an order that is on hold. Their links are created and emailed when the hold ends.");
+        }
 
         return result;
     }
 
+    /// <summary>
+    /// How many files the buyer loses, counted per order line. A file that the merchant replaced by another is not lost.
+    /// </summary>
+    private static int CountLostFiles(List<DownloadLink> oldLinks, List<DownloadLink> newLinks)
+    {
+        var newCounts = newLinks.CountBy(l => l.LineItemId).ToDictionary();
+        return oldLinks
+            .DistinctBy(GetLinkKey)
+            .CountBy(l => l.LineItemId)
+            .Sum(old => Math.Max(0, old.Value - newCounts.GetValueOrDefault(old.Key)));
+    }
+
+    private static (Guid LineItemId, string MediaId) GetLinkKey(DownloadLink link) =>
+        (link.LineItemId, link.MediaId?.Trim() ?? string.Empty);
+
+    /// <summary>
+    /// The number of days a link was made for. 0 means that it never expires.
+    /// </summary>
+    private static int GetExpiryDays(DownloadLink link) =>
+        link.ExpiresUtc is { } expires ? Math.Max(1, (int)Math.Round((expires - link.DateCreated).TotalDays)) : 0;
+
+    /// <summary>
+    /// Makes the links that an invoice should have, without saving them.
+    /// </summary>
+    /// <param name="existingLinks">The links that the invoice has now.</param>
+    /// <param name="replaceExisting">True to make new links for the files of the existing links too, false to leave those out.</param>
     private async Task<CrudResult<List<DownloadLink>>> BuildDownloadLinksForInvoiceAsync(
         Guid invoiceId,
         int? expiryDaysOverride,
-        HashSet<(Guid LineItemId, string MediaId)>? existingKeys,
+        List<DownloadLink> existingLinks,
+        bool replaceExisting,
+        HashSet<Guid> ordersToSkip,
         CancellationToken ct)
     {
         var result = new CrudResult<List<DownloadLink>>();
@@ -645,7 +791,10 @@ public class DigitalProductService(
             return result;
         }
 
-        var lineItems = (invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? []).ToList();
+        var lineItems = (invoice.Orders ?? [])
+            .Where(o => !ordersToSkip.Contains(o.Id))
+            .SelectMany(o => o.LineItems ?? [])
+            .ToList();
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -662,32 +811,55 @@ public class DigitalProductService(
                 products[id] = product.ProductRoot;
         }
 
+        // A line says which digital products were in its bundle when it was sold. Older orders and imports have no such
+        // record: they get the parts that the bundle has now, once.
+        var recordedPartIds = lineItems
+            .Select(li => (li.Id, PartIds: BundleDigitalParts.GetRecordedIds(li)))
+            .Where(x => x.PartIds != null)
+            .ToDictionary(x => x.Id, x => x.PartIds!);
+        var recordedParts = await BundleDigitalParts.LoadRecordedAsync(efCoreScopeProvider, recordedPartIds.Values.SelectMany(ids => ids), ct);
+        var currentParts = await BundleDigitalParts.LoadAsync(
+            efCoreScopeProvider,
+            lineItems.Where(li => !recordedPartIds.ContainsKey(li.Id)).Select(li => li.ProductId).OfType<Guid>(),
+            ct);
+
+        // Two parts of one bundle can hold the same file. The buyer gets it once.
+        var linkKeys = replaceExisting ? [] : existingLinks.Select(GetLinkKey).ToHashSet();
+        var linksByLine = existingLinks.ToLookup(l => l.LineItemId);
+
         var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int? MaxDownloads)>();
-        foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
+        foreach (var lineItem in lineItems)
         {
-            if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
-                continue;
-
-            if (!product.IsDigitalProduct)
-                continue;
-
-            var fileIds = product.GetDigitalFileIds();
-            if (fileIds.Count == 0)
-                continue;
-
-            var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
-            // Preserve null (use store default) vs explicit 0 (unlimited) vs positive cap
-            var maxDownloads = product.GetConfiguredMaxDownloadsPerLink();
-
-            foreach (var mediaId in fileIds)
+            var (own, parts, isAsSold) = GetDigitalProducts(lineItem);
+            var deliveredLinks = linksByLine[lineItem.Id].ToList();
+            // Without knowing which parts were sold, the files that the buyer already has are the best answer. Files of the
+            // product itself do not count: older versions delivered those, but never the parts.
+            var ownKeys = (own?.GetDigitalFileIds() ?? []).Select(id => (lineItem.Id, id?.Trim() ?? string.Empty)).ToHashSet();
+            var deliveredKeys = isAsSold ? null : deliveredLinks.Select(GetLinkKey).Where(key => !ownKeys.Contains(key)).ToHashSet();
+            if (deliveredKeys is { Count: 0 })
             {
-                var normalizedMediaId = mediaId?.Trim() ?? string.Empty;
-                if (existingKeys != null && existingKeys.Contains((lineItem.Id, normalizedMediaId)))
-                {
-                    continue;
-                }
+                deliveredKeys = null;
+            }
 
-                linkSpecs.Add((lineItem.Id, mediaId!, expiryDays, maxDownloads));
+            if (own != null)
+            {
+                AddFiles(lineItem, own, allowedKeys: null);
+            }
+
+            foreach (var part in parts)
+            {
+                AddFiles(lineItem, part, deliveredKeys);
+            }
+
+            var hasMissingPart = recordedPartIds.GetValueOrDefault(lineItem.Id)?.Any(id => !recordedParts.ContainsKey(id)) == true;
+            if (deliveredKeys == null && !hasMissingPart)
+            {
+                continue;
+            }
+
+            foreach (var link in deliveredLinks.Where(l => linkKeys.Add(GetLinkKey(l))))
+            {
+                linkSpecs.Add((lineItem.Id, link.MediaId, expiryDaysOverride ?? GetExpiryDays(link), link.MaxDownloads ?? 0));
             }
         }
 
@@ -736,6 +908,39 @@ public class DigitalProductService(
 
         result.ResultObject = links;
         return result;
+
+        // The product itself and the digital parts of a bundle, each with its own files and limits, and whether that is
+        // what the buyer paid for
+        (ProductRoot? Own, List<ProductRoot> Parts, bool IsAsSold) GetDigitalProducts(LineItem lineItem)
+        {
+            var productId = lineItem.ProductId ?? Guid.Empty;
+            var product = products.GetValueOrDefault(productId);
+            var own = product is { IsDigitalProduct: true } ? product : null;
+            if (recordedPartIds.TryGetValue(lineItem.Id, out var partIds))
+            {
+                return (own, partIds.Select(id => recordedParts.GetValueOrDefault(id)).OfType<ProductRoot>().ToList(), true);
+            }
+
+            return currentParts.TryGetValue(productId, out var parts)
+                ? (own, parts, false)
+                : (own, [], own != null);
+        }
+
+        void AddFiles(LineItem lineItem, ProductRoot product, HashSet<(Guid LineItemId, string MediaId)>? allowedKeys)
+        {
+            var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
+            // Preserve null (use store default) vs explicit 0 (unlimited) vs positive cap
+            var maxDownloads = product.GetConfiguredMaxDownloadsPerLink();
+
+            foreach (var mediaId in product.GetDigitalFileIds())
+            {
+                var key = (lineItem.Id, mediaId?.Trim() ?? string.Empty);
+                if (allowedKeys?.Contains(key) != false && linkKeys.Add(key))
+                {
+                    linkSpecs.Add((lineItem.Id, mediaId!, expiryDays, maxDownloads));
+                }
+            }
+        }
     }
 
     private async Task<List<DownloadLink>> GetDownloadLinksAsync(
@@ -812,6 +1017,73 @@ public class DigitalProductService(
 
         await PopulateDownloadUrlsAsync(links, ct);
         return links;
+    }
+
+    /// <summary>
+    /// Held orders whose files may not be downloaded. The post-purchase window alone does not block a paid download.
+    /// </summary>
+    private static async Task<HashSet<Guid>> GetOrdersUnderReviewAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        CancellationToken ct)
+    {
+        var heldOrders = await db.Orders
+            .AsNoTracking()
+            .Include(o => o.Invoice)
+            .Where(o => o.InvoiceId == invoiceId && o.Status == OrderStatus.OnHold)
+            .ToListAsync(ct);
+
+        HashSet<Guid> underReview = [];
+        foreach (var order in heldOrders)
+        {
+            if (!await OrderHoldState.CanReleaseAsync(db, order, OrderHoldOwner.PostPurchase, ct))
+            {
+                underReview.Add(order.Id);
+            }
+        }
+
+        return underReview;
+    }
+
+    private async Task<HashSet<Guid>> GetUndeliveredLinesUnderReviewAsync(Guid invoiceId, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var lineIds = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var underReview = await GetOrdersUnderReviewAsync(db, invoiceId, ct);
+            if (underReview.Count == 0)
+            {
+                return [];
+            }
+
+            return await db.LineItems
+                .Where(li => li.OrderId != null && underReview.Contains(li.OrderId.Value) &&
+                             !db.DownloadLinks.Any(l => l.LineItemId == li.Id))
+                .Select(li => li.Id)
+                .ToListAsync(ct);
+        });
+        scope.Complete();
+        return [.. lineIds];
+    }
+
+    private static async Task<bool> IsUnderReviewAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        Guid lineItemId,
+        CancellationToken ct)
+    {
+        var underReview = await GetOrdersUnderReviewAsync(db, invoiceId, ct);
+        if (underReview.Count == 0)
+        {
+            return false;
+        }
+
+        // A link whose line is gone cannot be tied to one order, so any order under review blocks it.
+        var orderId = await db.LineItems
+            .Where(li => li.Id == lineItemId)
+            .Select(li => li.OrderId)
+            .FirstOrDefaultAsync(ct);
+        return orderId is not { } id || underReview.Contains(id);
     }
 
     private static async Task<HashSet<Guid>> GetRevokedSubscriptionDownloadLinkIdsAsync(

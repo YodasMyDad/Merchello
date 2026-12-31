@@ -1,5 +1,6 @@
 using System.Reflection;
 using Merchello.Core.Data;
+using Microsoft.EntityFrameworkCore.Storage;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Testing.Host;
@@ -13,12 +14,32 @@ public class TestEfCoreScopeProviderProxy : DispatchProxy
 {
     private readonly AsyncLocal<AmbientTestEfCoreScopeState?> _ambientScope = new();
     private Func<MerchelloDbContext>? _contextFactory;
+    private Func<MerchelloDbContext, IDbContextTransaction> _beginTransaction = static db => db.Database.BeginTransaction();
 
     public static IEFCoreScopeProvider<MerchelloDbContext> Create(Func<MerchelloDbContext> contextFactory)
     {
         var proxy = DispatchProxy.Create<IEFCoreScopeProvider<MerchelloDbContext>, TestEfCoreScopeProviderProxy>();
         ((TestEfCoreScopeProviderProxy)(object)proxy)._contextFactory = contextFactory;
         return proxy;
+    }
+
+    /// <summary>
+    /// Creates a provider that opens each root scope's transaction with <paramref name="beginTransaction"/>.
+    /// EF Core's default takes the SQLite write lock at once, so scopes run one after another. Pass a delegate that
+    /// begins a deferred transaction (<c>SqliteConnection.BeginTransaction(deferred: true)</c>) on a WAL database to
+    /// let concurrent scopes overlap as they do in a live Umbraco site.
+    /// </summary>
+    /// <param name="contextFactory">Creates the DbContext of a root scope.</param>
+    /// <param name="beginTransaction">Opens and enlists the transaction of a root scope.</param>
+    public static IEFCoreScopeProvider<MerchelloDbContext> Create(
+        Func<MerchelloDbContext> contextFactory,
+        Func<MerchelloDbContext, IDbContextTransaction> beginTransaction)
+    {
+        ArgumentNullException.ThrowIfNull(beginTransaction);
+
+        var provider = Create(contextFactory);
+        ((TestEfCoreScopeProviderProxy)(object)provider)._beginTransaction = beginTransaction;
+        return provider;
     }
 
     /// <summary>
@@ -62,7 +83,7 @@ public class TestEfCoreScopeProviderProxy : DispatchProxy
             }
 
             var dbContext = _contextFactory();
-            var transaction = dbContext.Database.BeginTransaction();
+            var transaction = _beginTransaction(dbContext);
             var rootState = new AmbientTestEfCoreScopeState(dbContext, transaction);
             _ambientScope.Value = rootState;
             return TestEfCoreScopeProxy.CreateRoot(rootState, _ambientScope);

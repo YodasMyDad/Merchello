@@ -1,3 +1,4 @@
+using Merchello.Core.Products.Models;
 using System.ComponentModel.DataAnnotations;
 
 namespace Merchello.Core.Products.Dtos;
@@ -7,6 +8,17 @@ namespace Merchello.Core.Products.Dtos;
 /// </summary>
 public class UpdateProductRootDto
 {
+    /// <summary>
+    /// Looks at the record as it is inside the save, while the write lock is held. A text stops the save with that error.
+    /// </summary>
+    internal Func<ProductRoot, string?>? CheckBeforeSave { get; set; }
+
+    /// <summary>
+    /// For imports: a <see cref="RootUrl"/> that this product cannot have does not stop the save. The product keeps its
+    /// URL, and the result has a warning.
+    /// </summary>
+    internal bool KeepUrlWhenRefused { get; set; }
+
     public string? RootName { get; set; }
     public List<Guid>? RootImages { get; set; }
 

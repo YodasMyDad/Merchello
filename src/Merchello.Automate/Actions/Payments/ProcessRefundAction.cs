@@ -3,6 +3,7 @@ using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
@@ -26,6 +27,8 @@ public sealed class ProcessRefundAction(
     IMerchelloAutomateAuthorizer authorizer)
     : MerchelloActionBase<ProcessRefundActionSettings, ProcessRefundActionOutput>(infrastructure, serviceScopeFactory)
 {
+    private const string IdempotencyKeyPrefix = "automate-refund";
+
     public override async Task<ActionResult> ExecuteAsync(
         ActionContext context,
         CancellationToken cancellationToken)
@@ -41,22 +44,47 @@ public sealed class ProcessRefundAction(
             return FailValidation("A refund reason is required.");
         }
 
-        if (settings.Amount.HasValue && settings.Amount.Value <= 0)
+        if (!TryParseAmountOrEverything(settings.Amount, nameof(settings.Amount), out var amount, out var amountErr))
+        {
+            return amountErr!;
+        }
+
+        if (amount <= 0m)
         {
             return FailValidation("Refund amount must be greater than zero when provided.");
         }
 
-        var idempotencyKey = !string.IsNullOrWhiteSpace(settings.IdempotencyKey)
-            ? settings.IdempotencyKey.Trim()
-            : $"automate-refund-{context.RunId:N}-{context.StepId:N}";
+        var idempotencyKey = ResolveIdempotencyKey(context, settings.IdempotencyKey, IdempotencyKeyPrefix);
 
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
         {
+            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+
+            // A retry of a refund that already happened moves no money: it needs no room under the refund cap, and the
+            // payment may have nothing left to refund.
+            var earlierRefund = await paymentService.GetRefundByIdempotencyKeyAsync(paymentId, idempotencyKey, cancellationToken);
+            if (earlierRefund is null &&
+                ResolveKeyOfEarlierVersions(context, settings.IdempotencyKey, IdempotencyKeyPrefix) is { } earlierKey)
+            {
+                earlierRefund = await paymentService.GetRefundByIdempotencyKeyAsync(paymentId, earlierKey, cancellationToken);
+            }
+
+            if (earlierRefund is { PaymentSuccess: false })
+            {
+                return FailOperation($"The payment provider reported that refund {earlierRefund.Id} of payment {paymentId} failed.");
+            }
+
+            if (earlierRefund is not null)
+            {
+                context.LogInfo($"Refund {earlierRefund.Id} was already made by an earlier attempt.");
+                return CreateOutput(earlierRefund, settings);
+            }
+
             var refundDecision = await authorizer.AuthorizeRefundAsync(
                 context,
                 paymentId,
-                settings.Amount,
+                amount,
                 cancellationToken);
 
             if (!refundDecision.IsAllowed)
@@ -76,16 +104,15 @@ public sealed class ProcessRefundAction(
             }
 
             var serviceAccount = await authorizer.ResolveServiceAccountAsync(context, cancellationToken);
-            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
             var reason = settings.Reason.Trim();
             CrudResult<Payment> result;
             if (settings.IsManualRefund)
             {
                 decimal manualAmount;
-                if (settings.Amount.HasValue)
+                if (amount.HasValue)
                 {
-                    manualAmount = settings.Amount.Value;
+                    manualAmount = amount.Value;
                 }
                 else
                 {
@@ -122,7 +149,7 @@ public sealed class ProcessRefundAction(
                     new ProcessRefundParameters
                     {
                         PaymentId = paymentId,
-                        Amount = settings.Amount,
+                        Amount = amount,
                         Reason = reason,
                         IdempotencyKey = idempotencyKey,
                         AuthorizingUser = serviceAccount
@@ -146,28 +173,29 @@ public sealed class ProcessRefundAction(
                         StepRunErrorCategory.Authentication);
                 }
 
-                return FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
+                return result is PaymentRefundResult { IsOutcomeUnknown: true }
+                    ? FailWithUnknownOutcome(context, result, $"It is not known whether payment {paymentId} was refunded.")
+                    : FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
             }
 
             var refund = result.ResultObject;
-            var absAmount = Math.Abs(refund.Amount);
-            var absStoreAmount = refund.AmountInStoreCurrency.HasValue ? Math.Abs(refund.AmountInStoreCurrency.Value) : (decimal?)null;
-
-            context.LogInfo($"Processed refund {refund.Id} for payment {paymentId} ({absAmount} {refund.CurrencyCode}).");
-            return Success(new ProcessRefundActionOutput
-            {
-                RefundPaymentId = refund.Id,
-                OriginalPaymentId = paymentId,
-                InvoiceId = refund.InvoiceId,
-                RefundAmount = absAmount,
-                CurrencyCode = refund.CurrencyCode ?? string.Empty,
-                RefundAmountInStoreCurrency = absStoreAmount,
-                StoreCurrencyCode = refund.Invoice?.StoreCurrencyCode,
-                Reason = reason,
-                TransactionId = refund.TransactionId,
-                IsManualRefund = settings.IsManualRefund,
-                RefundedAtUtc = refund.DateCreated
-            });
+            context.LogInfo($"Processed refund {refund.Id} for payment {paymentId} ({Math.Abs(refund.Amount)} {refund.CurrencyCode}).");
+            return CreateOutput(refund, settings);
         }, cancellationToken, authorizer);
+
+        ActionResult CreateOutput(Payment refund, ProcessRefundActionSettings settings) => Success(new ProcessRefundActionOutput
+        {
+            RefundPaymentId = refund.Id,
+            OriginalPaymentId = paymentId,
+            InvoiceId = refund.InvoiceId,
+            RefundAmount = Math.Abs(refund.Amount),
+            CurrencyCode = refund.CurrencyCode ?? string.Empty,
+            RefundAmountInStoreCurrency = refund.AmountInStoreCurrency is { } storeAmount ? Math.Abs(storeAmount) : null,
+            StoreCurrencyCode = refund.Invoice?.StoreCurrencyCode,
+            Reason = settings.Reason.Trim(),
+            TransactionId = refund.TransactionId,
+            IsManualRefund = settings.IsManualRefund,
+            RefundedAtUtc = refund.DateCreated
+        });
     }
 }

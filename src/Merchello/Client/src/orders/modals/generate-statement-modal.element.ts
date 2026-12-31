@@ -24,6 +24,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   @state() private _customEndDate: string = "";
   @state() private _isGenerating: boolean = false;
   @state() private _error: string | null = null;
+  @state() private _omittedInvoiceCount: number = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -99,9 +100,10 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
 
     this._isGenerating = true;
     this._error = null;
+    this._omittedInvoiceCount = 0;
 
     const { periodStart, periodEnd } = this._getDateRange();
-    const { blob, filename, error } = await MerchelloApi.downloadCustomerStatement(
+    const { blob, filename, omittedInvoiceCount, error } = await MerchelloApi.downloadCustomerStatement(
       customerId,
       periodStart,
       periodEnd
@@ -119,6 +121,12 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
     triggerBlobDownload(blob, filename ?? "statement.pdf");
 
     this.value = { downloaded: true };
+    if (omittedInvoiceCount) {
+      // Stay open, so that staff can read what is not on the statement
+      this._omittedInvoiceCount = omittedInvoiceCount;
+      return;
+    }
+
     this.modalContext?.submit();
   }
 
@@ -128,6 +136,11 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   }
 
   private _handleCancel(): void {
+    if (this._omittedInvoiceCount > 0) {
+      this.modalContext?.submit();
+      return;
+    }
+
     this.value = { downloaded: false };
     this.modalContext?.reject();
   }
@@ -135,7 +148,10 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   override render() {
     const customerName = this.data?.customerName ?? localizeTerm(this, "merchelloOrders_customer", "Customer");
     const currencyCode = this.data?.currencyCode;
-    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const cancelLabel =
+      this._omittedInvoiceCount > 0
+        ? localizeTerm(this, "merchelloCommon_close", "Close")
+        : localizeTerm(this, "merchelloCommon_cancel", "Cancel");
 
     return html`
       <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_generateStatementHeadline", "Generate Statement")}>
@@ -147,6 +163,21 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
                     <div class="error-banner" role="alert">
                       <uui-icon name="icon-alert"></uui-icon>
                       <span>${this._error}</span>
+                    </div>
+                  `
+                : nothing}
+              ${this._omittedInvoiceCount > 0
+                ? html`
+                    <div class="omitted-note" role="status">
+                      <uui-icon name="icon-alert"></uui-icon>
+                      <span>
+                        ${localizeTerm(
+                          this,
+                          "merchelloOrders_statementOmittedInvoices",
+                          "The statement was downloaded. Invoices that are not on it: %0%. They were placed with an email address that is not this customer's, so they may be somebody else's.",
+                          this._omittedInvoiceCount,
+                        )}
+                      </span>
                     </div>
                   `
                 : nothing}
@@ -367,6 +398,20 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
+    }
+
+    .omitted-note {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-warning-standalone);
+      color: var(--uui-color-warning-contrast);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .omitted-note uui-icon {
+      flex-shrink: 0;
     }
 
     [slot="actions"] {

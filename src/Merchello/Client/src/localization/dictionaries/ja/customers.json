@@ -171,6 +171,8 @@
     "openOrdersWarning": "請求書: %0%。フルフィルメント完了前に配送先詳細を消去すると、配達が完了できなくなる可能性があります。",
     "acknowledgeOpenOrdersLabel": "未完了の注文があることを承認して消去を続行する",
     "acknowledgeOpenOrdersText": "進行中の未完了注文があることを理解した上で、今すぐ個人情報を消去することを明示的に承認します",
+    "unansweredPaymentsWarning": "請求書: %0%。支払い、売上確定、または返金の結果について、決済プロバイダーからの回答がありません。先に解決してください。消去後は誰のものだったか確認できません。",
+    "acknowledgeUnansweredPayments": "理解した上で、今すぐ個人データを消去することを承認します",
     "deleteLinkedMemberLabel": "リンクされた Umbraco メンバーアカウントも完全に削除する",
     "deleteLinkedMemberText": "リンクされた Umbraco メンバーアカウント（%0%）も完全に削除する",
     "deleteLinkedMemberHint": "Umbraco メンバーがサイトのコマース以外の領域と共有されている場合はオフのままにしてください。顧客の MemberKey リンクは常に解除されます。",

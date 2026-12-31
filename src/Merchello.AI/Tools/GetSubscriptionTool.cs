@@ -78,6 +78,7 @@ public sealed class GetSubscriptionTool(
         return new
         {
             subscriptionId = detail.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             customerId = detail.CustomerId,
             customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(detail.CustomerEmail, canReadCustomerPii),
             customerName = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(detail.CustomerName) : null,

@@ -2,9 +2,9 @@ using Asp.Versioning;
 using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Actions.Dtos;
+using Merchello.Core.Actions.Extensions;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.Actions.Models;
-using Merchello.Core.Authorization;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -180,33 +180,8 @@ public class ActionsApiController(
             return false;
         }
 
-        var requiredPermission = !string.IsNullOrWhiteSpace(action.Metadata.RequiredPermission)
-            ? action.Metadata.RequiredPermission
-            : ResolveDefaultPermission(action.Metadata.Category, action.Metadata.Behavior);
-
-        return currentUserPermissionService.HasPermission(requiredPermission);
+        return currentUserPermissionService.HasPermission(action.Metadata.GetRequiredPermission());
     }
-
-    private static string ResolveDefaultPermission(ActionCategory category, ActionBehavior behavior) =>
-        (category, behavior) switch
-        {
-            (ActionCategory.Customer, ActionBehavior.Download) => MerchelloPermissions.Customers.Export,
-            (ActionCategory.Customer, ActionBehavior.Sidebar) => MerchelloPermissions.Customers.Read,
-            (ActionCategory.Customer, _) => MerchelloPermissions.Customers.Write,
-            (ActionCategory.Order, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Orders.Read,
-            (ActionCategory.Order, _) => MerchelloPermissions.Orders.Write,
-            (ActionCategory.Invoice, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Orders.Read,
-            (ActionCategory.Invoice, _) => MerchelloPermissions.Orders.Write,
-            (ActionCategory.Product, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Catalog.Read,
-            (ActionCategory.Product, _) => MerchelloPermissions.Catalog.Write,
-            (ActionCategory.ProductRoot, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Catalog.Read,
-            (ActionCategory.ProductRoot, _) => MerchelloPermissions.Catalog.Write,
-            (ActionCategory.Warehouse, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Settings.Read,
-            (ActionCategory.Warehouse, _) => MerchelloPermissions.Settings.Write,
-            (ActionCategory.Supplier, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Settings.Read,
-            (ActionCategory.Supplier, _) => MerchelloPermissions.Settings.Write,
-            _ => MerchelloPermissions.Settings.Write
-        };
 
     private static ActionContext BuildContext(ExecuteActionDto dto, ActionCategory category) => new()
     {

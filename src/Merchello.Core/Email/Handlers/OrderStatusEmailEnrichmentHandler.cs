@@ -38,6 +38,7 @@ public class OrderStatusEmailEnrichmentHandler(
       INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
@@ -69,6 +70,9 @@ public class OrderStatusEmailEnrichmentHandler(
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         EnrichAsync(notification, notification.Payment?.Invoice, notification.Payment?.InvoiceId, null, cancellationToken);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken) =>
+        EnrichAsync(notification, notification.Invoice, null, null, cancellationToken);
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken) =>
         EnrichAsync(

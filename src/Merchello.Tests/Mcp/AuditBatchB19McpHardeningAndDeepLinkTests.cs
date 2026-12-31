@@ -63,6 +63,8 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
         handlerMock.SetupGet(h => h.RequiresAdministrator).Returns(false);
         handlerMock.Setup(h => h.RequiresGlobalResourceAuthorization(It.IsAny<JsonElement>(), It.IsAny<IStoreContext?>()))
             .Returns(false);
+        handlerMock.Setup(h => h.ReadCurrentStateAsync(It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(McpProposalState.ForNew("Test"));
         handlerMock.Setup(h => h.ComputeSnapshotHashAsync(It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("snap-1");
         handlerMock.Setup(h => h.ExecuteAsync(It.IsAny<McpActionProposal>(), It.IsAny<McpProposalExecuteContext>(), It.IsAny<CancellationToken>()))
@@ -98,7 +100,7 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
                         Title = $"Bulk Update {i}",
                         Summary = "Test",
                         PayloadJson = "{}",
-                        PreviewJson = "{}",
+                        PreviewJson = """{"formatVersion":2}""",
                         TargetIdsJson = "[]",
                         AffectedCount = 100,
                         SnapshotHash = "snap-1",
@@ -176,7 +178,7 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
             Title = "Update archived store product",
             Summary = "Test",
             PayloadJson = "{}",
-            PreviewJson = "{}",
+            PreviewJson = """{"formatVersion":2}""",
             TargetIdsJson = "[]",
             AffectedCount = 1,
             SnapshotHash = "s1",
@@ -197,7 +199,7 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
             Title = "Update orphaned store product",
             Summary = "Test",
             PayloadJson = "{}",
-            PreviewJson = "{}",
+            PreviewJson = """{"formatVersion":2}""",
             TargetIdsJson = "[]",
             AffectedCount = 1,
             SnapshotHash = "s2",
@@ -572,6 +574,8 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
         var executeHandler = new Mock<IMcpProposalHandler>();
         executeHandler.SetupGet(h => h.ActionKind).Returns(McpActionKind.UpdateProduct);
         executeHandler.SetupGet(h => h.RequiredPermissions).Returns([MerchelloPermissions.Catalog.Write]);
+        executeHandler.Setup(h => h.ReadCurrentStateAsync(It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(McpProposalState.ForNew("Test"));
         executeHandler.Setup(h => h.ComputeSnapshotHashAsync(It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("snap-xb05");
         executeHandler.Setup(h => h.ExecuteAsync(It.IsAny<McpActionProposal>(), It.IsAny<McpProposalExecuteContext>(), It.IsAny<CancellationToken>()))
@@ -603,7 +607,7 @@ public class AuditBatchB19McpHardeningAndDeepLinkTests : IClassFixture<ServiceTe
             Title = "Store B price update",
             Summary = "Test",
             PayloadJson = "{}",
-            PreviewJson = "{}",
+            PreviewJson = """{"formatVersion":2}""",
             TargetIdsJson = "[]",
             AffectedCount = 1,
             SnapshotHash = "snap-xb05",

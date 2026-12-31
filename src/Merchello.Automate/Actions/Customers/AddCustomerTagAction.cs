@@ -38,6 +38,11 @@ public sealed class AddCustomerTagAction(
             return FailValidation("Tag is required.");
         }
 
+        if (!TryParseChoice(settings.Mode, nameof(settings.Mode), "Add", "Remove", out var isRemove, out var isRemoveErr))
+        {
+            return isRemoveErr!;
+        }
+
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
@@ -50,7 +55,6 @@ public sealed class AddCustomerTagAction(
             }
 
             var existingTags = await customerService.GetCustomerTagsAsync(customerId, cancellationToken);
-            var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
 
             var updatedTags = new List<string>(existingTags);
             bool changed;

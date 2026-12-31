@@ -53,7 +53,7 @@ The **Merchello** sidebar organizes operations into four RBAC-gated Umbraco menu
 
 All 8 provider families are managed under **Merchello → Configuration → Providers** (Overview Hub + expandable sidebar subtree):
 
-- **Payments (17):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Gift Card, Zero (with payment links, saved methods, connection tests, and webhook simulation)
+- **Payments (18):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero (with payment links, saved methods, connection tests, and webhook simulation)
 - **Shipping (6):** Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo (live carrier rates + warehouse markups/exclusions)
 - **Tax (4):** Manual (tax groups, regional rates, shipping tax overrides), Avalara, Stripe Tax, TaxJar
 - **Fulfilment (2):** ShipBob, Supplier Direct *(Advanced Mode; sync/webhook log monitoring and connection tests)*
@@ -64,7 +64,7 @@ All 8 provider families are managed under **Merchello → Configuration → Prov
 
 ## Security, Global Search, Property Editors, Presence & AI
 
-- **Granular RBAC & Refund Caps:** All backoffice API controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus **20** native Umbraco User Group permission verbs (`Merchello.*`, including `Merchello.Reviews.Read` and `Merchello.Reviews.Write`) and store-currency Refund Caps (`MerchelloRefundCap`). Navigation and actions adapt via `GET /umbraco/api/v1/permissions/current` and `Merchello.Condition.Permission` (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)).
+- **Granular RBAC & Refund Caps:** All backoffice API controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus **22** native Umbraco User Group permission verbs (`Merchello.*`, including `Merchello.Reviews.Read` and `Merchello.Reviews.Write`) and store-currency Refund Caps (`MerchelloRefundCap`). Navigation and actions adapt via `GET /umbraco/api/v1/permissions/current` and `Merchello.Condition.Permission` (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)).
 - **Backoffice Global Search (`Merchello.GlobalSearch`):** Integrates directly with Umbraco's global search bar (`globalSearch` + `searchProvider` + `searchResultItem` manifests in `Client/src/search/manifest.ts`), searching **Products**, **Orders**, **Customers**, **Discounts**, and **Draft Orders** scoped to the active store and filtered by the current user's live RBAC permissions (`Catalog.Read`, `Orders.Read`, `Customers.Read`, `Discounts.Read`).
 - **Umbraco Property Editors:** Seven pickers (**Store** [`Merchello.PropertyEditorUi.StorePicker`], **Product**, **Collection**, **Product Type**, **Filter Group**, **Filter Value**, **Google Shopping Category**). All Backoffice screens (Stores, Markets & Price Lists, Product Bundles) use built-in modal pickers and dropdowns rather than raw GUID inputs. The five catalog pickers implement `IDeliveryApiPropertyValueConverter` emitting public-safe DTOs for headless SPAs (see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 - **Real-Time Presence:** SignalR (`MerchelloPresenceHub`) shows active editors per entity.

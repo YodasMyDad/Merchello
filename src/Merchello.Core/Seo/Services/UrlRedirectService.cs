@@ -37,6 +37,9 @@ public class UrlRedirectService(
     private const int MaxCsvImportRows = 5_000;
     private const int MaxCsvUploadBytes = 2 * 1024 * 1024;
     private const int MaxCsvErrorsReturned = 50;
+    private const int CsvImportBatchSize = 500;
+    // SQLite tries a busy database again every 150 ms, so another writer gets its turn within this time
+    private static readonly TimeSpan CsvImportBatchPause = TimeSpan.FromMilliseconds(200);
     private const int SqlInChunkSize = 500;
     // Must be non-zero because UrlRedirectDbMapping configures .HasDefaultValue(301):
     // EF Core treats CLR default 0 as "unset" and omits it from INSERT, causing the DB default (301) to apply.
@@ -747,173 +750,38 @@ public class UrlRedirectService(
             return result;
         }
 
+        var rows = parsedRows.Select(ValidateCsvRow).ToList();
         var summary = new UrlRedirectCsvImportResultDto();
-        var mutated = false;
+        var isAnythingSaved = false;
         try
         {
-            using (var scope = efCoreScopeProvider.CreateScope())
+            // Short transactions, so that a big file does not keep other writers waiting
+            for (var start = 0; start < rows.Count; start += CsvImportBatchSize)
             {
-                await scope.ExecuteWriteWithContextAsync(async db =>
+                if (start > 0)
                 {
-                    // Load the store slot's existing redirects once so validation, chain flattening,
-                    // and loop checks run in memory with a single database flush.
-                    var existingRows = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-                        .ToListAsync(cancellationToken);
+                    await Task.Delay(CsvImportBatchPause, cancellationToken);
+                }
 
-                    var byKey = new Dictionary<(string CultureKey, string SourcePath), UrlRedirect>();
-                    foreach (var row in existingRows.OrderBy(r => r.StoreId.HasValue ? 1 : 0))
-                    {
-                        byKey[(row.CultureKey, row.SourcePath)] = row;
-                    }
+                var batch = rows.GetRange(start, Math.Min(CsvImportBatchSize, rows.Count - start));
+                UrlRedirectCsvImportResultDto batchSummary;
+                try
+                {
+                    batchSummary = await ImportCsvBatchAsync(batch, parameters, stampStoreId, isDefaultStore, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && isAnythingSaved)
+                {
+                    logger.LogError(
+                        ex,
+                        "The URL redirect CSV import stopped at row {LineNumber}. {RowCount} rows were not imported.",
+                        batch[0].LineNumber,
+                        rows.Count - start);
+                    summary.NotProcessedCount = rows.Count - start;
+                    break;
+                }
 
-                    var removedRedirectIds = new HashSet<Guid>();
-                    var nowUtc = DateTime.UtcNow;
-
-                    foreach (var row in parsedRows)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        if (!UrlRedirectPathHelper.TryNormalizeSourcePath(row.SourcePath, out var sourcePath, out var sourceError))
-                        {
-                            RecordImportError(summary, row.LineNumber, sourceError!);
-                            continue;
-                        }
-
-                        if (!UrlRedirectPathHelper.TryNormalizeTargetPath(row.TargetPath, out var targetPath, out var targetError))
-                        {
-                            RecordImportError(summary, row.LineNumber, targetError!);
-                            continue;
-                        }
-
-                        if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
-                        {
-                            RecordImportError(summary, row.LineNumber, $"Source and target cannot be identical ('{sourcePath}').");
-                            continue;
-                        }
-
-                        var statusCode = row.StatusCode ?? 301;
-                        if (!UrlRedirectPathHelper.IsValidStatusCode(statusCode))
-                        {
-                            RecordImportError(summary, row.LineNumber, $"Unsupported status code '{statusCode}'. Use 301 or 302.");
-                            continue;
-                        }
-
-                        var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(row.Culture);
-                        var key = (cultureKey, sourcePath);
-                        byKey.TryGetValue(key, out var existing);
-                        var isExistingSentinel = existing != null && IsDismissedHistorySentinel(existing.StatusCode);
-
-                        if (existing != null && !isExistingSentinel && !parameters.OverwriteExisting)
-                        {
-                            summary.SkippedCount++;
-                            continue;
-                        }
-
-                        var ruleMap = BuildRuleTargetMap(byKey.Values, existing?.Id);
-                        var (finalTarget, loopError) = ResolveTerminalTargetFromMap(
-                            ruleMap,
-                            cultureKey,
-                            sourcePath,
-                            targetPath);
-                        if (loopError != null)
-                        {
-                            RecordImportError(summary, row.LineNumber, loopError);
-                            continue;
-                        }
-
-                        UrlRedirect activeEntity;
-                        if (existing != null)
-                        {
-                            existing.TargetPath = finalTarget;
-                            existing.StatusCode = statusCode;
-                            existing.Culture = culture;
-                            existing.CultureKey = cultureKey;
-                            existing.DateUpdatedUtc = nowUtc;
-                            if (isExistingSentinel)
-                            {
-                                existing.IsFromHistory = false;
-                                existing.ProductRootId = null;
-                                existing.CreatedBy = string.IsNullOrWhiteSpace(parameters.ActorName)
-                                    ? null
-                                    : (parameters.ActorName.Trim().Length > 255 ? parameters.ActorName.Trim()[..255] : parameters.ActorName.Trim());
-                                summary.CreatedCount++;
-                            }
-                            else
-                            {
-                                summary.UpdatedCount++;
-                            }
-
-                            activeEntity = existing;
-                            mutated = true;
-                        }
-                        else
-                        {
-                            activeEntity = redirectFactory.Create(
-                                storeId: stampStoreId,
-                                sourcePath: sourcePath,
-                                targetPath: finalTarget,
-                                statusCode: statusCode,
-                                culture: culture,
-                                productRootId: null,
-                                isFromHistory: false,
-                                createdBy: parameters.ActorName);
-                            db.UrlRedirects.Add(activeEntity);
-                            byKey[key] = activeEntity;
-                            summary.CreatedCount++;
-                            mutated = true;
-                        }
-
-                        // Flatten upstream redirects in memory across same & non-shadowed descendant cultures
-                        var postWriteRuleMap = BuildRuleTargetMap(byKey.Values, excludeId: null);
-                        var upstreamCandidates = byKey.Values
-                            .Where(r => r.Id != activeEntity.Id &&
-                                        !IsDismissedHistorySentinel(r.StatusCode) &&
-                                        r.TargetPath == sourcePath &&
-                                        CultureFallsBackTo(r.CultureKey, cultureKey) &&
-                                        !HasMoreSpecificOverrideForPath(postWriteRuleMap, r.CultureKey, cultureKey, sourcePath))
-                            .ToList();
-
-                        foreach (var upstream in upstreamCandidates)
-                        {
-                            if (string.Equals(upstream.SourcePath, finalTarget, StringComparison.Ordinal))
-                            {
-                                byKey.Remove((upstream.CultureKey, upstream.SourcePath));
-                                db.UrlRedirects.Remove(upstream);
-                                removedRedirectIds.Add(upstream.Id);
-                            }
-                            else
-                            {
-                                upstream.TargetPath = finalTarget;
-                                upstream.DateUpdatedUtc = nowUtc;
-                            }
-                        }
-                    }
-
-                    if (removedRedirectIds.Count > 0)
-                    {
-                        var removedList = removedRedirectIds.ToList();
-                        var linkedHistories = await db.ProductUrlHistories
-                            .Where(h => h.UrlRedirectId.HasValue && removedList.Contains(h.UrlRedirectId.Value))
-                            .ToListAsync(cancellationToken);
-
-                        foreach (var removedId in removedRedirectIds)
-                        {
-                            var matching = linkedHistories.Where(h => h.UrlRedirectId == removedId).ToList();
-                            if (matching.Count > 0)
-                            {
-                                await UnlinkHistoryFromDeletedRedirectAsync(db, removedId, matching, nowUtc, cancellationToken);
-                            }
-                        }
-                    }
-
-                    if (mutated)
-                    {
-                        await db.SaveChangesAsync(cancellationToken);
-                    }
-
-                    return true;
-                });
-                scope.Complete();
+                isAnythingSaved |= batchSummary.CreatedCount + batchSummary.UpdatedCount > 0;
+                AddBatchToSummary(summary, batchSummary);
             }
         }
         catch (DbUpdateException ex)
@@ -922,14 +790,204 @@ public class UrlRedirectService(
             result.AddErrorMessage("Could not import CSV due to a concurrent duplicate redirect conflict. Please retry.");
             return result;
         }
-
-        if (mutated)
+        finally
         {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Redirects, cancellationToken);
+            // Also when the request was cancelled: the batches before it are saved
+            if (isAnythingSaved)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Redirects, CancellationToken.None);
+            }
         }
 
         result.ResultObject = summary;
         return result;
+    }
+
+    private static UrlRedirectCsvRow ValidateCsvRow(CsvRedirectRow row)
+    {
+        var validated = new UrlRedirectCsvRow(row.LineNumber);
+        if (!UrlRedirectPathHelper.TryNormalizeSourcePath(row.SourcePath, out var sourcePath, out var sourceError))
+        {
+            return validated with { Error = sourceError };
+        }
+
+        if (!UrlRedirectPathHelper.TryNormalizeTargetPath(row.TargetPath, out var targetPath, out var targetError))
+        {
+            return validated with { Error = targetError };
+        }
+
+        if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
+        {
+            return validated with { Error = $"Source and target cannot be identical ('{sourcePath}')." };
+        }
+
+        var statusCode = row.StatusCode ?? 301;
+        if (!UrlRedirectPathHelper.IsValidStatusCode(statusCode))
+        {
+            return validated with { Error = $"Unsupported status code '{statusCode}'. Use 301 or 302." };
+        }
+
+        var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(row.Culture);
+        return validated with
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            StatusCode = statusCode,
+            Culture = culture,
+            CultureKey = cultureKey
+        };
+    }
+
+    private async Task<UrlRedirectCsvImportResultDto> ImportCsvBatchAsync(
+        List<UrlRedirectCsvRow> rows,
+        ImportUrlRedirectsCsvParameters parameters,
+        Guid? stampStoreId,
+        bool isDefaultStore,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var summary = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var batchSummary = new UrlRedirectCsvImportResultDto();
+
+            // Read again for each batch, because redirects can change between two batches.
+            // Untracked: only the few that this batch changes are attached.
+            var existingRows = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+            var rules = new UrlRedirectRuleSet(existingRows, r => !IsDismissedHistorySentinel(r.StatusCode));
+            var removedRedirectIds = new HashSet<Guid>();
+            var nowUtc = DateTime.UtcNow;
+
+            foreach (var row in rows)
+            {
+                if (row.Error != null)
+                {
+                    RecordImportError(batchSummary, row.LineNumber, row.Error);
+                    continue;
+                }
+
+                var existing = rules.Find(row.CultureKey, row.SourcePath);
+                var isExistingSentinel = existing != null && IsDismissedHistorySentinel(existing.StatusCode);
+                if (existing != null && !isExistingSentinel && !parameters.OverwriteExisting)
+                {
+                    batchSummary.SkippedCount++;
+                    continue;
+                }
+
+                var (finalTarget, loopError) = ResolveTerminalTargetFromMap(
+                    rules.Targets,
+                    row.CultureKey,
+                    row.SourcePath,
+                    row.TargetPath,
+                    rules.CultureKeys);
+                if (loopError != null)
+                {
+                    RecordImportError(batchSummary, row.LineNumber, loopError);
+                    continue;
+                }
+
+                UrlRedirect activeEntity;
+                if (existing != null)
+                {
+                    AttachIfUntracked(db, existing);
+                    existing.TargetPath = finalTarget;
+                    existing.StatusCode = row.StatusCode;
+                    existing.Culture = row.Culture;
+                    existing.DateUpdatedUtc = nowUtc;
+                    if (isExistingSentinel)
+                    {
+                        existing.IsFromHistory = false;
+                        existing.ProductRootId = null;
+                        existing.CreatedBy = string.IsNullOrWhiteSpace(parameters.ActorName)
+                            ? null
+                            : (parameters.ActorName.Trim().Length > 255 ? parameters.ActorName.Trim()[..255] : parameters.ActorName.Trim());
+                        batchSummary.CreatedCount++;
+                    }
+                    else
+                    {
+                        batchSummary.UpdatedCount++;
+                    }
+
+                    activeEntity = existing;
+                }
+                else
+                {
+                    activeEntity = redirectFactory.Create(
+                        storeId: stampStoreId,
+                        sourcePath: row.SourcePath,
+                        targetPath: finalTarget,
+                        statusCode: row.StatusCode,
+                        culture: row.Culture,
+                        productRootId: null,
+                        isFromHistory: false,
+                        createdBy: parameters.ActorName);
+                    db.UrlRedirects.Add(activeEntity);
+                    batchSummary.CreatedCount++;
+                }
+
+                rules.Set(activeEntity);
+
+                // Flatten upstream redirects in memory across same & non-shadowed descendant cultures
+                var upstreamRedirects = rules.FindByTarget(row.SourcePath)
+                    .Where(r => r.Id != activeEntity.Id &&
+                                CultureFallsBackTo(r.CultureKey, row.CultureKey) &&
+                                !HasMoreSpecificOverrideForPath(rules.Targets, r.CultureKey, row.CultureKey, row.SourcePath))
+                    .ToList();
+
+                foreach (var upstream in upstreamRedirects)
+                {
+                    AttachIfUntracked(db, upstream);
+                    if (string.Equals(upstream.SourcePath, finalTarget, StringComparison.Ordinal))
+                    {
+                        rules.Remove(upstream);
+                        db.UrlRedirects.Remove(upstream);
+                        removedRedirectIds.Add(upstream.Id);
+                    }
+                    else
+                    {
+                        upstream.TargetPath = finalTarget;
+                        upstream.DateUpdatedUtc = nowUtc;
+                        rules.Set(upstream);
+                    }
+                }
+            }
+
+            if (removedRedirectIds.Count > 0)
+            {
+                var removedList = removedRedirectIds.ToList();
+                var linkedHistories = await db.ProductUrlHistories
+                    .Where(h => h.UrlRedirectId.HasValue && removedList.Contains(h.UrlRedirectId.Value))
+                    .ToListAsync(cancellationToken);
+
+                foreach (var linked in linkedHistories.GroupBy(h => h.UrlRedirectId!.Value).ToList())
+                {
+                    await UnlinkHistoryFromDeletedRedirectAsync(db, linked.Key, linked.ToList(), nowUtc, cancellationToken);
+                }
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            return batchSummary;
+        });
+        scope.Complete();
+        return summary;
+    }
+
+    private static void AttachIfUntracked(MerchelloDbContext db, UrlRedirect redirect)
+    {
+        if (db.Entry(redirect).State == EntityState.Detached)
+        {
+            db.UrlRedirects.Attach(redirect);
+        }
+    }
+
+    private static void AddBatchToSummary(UrlRedirectCsvImportResultDto summary, UrlRedirectCsvImportResultDto batch)
+    {
+        summary.CreatedCount += batch.CreatedCount;
+        summary.UpdatedCount += batch.UpdatedCount;
+        summary.SkippedCount += batch.SkippedCount;
+        summary.ErrorCount += batch.ErrorCount;
+        summary.Errors.AddRange(batch.Errors.Take(MaxCsvErrorsReturned - summary.Errors.Count));
     }
 
     public async Task<byte[]> ExportRedirectsCsvAsync(
@@ -2052,7 +2110,8 @@ public class UrlRedirectService(
         Dictionary<(string CultureKey, string SourcePath), string> ruleMap,
         string cultureKey,
         string sourcePath,
-        string initialTargetPath)
+        string initialTargetPath,
+        IReadOnlyCollection<string>? cultureKeys = null)
     {
         // 1. Follow downstream chain using runtime fallback precedence (culture -> neutral -> culture-agnostic)
         var current = initialTargetPath;
@@ -2084,20 +2143,26 @@ public class UrlRedirectService(
 
         // 2. Simulate writing (cultureKey, sourcePath -> finalTarget) and verify no descendant culture
         // that falls back to cultureKey (e.g. "da-dk" -> "da" -> "") forms a cross-culture loop.
-        var simulated = new Dictionary<(string CultureKey, string SourcePath), string>(ruleMap)
-        {
-            [(cultureKey, sourcePath)] = finalTarget
-        };
-
-        var descendantCultures = simulated.Keys
-            .Select(k => k.CultureKey)
+        var descendantCultures = (cultureKeys ?? ruleMap.Keys.Select(k => k.CultureKey))
             .Where(ck => ck != cultureKey && CultureFallsBackTo(ck, cultureKey))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
+        // The written rule itself only counts where no more specific rule for the source path exists.
+        bool TryLookupWithWrittenRule(string culture, string path, out string target)
+        {
+            if (path == sourcePath && !HasMoreSpecificOverrideForPath(ruleMap, culture, cultureKey, sourcePath))
+            {
+                target = finalTarget;
+                return true;
+            }
+
+            return TryLookupTargetWithFallback(ruleMap, culture, path, out target);
+        }
+
         foreach (var descCulture in descendantCultures)
         {
-            if (!TryLookupTargetWithFallback(simulated, descCulture, sourcePath, out var firstHop))
+            if (!TryLookupWithWrittenRule(descCulture, sourcePath, out var firstHop))
             {
                 continue;
             }
@@ -2108,7 +2173,7 @@ public class UrlRedirectService(
 
             for (var hop = 0; hop < MaxChainHops; hop++)
             {
-                if (!TryLookupTargetWithFallback(simulated, descCulture, descCurrent, out var next))
+                if (!TryLookupWithWrittenRule(descCulture, descCurrent, out var next))
                 {
                     terminated = true;
                     break;
@@ -2201,29 +2266,6 @@ public class UrlRedirectService(
         }
 
         return false;
-    }
-
-    private static Dictionary<(string CultureKey, string SourcePath), string> BuildRuleTargetMap(
-        IEnumerable<UrlRedirect> rules,
-        Guid? excludeId)
-    {
-        var map = new Dictionary<(string CultureKey, string SourcePath), string>();
-        foreach (var r in rules.OrderBy(x => x.StoreId.HasValue ? 1 : 0))
-        {
-            if (IsDismissedHistorySentinel(r.StatusCode))
-            {
-                continue;
-            }
-
-            if (excludeId.HasValue && r.Id == excludeId.Value)
-            {
-                continue;
-            }
-
-            map[(r.CultureKey, r.SourcePath)] = r.TargetPath;
-        }
-
-        return map;
     }
 
     private static async Task FlattenUpstreamRedirectsAsync(

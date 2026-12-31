@@ -7,28 +7,53 @@ using Microsoft.Extensions.Logging;
 namespace Merchello.Core.Settings.Services;
 
 /// <summary>
-/// Executes background job work across every active Merchello store inside an isolated <see cref="IStoreContext"/>
+/// Executes background job work across the Merchello stores inside an isolated <see cref="IStoreContext"/>
 /// scope. Falls back seamlessly to a single default-store execution on single-store/unpersisted installs.
 /// </summary>
 public static class MultiStoreBackgroundJobHelper
 {
-    public static async Task ForEachActiveStoreAsync(
+    /// <summary>
+    /// Runs the job for each store that is open. For work that brings in new business or contacts customers about it,
+    /// such as feeds, discounts and reminders.
+    /// </summary>
+    public static Task ForEachActiveStoreAsync(
         IServiceScopeFactory serviceScopeFactory,
         ILogger logger,
         string jobName,
         Func<IServiceProvider, MerchelloStore?, CancellationToken, Task> action,
+        CancellationToken ct) =>
+        ForEachStoreAsync(serviceScopeFactory, logger, jobName, includeArchived: false, action, ct);
+
+    /// <summary>
+    /// Runs the job for each store, archived ones too. For work that finishes the business a store already has, such as
+    /// releasing paid orders and stock, and sending messages that wait.
+    /// </summary>
+    public static Task ForEachStoreAsync(
+        IServiceScopeFactory serviceScopeFactory,
+        ILogger logger,
+        string jobName,
+        Func<IServiceProvider, MerchelloStore?, CancellationToken, Task> action,
+        CancellationToken ct) =>
+        ForEachStoreAsync(serviceScopeFactory, logger, jobName, includeArchived: true, action, ct);
+
+    private static async Task ForEachStoreAsync(
+        IServiceScopeFactory serviceScopeFactory,
+        ILogger logger,
+        string jobName,
+        bool includeArchived,
+        Func<IServiceProvider, MerchelloStore?, CancellationToken, Task> action,
         CancellationToken ct)
     {
-        List<MerchelloStore> activeStores;
+        List<MerchelloStore> stores;
         try
         {
-            activeStores = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync<List<MerchelloStore>>(
+            stores = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync<List<MerchelloStore>>(
                 async () =>
                 {
                     using var discoveryScope = serviceScopeFactory.CreateScope();
                     var multiStoreService = discoveryScope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
                     return multiStoreService != null
-                        ? await multiStoreService.GetAllStoresAsync(includeInactive: false, ct)
+                        ? await multiStoreService.GetAllStoresAsync(includeInactive: includeArchived, ct)
                         : new List<MerchelloStore>();
                 },
                 logger,
@@ -42,18 +67,18 @@ public static class MultiStoreBackgroundJobHelper
         catch (Exception ex) when (IsDatabaseNotReadyException(ex))
         {
             logger.LogDebug(ex, "{JobName}: store table not ready yet; falling back to default store.", jobName);
-            activeStores = [];
+            stores = [];
         }
         catch (Exception ex)
         {
             logger.LogWarning(
                 ex,
-                "{JobName}: failed to enumerate active stores after retries; aborting tick so secondary stores are not silently skipped.",
+                "{JobName}: failed to enumerate stores after retries; aborting tick so secondary stores are not silently skipped.",
                 jobName);
             return;
         }
 
-        if (activeStores.Count == 0)
+        if (stores.Count == 0)
         {
             await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                 async () =>
@@ -67,8 +92,8 @@ public static class MultiStoreBackgroundJobHelper
             return;
         }
 
-        var isMultiStoreActive = activeStores.Count > 1;
-        foreach (var store in activeStores)
+        var isMultiStoreActive = stores.Count(store => store.IsActive) > 1;
+        foreach (var store in stores)
         {
             ct.ThrowIfCancellationRequested();
 

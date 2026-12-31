@@ -30,10 +30,10 @@ Open **Merchello → Configuration → Developer → Audit Trail** (requires `Me
 | **Shipments & Inventory** | Shipment created, updated, status changed (`Shipped`, `Delivered`, `PickedUp`, `Cancelled`); stock adjusted, reserved, allocated, released |
 | **Catalog & Pricing** | Product created, saved, deleted |
 | **Customers & Privacy** | Customer created, saved, deleted, marketing consent lifecycle, migrated account activation, customer merge, GDPR DSAR export & Right-to-Erasure anonymization |
-| **Discounts & Gift Cards** | Discount created, saved, deleted, code applied/removed; gift card created, activated, redeemed, reloaded, balance adjusted, suspended, cancelled |
+| **Discounts & Gift Cards** | Discount created, saved, deleted, code applied/removed; gift card created, activated, redeemed, reloaded, balance adjusted, suspended, cancelled, full code revealed |
 | **Draft Orders & Subscriptions** | Draft order created, converted, expired; subscription created, paused, resumed, cancelled, ended |
 | **Reviews** | Review approved, status changed, deleted *(GDPR erasure scrubs customer-linked review audit rows)* |
-| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
+| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, configuration imports (Config Sync, uSync and Umbraco Deploy, also failed ones), webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
 
 !!! note "Automatic Seed-Data & Loop Suppression"
     `AuditTrailHandler` automatically skips while `ISeedDataInstallationState.IsInstalling` is `true` or when `notification.State["MerchelloAuditSuppressed"] == true`. MCP, GDPR, Customer Merge, Marketing Consent, and Account Activation write dedicated compliance rows directly without duplication.

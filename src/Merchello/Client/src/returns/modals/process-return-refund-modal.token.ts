@@ -3,6 +3,14 @@ import type { ReturnDetailDto } from "@returns/types/return.types.js";
 
 export interface ProcessReturnRefundModalData {
   returnData: ReturnDetailDto;
+  /** Gets the request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<ProcessReturnRefundResponse>) => void;
+}
+
+export interface ProcessReturnRefundResponse {
+  returnData?: ReturnDetailDto;
+  /** Why the refund failed. Missing when it was made. */
+  errorMessage?: string;
 }
 
 export interface ProcessReturnRefundModalValue {

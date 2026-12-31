@@ -35,4 +35,10 @@ public class PaymentReturnResultDto
     /// Enables headless/SPA clients to route to post-purchase without parsing RedirectUrl.
     /// </summary>
     public bool HasPostPurchaseOffers { get; set; }
+
+    /// <summary>
+    /// Whether this browser could not be matched with the order, so the answer tells nothing about it. It does not mean that
+    /// the payment failed: do not offer to pay again.
+    /// </summary>
+    public bool IsUnknownVisitor { get; set; }
 }

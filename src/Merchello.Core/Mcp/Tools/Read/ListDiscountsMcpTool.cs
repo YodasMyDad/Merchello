@@ -23,6 +23,11 @@ public class ListDiscountsMcpTool(IDiscountService discountService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         DiscountStatus? status = null;
         var statusStr = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusStr) && Enum.TryParse<DiscountStatus>(statusStr, true, out var parsed))

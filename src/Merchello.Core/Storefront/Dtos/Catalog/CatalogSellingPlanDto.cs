@@ -13,5 +13,12 @@ public class CatalogSellingPlanDto
     public decimal PricingAdjustmentValue { get; set; }
     public int? TrialDays { get; set; }
     public bool IsZeroUpfrontTrial { get; set; }
+
+    /// <summary>
+    /// How renewals of a physical product are delivered: <c>"Free"</c>, <c>"Charged"</c> on top of the renewal price, or
+    /// <c>"InPlanPrice"</c>. Null for a digital product.
+    /// </summary>
+    public string? RenewalShipping { get; set; }
+
     public int SortOrder { get; set; }
 }

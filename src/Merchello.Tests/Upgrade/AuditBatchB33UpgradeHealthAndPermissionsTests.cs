@@ -335,7 +335,9 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
                 ProviderKey = "stripe",
                 DisplayName = "Store B Stripe Live",
                 IsEnabled = true,
-                IsTestMode = false
+                IsTestMode = false,
+                // Without credentials of its own, the store would use the global test credentials.
+                SettingsJson = """{"secretKey":"made-up-live-key"}"""
             });
         await _fixture.DbContext.SaveChangesAsync();
 
@@ -440,7 +442,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
             }
         }
 
-        // 4. RunMerchMigration catches inspection error, still migrates, and NEVER calls RecordFreshV2Install()
+        // 4. RunMerchMigration catches the inspection error, does not migrate (that would remove the proof of a v1 site), and NEVER calls RecordFreshV2Install()
         var throwingProvider = new Mock<IMerchelloMigrationProvider>();
         throwingProvider.SetupGet(p => p.ProviderName).Returns("Microsoft.Data.Sqlite");
         throwingProvider.Setup(p => p.GetAppliedMigrationsAsync(It.IsAny<CancellationToken>()))
@@ -461,7 +463,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
 
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
 
-        throwingProvider.Verify(p => p.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        throwingProvider.Verify(p => p.MigrateAsync(It.IsAny<CancellationToken>()), Times.Never);
         upgradeStateStore.Verify(s => s.RecordV1UpgradeDetected(It.IsAny<IReadOnlyList<string>>()), Times.Never);
         upgradeStateStore.Verify(s => s.RecordFreshV2Install(), Times.Never);
     }
@@ -516,7 +518,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
         // Second run: only the pending group2 key is retried (no full re-sweep), then the pending key is cleared
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
         storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.KeyValueKey).ShouldBe("true");
-        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(20);
+        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(MerchelloPermissions.All.Count);
         storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.PendingKeyValueKey).ShouldBeNullOrEmpty();
         userGroupService.Verify(s => s.GetAllAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Once);
         userGroupService.Verify(s => s.UpdateAsync(group1.Object, It.IsAny<Guid>()), Times.Once);

@@ -1,5 +1,6 @@
 import { html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { DraftOrderListItemDto } from "@draft-orders/types/draft-order.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -123,6 +124,7 @@ export class MerchelloDraftOrderPickerModalElement extends UmbModalBaseElement<
         <div class="modal-body">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloAutomate_searchDraftOrders", "Search draft orders")}
               placeholder=${localizeTerm(this, "merchelloAutomate_searchDraftOrdersPlaceholder", "Search by draft number, customer name, or email...")}

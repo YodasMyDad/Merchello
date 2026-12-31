@@ -31,6 +31,12 @@ public class RecordPaymentDisputeParameters
     public Guid? InvoiceId { get; init; }
 
     /// <summary>
+    /// Why the gateway could not say which order this is about. When no payment is found, this is returned as an error
+    /// instead of a warning, so that the gateway sends the webhook again.
+    /// </summary>
+    public string? OrderLookupError { get; init; }
+
+    /// <summary>
     /// True when the dispute is resolved/closed; false when newly opened.
     /// </summary>
     public bool IsResolved { get; init; }
@@ -54,6 +60,12 @@ public class RecordPaymentDisputeParameters
     /// Dispute outcome when resolved (e.g., "won", "lost", "warning_closed").
     /// </summary>
     public string? Outcome { get; init; }
+
+    /// <summary>
+    /// When the dispute got to this state, if the gateway says so. An older state never replaces a newer one, whatever the
+    /// order in which the webhooks arrive.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; init; }
 
     /// <summary>
     /// Unique webhook event ID.

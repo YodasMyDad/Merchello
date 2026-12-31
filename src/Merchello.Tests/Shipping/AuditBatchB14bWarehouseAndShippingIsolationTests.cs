@@ -59,6 +59,8 @@ public class AuditBatchB14bWarehouseAndShippingIsolationTests : IClassFixture<Se
         var warehouseB = builder.CreateWarehouse("Warehouse B", "US");
         builder.AddServiceRegion(warehouseB, "US");
         var product = builder.CreateProduct("Widget");
+        builder.AddWarehouseToProductRoot(product.ProductRoot, warehouseA);
+        builder.AddWarehouseToProductRoot(product.ProductRoot, warehouseB);
         builder.CreateProductWarehouse(product, warehouseA, stock: 2, trackStock: true, reorderPoint: 5);
         builder.CreateProductWarehouse(product, warehouseB, stock: 20, trackStock: true, reorderPoint: 5);
         await builder.SaveChangesAsync();

@@ -2,14 +2,17 @@ using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
@@ -102,12 +105,7 @@ public class OrdersDtoMapper(
             ItemCount = itemCount,
             DeliveryStatus = deliveryStatus,
             DueDate = invoice.DueDate,
-            IsOverdue = !invoice.IsCancelled &&
-                        invoice.DueDate.HasValue &&
-                        invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
-                        paymentDetails.TotalChargedBack <= 0m &&
-                        paymentDetails.BalanceDue > 0,
+            IsOverdue = InvoiceBalanceRule.IsOverdue(invoice, paymentDetails),
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
             SourceName = invoice.Source?.SourceName ?? invoice.Source?.DisplayName,
@@ -173,10 +171,20 @@ public class OrdersDtoMapper(
             .Where(li => li.LineItemType == LineItemType.Discount)
             .ToList();
 
-        var discountTotal = invoice.Discount;
+        // The stored prices can hold tax that was not charged, or mix prices with and without tax
+        var prices = ShownLinePrices.For(invoice, _currencyService);
+        var charges = ShownInvoiceCharges.For(invoice, prices, _currencyService);
+        decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) =>
+            shown == stored
+                ? storedInStoreCurrency
+                : !isMultiCurrency
+                    ? shown
+                    : invoice.PricingExchangeRate is > 0m
+                        ? _currencyService.Round(shown * invoice.PricingExchangeRate.Value, invoice.StoreCurrencyCode)
+                        : null;
 
         // Map discount line items to DTOs for display (including type/value/reason/visibility from ExtendedData)
-        var discounts = discountLineItems.Select(MapDiscountLineItem).ToList();
+        var discounts = discountLineItems.Select(d => MapDiscountLineItem(d, prices)).ToList();
 
         // Map addresses with country name lookup
         var billingAddress = await MapAddressAsync(invoice.BillingAddress, ct);
@@ -189,7 +197,8 @@ public class OrdersDtoMapper(
                 shippingOptionNames,
                 productImages,
                 orderFulfilmentContexts,
-                paymentDetails.Status))
+                paymentDetails.Status,
+                prices))
             .ToList();
 
         var mergedExtendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -224,35 +233,7 @@ public class OrdersDtoMapper(
             }
         }
 
-        var isSettledOrInactive = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
-        var balanceStatus = isSettledOrInactive
-            ? (invoice.IsCancelled
-                ? "Cancelled"
-                : paymentDetails.Status == InvoicePaymentStatus.ChargedBack
-                    ? Constants.StatusLabels.Payment.ChargedBack
-                    : "Refunded")
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            };
-        var balanceStatusCssClass = isSettledOrInactive
-            ? "balanced"
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            };
-        var balanceStatusLabel = isSettledOrInactive
-            ? ""
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            };
+        var (balanceStatus, balanceStatusCssClass, balanceStatusLabel) = InvoiceBalanceRule.Describe(invoice, paymentDetails);
 
         return new OrderDetailDto
         {
@@ -269,18 +250,21 @@ public class OrdersDtoMapper(
             PricingExchangeRate = invoice.PricingExchangeRate,
             PricingExchangeRateSource = invoice.PricingExchangeRateSource,
             PricingExchangeRateTimestampUtc = invoice.PricingExchangeRateTimestampUtc,
-            SubTotal = invoice.SubTotal,
-            DiscountTotal = discountTotal,
+            SubTotal = prices.SubTotal,
+            DiscountTotal = prices.Discount,
             Discounts = discounts,
-            ShippingCost = shippingCost,
-            PaymentFee = invoice.PaymentFee,
+            ShippingCost = charges.Shipping,
+            PaymentFee = invoice.PaymentFee == null && charges.PaymentFee == 0m ? null : charges.PaymentFee,
             Tax = invoice.Tax,
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
             Total = invoice.Total,
-            SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
-            DiscountTotalInStoreCurrency = invoice.DiscountInStoreCurrency,
-            ShippingCostInStoreCurrency = shippingCostInStoreCurrency,
-            PaymentFeeInStoreCurrency = invoice.PaymentFeeInStoreCurrency,
+            SubTotalInStoreCurrency = ToStoreCurrency(prices.SubTotal, invoice.SubTotal, invoice.SubTotalInStoreCurrency),
+            DiscountTotalInStoreCurrency = ToStoreCurrency(prices.Discount, invoice.Discount, invoice.DiscountInStoreCurrency),
+            ShippingCostInStoreCurrency = ToStoreCurrency(charges.Shipping, shippingCost, shippingCostInStoreCurrency),
+            PaymentFeeInStoreCurrency = ToStoreCurrency(charges.PaymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
+            AdjustmentsAfterTaxInStoreCurrency = ToStoreCurrency(charges.AdjustmentsAfterTax, 0m, null),
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
             TotalRefunded = paymentDetails.TotalRefunded,
@@ -298,9 +282,11 @@ public class OrdersDtoMapper(
             PaymentStatus = paymentDetails.Status,
             PaymentStatusDisplay = paymentDetails.StatusDisplay,
             PaymentStatusCssClass = paymentDetails.Status.GetPaymentStatusCssClass(),
+            CanRecordPayment = ManualPaymentRule.IsOffered(invoice, payments, paymentService),
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
             RiskLevel = paymentDetails.RiskLevel,
+            TestModePaymentReferences = TestModePayments.GetReferences(invoice, payments),
             FulfillmentStatus = GetFulfillmentStatus(orders),
             FulfillmentStatusCssClass = GetFulfillmentStatusCssClass(orders),
             IsCancelled = invoice.IsCancelled,
@@ -318,15 +304,10 @@ public class OrdersDtoMapper(
                 Author = n.Author,
                 IsVisibleToCustomer = n.VisibleToCustomer
             }).ToList() ?? [],
-            ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon),
+            ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon),
             CanFulfill = !invoice.IsCancelled && mappedOrders.Any(o => o.CanFulfill),
             DueDate = invoice.DueDate,
-            IsOverdue = !invoice.IsCancelled &&
-                        invoice.DueDate.HasValue &&
-                        invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
-                        paymentDetails.TotalChargedBack <= 0m &&
-                        paymentDetails.BalanceDue > 0,
+            IsOverdue = InvoiceBalanceRule.IsOverdue(invoice, paymentDetails),
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto
             {
@@ -529,7 +510,8 @@ public class OrdersDtoMapper(
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages,
         IReadOnlyDictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> orderFulfilmentContexts,
-        InvoicePaymentStatus invoicePaymentStatus)
+        InvoicePaymentStatus invoicePaymentStatus,
+        ShownLinePrices prices)
     {
         orderFulfilmentContexts.TryGetValue(order.Id, out var fulfilmentContext);
 
@@ -601,11 +583,12 @@ public class OrdersDtoMapper(
         var lineItems = order.LineItems?
             .Where(li => li.LineItemType == LineItemType.Product
                       || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard
                       || li.LineItemType == LineItemType.Addon)
             .ToList() ?? [];
 
         var parentLineItems = lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Where(li => li.LineItemType != LineItemType.Addon)
             .ToList();
 
         var addonLineItems = lineItems
@@ -643,10 +626,10 @@ public class OrdersDtoMapper(
                 var childAddons = linkedAddons
                     .GroupBy(addon => addon.Id)
                     .Select(group => group.First())
-                    .Select(addon => MapLineItem(addon, productImages, parentLineItem.Sku, parentLineItem.Id, true, []))
+                    .Select(addon => MapLineItem(addon, prices, productImages, parentLineItem.Sku, parentLineItem.Id, true, []))
                     .ToList();
 
-                return MapLineItem(parentLineItem, productImages, null, null, false, childAddons);
+                return MapLineItem(parentLineItem, prices, productImages, null, null, false, childAddons);
             })
             .ToList();
 
@@ -659,6 +642,7 @@ public class OrdersDtoMapper(
             .Where(addon => !mappedAddonIds.Contains(addon.Id))
             .Select(addon => MapLineItem(
                 addon,
+                prices,
                 productImages,
                 addon.DependantLineItemSku,
                 addon.GetParentLineItemId(),
@@ -735,12 +719,14 @@ public class OrdersDtoMapper(
             CanFulfill = canFulfillOrder,
             CanReleaseSupplierDirect = canReleaseSupplierDirect,
             CanRetryFulfilment = canRetryFulfilment,
+            FulfilmentNeedsConfirmation = !isLocalPickup && !isOrderClosed && UnclearSubmission.NeedsConfirmation(order),
             FulfilmentProviderStatus = providerStatus,
             FulfilmentStatusUpdatedAt = statusUpdatedAt,
             CustomOrderStatusId = order.CustomOrderStatusId,
             CustomOrderStatusAlias = order.CustomOrderStatus?.Alias,
             CustomOrderStatusName = order.CustomOrderStatus?.Name,
-            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex
+            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex,
+            CanPlaceHold = !invoiceIsCancelled && order.CanBePutOnHold()
         };
     }
 
@@ -834,7 +820,7 @@ public class OrdersDtoMapper(
         return string.IsNullOrWhiteSpace(summary) ? null : summary;
     }
 
-    private static DiscountLineItemDto MapDiscountLineItem(LineItem d)
+    private static DiscountLineItemDto MapDiscountLineItem(LineItem d, ShownLinePrices prices)
     {
         var type = DiscountValueType.FixedAmount;
         if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
@@ -887,7 +873,7 @@ public class OrdersDtoMapper(
         {
             Id = d.Id,
             Name = d.Name,
-            Amount = Math.Abs(d.Amount),
+            Amount = Math.Abs(prices.DiscountAmount(d, d.Amount)),
             Type = type,
             Value = value,
             Reason = reason,
@@ -902,6 +888,7 @@ public class OrdersDtoMapper(
 
     private static LineItemDto MapLineItem(
         LineItem lineItem,
+        ShownLinePrices prices,
         Dictionary<Guid, string?> productImages,
         string? parentLineItemSku,
         Guid? parentLineItemId,
@@ -932,11 +919,11 @@ public class OrdersDtoMapper(
                         ValueName = o.ValueName
                     }).ToList(),
             Quantity = lineItem.Quantity,
-            Amount = lineItem.Amount,
-            OriginalAmount = lineItem.OriginalAmount,
+            Amount = prices.UnitPrice(lineItem),
+            OriginalAmount = lineItem.OriginalAmount is { } originalAmount ? prices.Convert(lineItem, originalAmount) : null,
             ImageUrl = imageUrl,
             // Backend is single source of truth for calculated total
-            CalculatedTotal = lineItem.Amount * lineItem.Quantity,
+            CalculatedTotal = prices.LineTotal(lineItem),
             LineItemType = lineItem.LineItemType.ToString(),
             ChildLineItems = childLineItems,
             ParentLineItemSku = resolvedParentLineItemSku,

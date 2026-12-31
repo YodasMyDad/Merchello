@@ -8,6 +8,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -15,6 +16,7 @@ using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
+using Merchello.Widgets;
 using Merchello.Widgets.Models;
 using Merchello.Widgets.ViewComponents;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +31,26 @@ namespace Merchello.Tests.Storefront;
 
 public class StorefrontWidgetsViewComponentTests
 {
+    [Theory]
+    [InlineData(null, 0, 0)] // Stock is never called low
+    [InlineData(null, 8, 8)]
+    [InlineData(3, 8, 3)]
+    [InlineData(0, 8, 8)]
+    public async Task The_availability_widget_follows_the_threshold_of_the_store(int? onThePage, int ofTheStore, int expected)
+    {
+        var settings = new Mock<IMerchelloStoreSettingsService>();
+        settings.Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings { Merchello = new MerchelloSettings { LowStockThreshold = ofTheStore } });
+        var component = new MerchelloProductAvailabilityViewComponent(storeSettingsService: settings.Object)
+        {
+            ViewComponentContext = CreateContext()
+        };
+
+        var result = await component.InvokeAsync(productId: Guid.NewGuid(), lowStockThreshold: onThePage);
+
+        result.ShouldBeOfType<ViewViewComponentResult>().ViewData.ShouldNotBeNull()["LowStockThreshold"].ShouldBe(expected);
+    }
+
     private static ViewComponentContext CreateContext(string? pathPrefix = null)
     {
         var httpContext = new DefaultHttpContext();
@@ -100,9 +122,10 @@ public class StorefrontWidgetsViewComponentTests
         vm.BasketUrl.ShouldBeNull();
         vm.CheckoutUrl.ShouldBe("/uk/checkout");
         vm.ScriptUrls.ShouldBe([
-            "/App_Plugins/Merchello/js/storefront/mini-cart.js",
-            "/App_Plugins/Merchello/js/storefront/product-search.js"
+            $"/App_Plugins/Merchello/js/storefront/mini-cart.js?v={MerchelloAssets.Version}",
+            $"/App_Plugins/Merchello/js/storefront/product-search.js?v={MerchelloAssets.Version}"
         ]);
+        vm.StylesheetUrl.ShouldBe($"/App_Plugins/Merchello/css/widgets.css?v={MerchelloAssets.Version}");
 
         var explicitBasketResult = await vc.InvokeAsync(basketUrl: "/uk/basket");
         var explicitVm = explicitBasketResult.ShouldBeOfType<ViewViewComponentResult>().ViewData!.Model

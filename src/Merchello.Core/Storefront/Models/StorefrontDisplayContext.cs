@@ -38,6 +38,35 @@ public record StorefrontDisplayContext(
     /// </summary>
     public bool ShippingPricesIncludeTax { get; init; }
 
+    /// <summary>
+    /// Set for a tax exempt order: the country whose tax is inside prices that include tax. That tax comes off,
+    /// whatever the rate at <see cref="TaxCountryCode"/> is.
+    /// </summary>
+    public string? HomeTaxCountryCode { get; init; }
+
+    /// <summary>
+    /// Set when cross-border dynamic VAT is on: the country whose tax is inside prices that include tax. Checkout takes
+    /// that tax out and puts the tax of <see cref="TaxCountryCode"/> in, so prices are shown that way too.
+    /// </summary>
+    public string? CrossBorderHomeTaxCountryCode { get; init; }
+
+    /// <summary>
+    /// The home tax rate inside delivery prices when checkout replaces it. Null when nothing is replaced, or when the
+    /// rate depends on the goods in the basket.
+    /// </summary>
+    public decimal? CrossBorderHomeShippingTaxRate { get; init; }
+
+    /// <summary>
+    /// Whether the active checkout buyer is tax-exempt (e.g. authenticated B2B VAT-exempt account).
+    /// When true and <see cref="ShippingPricesIncludeTax"/> is true, embedded home VAT is stripped from displayed shipping options.
+    /// </summary>
+    public bool IsTaxExempt { get; init; }
+
+    /// <summary>
+    /// The home tax rate embedded in gross shipping prices, used to strip VAT for tax-exempt buyers even on domestic orders.
+    /// </summary>
+    public decimal? HomeShippingTaxRate { get; init; }
+
     public StorefrontDisplayContext(
         string CurrencyCode,
         string CurrencySymbol,

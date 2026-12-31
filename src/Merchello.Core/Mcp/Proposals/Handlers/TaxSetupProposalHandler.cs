@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Dtos;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
@@ -18,11 +20,11 @@ public class TaxSetupProposalHandler(
     ITaxProviderManager taxProviderManager,
     IMerchelloPermissionEvaluator? permissionEvaluator = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
+    private const string ManualProvider = "manual";
+    private const string ShippingTaxableKey = "isShippingTaxable";
+    private const string ShippingTaxGroupKey = "shippingTaxGroupId";
+
+    private const string SaveFailed = "Tax setup operation failed.";
 
     public McpActionKind ActionKind => McpActionKind.TaxSetup;
 
@@ -69,165 +71,255 @@ public class TaxSetupProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        var payload = ParsePayload(arguments, result);
-        if (!result.Success || payload == null)
+        if (!McpProposalArguments<TaxSetupPayload>.TryRead(arguments, out var args, out var error))
         {
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload.TaxGroups.Count == 0 &&
-            payload.ShippingTaxOverrides.Count == 0 &&
-            payload.ManualProviderSettings == null)
+        var payload = args.Value;
+        var groups = payload.TaxGroups ?? [];
+        var overrides = payload.ShippingTaxOverrides ?? [];
+        var manual = payload.ManualProviderSettings;
+        if (groups.Count == 0 && overrides.Count == 0 && manual == null)
         {
-            result.AddErrorMessage("Provide at least one taxGroup, shippingTaxOverride, or manualProviderSettings entry.");
-            return result;
+            return McpProposalResult.Rejected("Provide at least one taxGroup, shippingTaxOverride, or manualProviderSettings entry.");
         }
 
         var existingGroups = await taxService.GetTaxGroups(ct);
-        var existingOverrides = await taxService.GetAllShippingTaxOverridesAsync(ct);
-        var changes = new List<McpProposalChangeItem>();
         var targetIds = new List<string>();
-
-        foreach (var group in payload.TaxGroups)
+        foreach (var group in groups)
         {
-            var existing = group.Id.HasValue
-                ? existingGroups.FirstOrDefault(g => g.Id == group.Id.Value)
-                : existingGroups.FirstOrDefault(g => string.Equals(g.Name, group.Name, StringComparison.OrdinalIgnoreCase));
-
-            if (existing != null)
+            var groupError = NormalizeGroup(group, existingGroups);
+            if (groupError != null)
             {
-                targetIds.Add($"taxGroup:{existing.Id:D}");
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxGroup",
-                    Field = existing.Name ?? group.Name,
-                    Operation = "update",
-                    OldValue = $"{existing.Name} ({existing.TaxPercentage}%)",
-                    NewValue = $"{group.Name} ({group.TaxPercentage}%)"
-                });
-            }
-            else
-            {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxGroup",
-                    Field = group.Name,
-                    Operation = "create",
-                    NewValue = $"{group.Name} ({group.TaxPercentage}%)"
-                });
+                return McpProposalResult.Rejected(groupError);
             }
 
-            foreach (var rate in group.Rates)
+            if (group.Id.HasValue)
             {
-                var regionLabel = string.IsNullOrWhiteSpace(rate.RegionCode)
-                    ? rate.CountryCode
-                    : $"{rate.CountryCode}-{rate.RegionCode}";
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxGroupRate",
-                    Field = $"{group.Name} [{regionLabel}]",
-                    Operation = "upsert",
-                    NewValue = $"{rate.TaxPercentage}%"
-                });
+                targetIds.Add($"taxGroup:{group.Id:D}");
             }
         }
 
-        foreach (var ov in payload.ShippingTaxOverrides)
+        if (groups.Where(g => g.Id.HasValue).GroupBy(g => g.Id).Any(g => g.Count() > 1) ||
+            groups.Where(g => g.Name != null).GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
         {
-            var existingOv = existingOverrides.FirstOrDefault(o =>
-                o.CountryCode.Equals(ov.CountryCode, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(o.RegionCode ?? string.Empty, ov.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-            var regionLabel = string.IsNullOrWhiteSpace(ov.RegionCode)
-                ? ov.CountryCode
-                : $"{ov.CountryCode}-{ov.RegionCode}";
-            var groupLabel = !string.IsNullOrWhiteSpace(ov.ShippingTaxGroupName)
-                ? ov.ShippingTaxGroupName
-                : (ov.ShippingTaxGroupId?.ToString("D") ?? "Never taxed");
-
-            if (existingOv != null)
-            {
-                targetIds.Add($"shippingTaxOverride:{existingOv.Id:D}");
-            }
-
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ShippingTaxOverride",
-                Field = regionLabel,
-                Operation = existingOv != null ? "update" : "create",
-                OldValue = existingOv != null ? (existingOv.ShippingTaxGroupId?.ToString("D") ?? "Never taxed") : null,
-                NewValue = groupLabel
-            });
+            return McpProposalResult.Rejected("taxGroups lists a tax group more than once.");
         }
 
-        if (payload.ManualProviderSettings != null)
+        var existingOverrides = await taxService.GetAllShippingTaxOverridesAsync(ct);
+        for (var i = 0; i < overrides.Count; i++)
         {
-            if (payload.ManualProviderSettings.ActivateManualProvider)
+            var item = overrides[i];
+            if (!TryNormalizeDestination(item.CountryCode, item.RegionCode, out var countryCode, out var regionCode))
             {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxProvider",
-                    Field = "ActiveProvider",
-                    Operation = "update",
-                    NewValue = "manual"
-                });
+                return McpProposalResult.Rejected($"Invalid 2-letter ISO countryCode {McpProposalText.Quote(item.CountryCode)} in shippingTaxOverrides.");
             }
 
-            if (payload.ManualProviderSettings.IsShippingTaxable.HasValue)
+            item.CountryCode = countryCode;
+            item.RegionCode = regionCode;
+            var groupError = ResolveGroup(item, groups, existingGroups);
+            if (groupError != null)
             {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxProvider.Manual",
-                    Field = "isShippingTaxable",
-                    Operation = "update",
-                    NewValue = payload.ManualProviderSettings.IsShippingTaxable.Value.ToString()
-                });
+                return McpProposalResult.Rejected(groupError);
             }
 
-            if (payload.ManualProviderSettings.ShippingTaxGroupId.HasValue ||
-                !string.IsNullOrWhiteSpace(payload.ManualProviderSettings.ShippingTaxGroupName))
+            if (FindOverride(existingOverrides, item) is { } existing)
             {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "TaxProvider.Manual",
-                    Field = "shippingTaxGroupId",
-                    Operation = "update",
-                    NewValue = payload.ManualProviderSettings.ShippingTaxGroupName
-                        ?? payload.ManualProviderSettings.ShippingTaxGroupId?.ToString("D")
-                });
+                targetIds.Add($"shippingTaxOverride:{existing.Id:D}");
             }
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        if (overrides.GroupBy(o => (o.CountryCode, o.RegionCode)).Any(g => g.Count() > 1))
+        {
+            return McpProposalResult.Rejected("shippingTaxOverrides lists a destination more than once.");
+        }
+
+        if (manual != null)
+        {
+            var groupError = ResolveGroup(manual, groups, existingGroups);
+            if (groupError != null)
+            {
+                return McpProposalResult.Rejected(groupError);
+            }
+        }
+
+        var change = args.ToChangePayload("taxGroups", "shippingTaxOverrides");
+        args.CompleteNewRecords(change, "taxGroups");
+        for (var i = 0; i < groups.Count; i++)
+        {
+            // The group may have been found by its name
+            var item = change["taxGroups"]![i]!.AsObject();
+            if (groups[i].Id.HasValue)
+            {
+                if (new[] { "name", "taxPercentage" }.FirstOrDefault(field => McpProposalJson.IsCleared(item, field)) is { } cleared)
+                {
+                    return McpProposalResult.Rejected($"taxGroups[{i}].{cleared} cannot be cleared. Leave it out to keep its value.");
+                }
+
+                item["id"] = groups[i].Id!.Value.ToString("D");
+            }
+        }
+
+        for (var i = 0; i < overrides.Count; i++)
+        {
+            StoreGroupReference(change["shippingTaxOverrides"]![i]!.AsObject(), overrides[i]);
+        }
+
+        if (change["manualProviderSettings"] is JsonObject manualChange)
+        {
+            if (manual!.ActivateManualProvider == false || McpProposalJson.IsCleared(manualChange, "activateManualProvider"))
+            {
+                args.Ignored.Add("'manualProviderSettings.activateManualProvider' can only be true. Activate another provider in the Backoffice.");
+                manualChange.Remove("activateManualProvider");
+            }
+
+            if (McpProposalJson.IsCleared(manualChange, ShippingTaxableKey))
+            {
+                return McpProposalResult.Rejected("manualProviderSettings.isShippingTaxable cannot be cleared. Leave it out to keep its value.");
+            }
+
+            StoreGroupReference(manualChange, manual);
+        }
+
+        var payloadJson = McpProposalJson.Serialize(change);
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
+        var count = groups.Sum(g => 1 + (g.Rates?.Count ?? 0)) + overrides.Count + (manual != null ? 1 : 0);
+        var preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = Math.Max(1, count) };
 
-        var preview = new McpProposalPreview
+        return new CrudResult<McpStagedProposalData>
         {
-            Changes = changes,
-            AffectedCount = Math.Max(1, changes.Count)
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Apply Tax Setup ({count} record{(count == 1 ? "" : "s")})",
+                Summary = $"Configure {groups.Count} tax group(s), {overrides.Count} shipping tax override(s){(manual != null ? ", and manual tax provider settings" : string.Empty)}.",
+                PayloadJson = payloadJson,
+                Preview = preview,
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = RequiresTypedConfirm,
+                ConfirmationPhrase = BuildConfirmationPhrase(preview),
+                RequiredPermissions = manual != null
+                    ? [MerchelloPermissions.Settings.Write, MerchelloPermissions.Providers.Manage]
+                    : RequiredPermissions
+            }
         };
+    }
 
-        var effectivePermissions = payload.ManualProviderSettings != null
-            ? (IReadOnlyList<string>)[MerchelloPermissions.Settings.Write, MerchelloPermissions.Providers.Manage]
-            : RequiredPermissions;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<TaxSetupPayload>(McpProposalJson.Options)!;
+        var existingGroups = await taxService.GetTaxGroups(ct);
+        var labels = new Dictionary<string, string> { [string.Empty] = "TaxSetup" };
+        var notes = new Dictionary<string, string>();
+        var effects = new List<McpProposalChangeItem>();
 
-        result.ResultObject = new McpStagedProposalData
+        var currentGroups = new JsonArray();
+        var groups = change.TaxGroups ?? [];
+        for (var i = 0; i < groups.Count; i++)
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Apply Tax Setup ({changes.Count} change{(changes.Count == 1 ? "" : "s")})",
-            Summary = $"Configure {payload.TaxGroups.Count} tax group(s), {payload.ShippingTaxOverrides.Count} shipping tax override(s), and manual tax provider settings.",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = RequiresTypedConfirm,
-            ConfirmationPhrase = BuildConfirmationPhrase(preview),
-            RequiredPermissions = effectivePermissions
-        };
+            var group = existingGroups.FirstOrDefault(g => g.Id == groups[i].Id);
+            if (groups[i].Id.HasValue && group == null)
+            {
+                return null;
+            }
 
-        return result;
+            var name = group?.Name ?? groups[i].Name;
+            labels[$"taxGroups[{i}]"] = $"TaxGroup: {name}";
+            var existingRates = group == null ? [] : await taxService.GetRatesForTaxGroup(group.Id, ct);
+            var currentRates = new JsonArray();
+            var rates = groups[i].Rates ?? [];
+            for (var j = 0; j < rates.Count; j++)
+            {
+                labels[$"taxGroups[{i}].rates[{j}]"] = $"TaxGroupRate: {name} [{McpProposalText.Destination(rates[j].CountryCode, rates[j].RegionCode)}]";
+                var rate = FindRate(existingRates, rates[j]);
+                currentRates.Add(rate == null
+                    ? null
+                    : McpProposalJson.ToObject(new TaxGroupRateItem
+                    {
+                        CountryCode = rate.CountryCode.ToUpperInvariant(),
+                        RegionCode = rate.RegionCode?.ToUpperInvariant(),
+                        TaxPercentage = rate.TaxPercentage
+                    }));
+            }
+
+            currentGroups.Add(group == null
+                ? null
+                : new JsonObject
+                {
+                    ["id"] = group.Id.ToString("D"),
+                    ["name"] = group.Name,
+                    ["taxPercentage"] = group.TaxPercentage,
+                    ["rates"] = currentRates
+                });
+        }
+
+        var currentOverrides = new JsonArray();
+        var overrides = change.ShippingTaxOverrides ?? [];
+        var existingOverrides = overrides.Count > 0 ? await taxService.GetAllShippingTaxOverridesAsync(ct) : [];
+        for (var i = 0; i < overrides.Count; i++)
+        {
+            labels[$"shippingTaxOverrides[{i}]"] = $"ShippingTaxOverride: {McpProposalText.Destination(overrides[i].CountryCode, overrides[i].RegionCode)}";
+            var existing = FindOverride(existingOverrides, overrides[i]);
+            currentOverrides.Add(existing == null
+                ? null
+                : new JsonObject
+                {
+                    ["countryCode"] = existing.CountryCode.ToUpperInvariant(),
+                    ["regionCode"] = existing.RegionCode?.ToUpperInvariant(),
+                    [ShippingTaxGroupKey] = existing.ShippingTaxGroupId?.ToString("D"),
+                    ["shippingTaxGroupName"] = existingGroups.FirstOrDefault(g => g.Id == existing.ShippingTaxGroupId)?.Name
+                });
+            if (!overrides[i].ShippingTaxGroupId.HasValue && overrides[i].ShippingTaxGroupName == null)
+            {
+                notes[$"shippingTaxOverrides[{i}].countryCode"] = "Shipping to this destination will never be taxed.";
+                notes[$"shippingTaxOverrides[{i}].{ShippingTaxGroupKey}"] = "Shipping to this destination will never be taxed.";
+            }
+        }
+
+        JsonObject? currentManual = null;
+        if (change.ManualProviderSettings != null)
+        {
+            var providers = await taxProviderManager.GetProvidersAsync(ct);
+            var manual = providers.FirstOrDefault(p => IsManual(p.Metadata.Alias));
+            var groupId = manual?.Configuration?.GetValue(ShippingTaxGroupKey);
+            labels["manualProviderSettings"] = $"TaxProvider: {manual?.Metadata.DisplayName ?? ManualProvider}";
+            currentManual = new JsonObject
+            {
+                ["activateManualProvider"] = manual?.IsActive == true,
+                [ShippingTaxableKey] = bool.TryParse(manual?.Configuration?.GetValue(ShippingTaxableKey), out var taxable) && taxable,
+                [ShippingTaxGroupKey] = groupId,
+                ["shippingTaxGroupName"] = Guid.TryParse(groupId, out var id) ? existingGroups.FirstOrDefault(g => g.Id == id)?.Name : null
+            };
+            if (change.ManualProviderSettings.ActivateManualProvider == true)
+            {
+                effects.AddRange(providers
+                    .Where(p => p.IsActive && !IsManual(p.Metadata.Alias))
+                    .Select(p => new McpProposalChangeItem
+                    {
+                        Entity = $"TaxProvider: {p.Metadata.DisplayName}",
+                        Field = "IsActive",
+                        OldValue = "true",
+                        NewValue = "false",
+                        Note = "Only one tax provider can be active."
+                    }));
+            }
+        }
+
+        return new McpProposalState
+        {
+            Current = new JsonObject
+            {
+                ["taxGroups"] = currentGroups,
+                ["shippingTaxOverrides"] = currentOverrides,
+                ["manualProviderSettings"] = currentManual
+            },
+            EntityLabels = labels,
+            Notes = notes,
+            Effects = effects
+        };
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -259,7 +351,7 @@ public class TaxSetupProposalHandler(
             ActiveAlias = active?.Metadata.Alias,
             IsShippingTaxable = active?.Configuration?.GetValue("isShippingTaxable"),
             ShippingTaxGroupId = active?.Configuration?.GetValue("shippingTaxGroupId")
-        }, JsonOptions);
+        });
 
         return McpCryptoHelper.ComputeSha256Hex(canonical);
     }
@@ -269,332 +361,330 @@ public class TaxSetupProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<TaxSetupPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var payload = McpProposalJson.Read<TaxSetupPayload>(change);
+        if (payload.ManualProviderSettings != null &&
+            permissionEvaluator != null &&
+            context.CurrentUser != null &&
+            !permissionEvaluator.HasPermission(context.CurrentUser, MerchelloPermissions.Providers.Manage))
         {
-            result.AddErrorMessage("Invalid tax setup payload.");
-            return result;
+            return McpProposalResult.NotApplied("Modifying tax provider activation or settings requires 'Merchello.Providers.Manage' permission.");
         }
 
-        var currentGroups = await taxService.GetTaxGroups(ct);
-        var groupsByName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        var groupsById = new Dictionary<Guid, Core.Accounting.Models.TaxGroup>();
-        foreach (var g in currentGroups)
-        {
-            groupsById[g.Id] = g;
-            if (!string.IsNullOrWhiteSpace(g.Name))
-            {
-                groupsByName[g.Name] = g.Id;
-            }
-        }
+        var existingGroups = await taxService.GetTaxGroups(ct);
+        var groupsByName = existingGroups
+            .Where(g => !string.IsNullOrWhiteSpace(g.Name))
+            .GroupBy(g => g.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
 
+        var progress = context.Progress;
         var createdGroups = new List<object>();
         var updatedGroups = new List<object>();
         var upsertedRates = 0;
-        var upsertedOverrides = 0;
-
-        foreach (var group in payload.TaxGroups)
+        foreach (var group in payload.TaxGroups ?? [])
         {
-            Guid groupId;
-            if (group.Id.HasValue && groupsById.ContainsKey(group.Id.Value))
+            var existing = existingGroups.FirstOrDefault(g => g.Id == group.Id);
+            if (group.Id.HasValue && existing == null)
             {
-                var upd = await taxService.UpdateTaxGroup(group.Id.Value, group.Name, group.TaxPercentage, ct);
-                if (!upd.Success || upd.ResultObject == null)
-                {
-                    CopyErrors(upd, result);
-                    return result;
-                }
-
-                groupId = upd.ResultObject.Id;
-                if (!string.IsNullOrWhiteSpace(upd.ResultObject.Name))
-                {
-                    groupsByName[upd.ResultObject.Name] = groupId;
-                }
-                updatedGroups.Add(new { id = groupId, name = upd.ResultObject.Name, taxPercentage = upd.ResultObject.TaxPercentage });
+                return McpProposalResult.NotApplied($"Tax group '{group.Id}' was not found.");
             }
-            else if (groupsByName.TryGetValue(group.Name, out var existingByNameId))
-            {
-                var upd = await taxService.UpdateTaxGroup(existingByNameId, group.Name, group.TaxPercentage, ct);
-                if (!upd.Success || upd.ResultObject == null)
-                {
-                    CopyErrors(upd, result);
-                    return result;
-                }
 
-                groupId = upd.ResultObject.Id;
-                updatedGroups.Add(new { id = groupId, name = upd.ResultObject.Name, taxPercentage = upd.ResultObject.TaxPercentage });
+            var savedGroup = existing;
+            void Saved(TaxGroup saved)
+            {
+                savedGroup = saved;
+                groupsByName[saved.Name ?? string.Empty] = saved.Id;
+                (existing == null ? createdGroups : updatedGroups)
+                    .Add(new { id = saved.Id, name = saved.Name, taxPercentage = saved.TaxPercentage });
+            }
+
+            var groupName = group.Name ?? existing?.Name;
+            if (existing == null)
+            {
+                progress.AddStep(
+                    $"tax group {McpProposalText.Quote(groupName)}",
+                    SaveFailed,
+                    () => taxService.CreateTaxGroup(group.Name!, group.TaxPercentage ?? 0m, ct),
+                    Saved);
+            }
+            else if (group.Name == null && group.TaxPercentage == null)
+            {
+                Saved(existing);
             }
             else
             {
-                var create = await taxService.CreateTaxGroup(group.Name, group.TaxPercentage, ct);
-                if (!create.Success || create.ResultObject == null)
-                {
-                    CopyErrors(create, result);
-                    return result;
-                }
-
-                groupId = create.ResultObject.Id;
-                if (!string.IsNullOrWhiteSpace(create.ResultObject.Name))
-                {
-                    groupsByName[create.ResultObject.Name] = groupId;
-                }
-                createdGroups.Add(new { id = groupId, name = create.ResultObject.Name, taxPercentage = create.ResultObject.TaxPercentage });
+                progress.AddStep(
+                    $"tax group {McpProposalText.Quote(groupName)}",
+                    SaveFailed,
+                    () => taxService.UpdateTaxGroup(
+                        existing.Id,
+                        group.Name ?? existing.Name ?? string.Empty,
+                        group.TaxPercentage ?? existing.TaxPercentage,
+                        ct),
+                    Saved);
             }
 
-            if (group.Rates.Count > 0)
+            var rates = group.Rates ?? [];
+            var existingRates = rates.Count > 0 && existing != null ? await taxService.GetRatesForTaxGroup(existing.Id, ct) : [];
+            foreach (var rate in rates)
             {
-                var existingRates = await taxService.GetRatesForTaxGroup(groupId, ct);
-                foreach (var rate in group.Rates)
-                {
-                    var match = existingRates.FirstOrDefault(r =>
-                        r.CountryCode.Equals(rate.CountryCode, StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(r.RegionCode ?? string.Empty, rate.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-
-                    if (match != null)
-                    {
-                        var rUpd = await taxService.UpdateTaxGroupRate(match.Id, rate.TaxPercentage, ct);
-                        if (!rUpd.Success)
-                        {
-                            CopyErrors(rUpd, result);
-                            return result;
-                        }
-                    }
-                    else
-                    {
-                        var rCreate = await taxService.CreateTaxGroupRate(groupId, rate.CountryCode, rate.RegionCode, rate.TaxPercentage, ct);
-                        if (!rCreate.Success)
-                        {
-                            CopyErrors(rCreate, result);
-                            return result;
-                        }
-                    }
-
-                    upsertedRates++;
-                }
+                var match = FindRate(existingRates, rate);
+                progress.AddStep(
+                    $"{McpProposalText.Destination(rate.CountryCode, rate.RegionCode)} rate of tax group {McpProposalText.Quote(groupName)}",
+                    SaveFailed,
+                    () => match != null
+                        ? taxService.UpdateTaxGroupRate(match.Id, rate.TaxPercentage ?? 0m, ct)
+                        : taxService.CreateTaxGroupRate(savedGroup!.Id, rate.CountryCode, rate.RegionCode, rate.TaxPercentage ?? 0m, ct),
+                    _ => upsertedRates++);
             }
         }
 
-        if (payload.ShippingTaxOverrides.Count > 0)
+        var overrides = payload.ShippingTaxOverrides ?? [];
+        var existingOverrides = overrides.Count > 0 ? await taxService.GetAllShippingTaxOverridesAsync(ct) : [];
+        for (var i = 0; i < overrides.Count; i++)
         {
-            var existingOverrides = await taxService.GetAllShippingTaxOverridesAsync(ct);
-            foreach (var ov in payload.ShippingTaxOverrides)
+            var item = overrides[i];
+            var itemChange = change["shippingTaxOverrides"]![i]!.AsObject();
+            var existing = FindOverride(existingOverrides, item);
+            if (existing != null && !itemChange.ContainsKey(ShippingTaxGroupKey) && item.ShippingTaxGroupName == null)
             {
-                Guid? resolvedGroupId = ov.ShippingTaxGroupId;
-                if (!resolvedGroupId.HasValue && !string.IsNullOrWhiteSpace(ov.ShippingTaxGroupName))
-                {
-                    if (!groupsByName.TryGetValue(ov.ShippingTaxGroupName, out var foundId))
-                    {
-                        result.AddErrorMessage($"Tax group '{ov.ShippingTaxGroupName}' for shipping tax override '{ov.CountryCode}' was not found.");
-                        return result;
-                    }
+                continue;
+            }
 
-                    resolvedGroupId = foundId;
-                }
-
-                var existingOv = existingOverrides.FirstOrDefault(o =>
-                    o.CountryCode.Equals(ov.CountryCode, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(o.RegionCode ?? string.Empty, ov.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-
-                if (existingOv != null)
-                {
-                    var uRes = await taxService.UpdateShippingTaxOverrideAsync(
-                        existingOv.Id,
-                        new UpdateShippingTaxOverrideDto { ShippingTaxGroupId = resolvedGroupId },
-                        ct);
-                    if (!uRes.Success)
-                    {
-                        CopyErrors(uRes, result);
-                        return result;
-                    }
-                }
-                else
-                {
-                    var cRes = await taxService.CreateShippingTaxOverrideAsync(
+            Guid? GroupId() => item.ShippingTaxGroupName != null ? groupsByName[item.ShippingTaxGroupName] : item.ShippingTaxGroupId;
+            progress.AddStep(
+                $"shipping tax override for {McpProposalText.Destination(item.CountryCode, item.RegionCode)}",
+                SaveFailed,
+                () => existing != null
+                    ? taxService.UpdateShippingTaxOverrideAsync(
+                        existing.Id,
+                        new UpdateShippingTaxOverrideDto { ShippingTaxGroupId = GroupId() },
+                        ct)
+                    : taxService.CreateShippingTaxOverrideAsync(
                         new CreateShippingTaxOverrideDto
                         {
-                            CountryCode = ov.CountryCode,
-                            RegionCode = ov.RegionCode,
-                            ShippingTaxGroupId = resolvedGroupId
+                            CountryCode = item.CountryCode,
+                            RegionCode = item.RegionCode,
+                            ShippingTaxGroupId = GroupId()
                         },
-                        ct);
-                    if (!cRes.Success)
-                    {
-                        CopyErrors(cRes, result);
-                        return result;
-                    }
-                }
-
-                upsertedOverrides++;
-            }
+                        ct));
         }
 
-        if (payload.ManualProviderSettings != null)
+        if (payload.ManualProviderSettings is { } manual)
         {
-            if (permissionEvaluator != null &&
-                context.CurrentUser != null &&
-                !permissionEvaluator.HasPermission(context.CurrentUser, MerchelloPermissions.Providers.Manage))
-            {
-                result.AddErrorMessage("Modifying tax provider activation or settings requires 'Merchello.Providers.Manage' permission.");
-                return result;
-            }
-
-            if (payload.ManualProviderSettings.ActivateManualProvider)
-            {
-                await taxProviderManager.SetActiveProviderAsync("manual", ct);
-            }
-
-            var activeProvider = await taxProviderManager.GetActiveProviderAsync(ct);
-            var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (activeProvider?.Configuration != null &&
-                string.Equals(activeProvider.Metadata.Alias, "manual", StringComparison.OrdinalIgnoreCase))
-            {
-                foreach (var kvp in activeProvider.Configuration.GetAll())
-                {
-                    settings[kvp.Key] = kvp.Value;
-                }
-            }
-
-            if (payload.ManualProviderSettings.IsShippingTaxable.HasValue)
-            {
-                settings["isShippingTaxable"] = payload.ManualProviderSettings.IsShippingTaxable.Value ? "true" : "false";
-            }
-
-            Guid? manualShippingGroupId = payload.ManualProviderSettings.ShippingTaxGroupId;
-            if (!manualShippingGroupId.HasValue && !string.IsNullOrWhiteSpace(payload.ManualProviderSettings.ShippingTaxGroupName))
-            {
-                if (groupsByName.TryGetValue(payload.ManualProviderSettings.ShippingTaxGroupName, out var foundId))
-                {
-                    manualShippingGroupId = foundId;
-                }
-            }
-
-            if (manualShippingGroupId.HasValue)
-            {
-                settings["shippingTaxGroupId"] = manualShippingGroupId.Value.ToString("D");
-            }
-
-            if (settings.Count > 0)
-            {
-                await taxProviderManager.SaveProviderSettingsAsync("manual", settings, ct);
-            }
+            await AddManualProviderStepsAsync(progress, manual, change["manualProviderSettings"]!.AsObject(), groupsByName, ct);
         }
 
-        result.ResultObject = new
+        return await progress.RunStepsAsync() ?? McpProposalResult.Applied(new
         {
             applied = true,
             createdGroups,
             updatedGroups,
             upsertedRates,
-            upsertedOverrides
-        };
-        return result;
+            upsertedOverrides = overrides.Count
+        });
     }
 
-    private static TaxSetupPayload? ParsePayload(JsonElement arguments, CrudResult<McpStagedProposalData> errors)
+    private async Task AddManualProviderStepsAsync(
+        McpProposalProgress progress,
+        ManualTaxProviderSettingsItem manual,
+        JsonObject change,
+        Dictionary<string, Guid> groupsByName,
+        CancellationToken ct)
     {
-        TaxSetupPayload? payload;
-        try
+        // Read before activating: the settings that are not part of the proposal have to be saved again
+        var provider = (await taxProviderManager.GetProvidersAsync(ct)).FirstOrDefault(p => IsManual(p.Metadata.Alias));
+        var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in provider?.Configuration?.GetAll() ?? new Dictionary<string, string>())
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<TaxSetupPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
+            settings[key] = value;
         }
-        catch (JsonException ex)
+
+        if (manual.ActivateManualProvider == true && provider?.IsActive != true)
         {
-            errors.AddErrorMessage($"Invalid tax setup arguments: {ex.Message}");
+            AddStep("use of the manual tax provider as the active one", () => taxProviderManager.SetActiveProviderAsync(ManualProvider, ct));
+        }
+
+        if (!change.Any(p => p.Key != "activateManualProvider"))
+        {
+            return;
+        }
+
+        AddStep("settings of the manual tax provider", () =>
+        {
+            if (manual.IsShippingTaxable.HasValue)
+            {
+                settings[ShippingTaxableKey] = manual.IsShippingTaxable.Value ? "true" : "false";
+            }
+
+            var groupId = manual.ShippingTaxGroupName != null ? groupsByName[manual.ShippingTaxGroupName] : manual.ShippingTaxGroupId;
+            if (groupId.HasValue)
+            {
+                settings[ShippingTaxGroupKey] = groupId.Value.ToString("D");
+            }
+            else if (McpProposalJson.IsCleared(change, ShippingTaxGroupKey))
+            {
+                settings.Remove(ShippingTaxGroupKey);
+            }
+
+            return taxProviderManager.SaveProviderSettingsAsync(ManualProvider, settings, ct);
+        });
+
+        void AddStep(string name, Func<Task<bool>> save) =>
+            progress.AddStep(name, "The manual tax provider could not be saved.", save);
+    }
+
+    private static string? NormalizeGroup(TaxGroupItem group, IReadOnlyList<TaxGroup> existingGroups)
+    {
+        if (!group.Id.HasValue && group.Name == null)
+        {
+            return "Every tax group must have a non-empty name.";
+        }
+
+        var existing = group.Id.HasValue
+            ? existingGroups.FirstOrDefault(g => g.Id == group.Id.Value)
+            : existingGroups.FirstOrDefault(g => string.Equals(g.Name, group.Name, StringComparison.OrdinalIgnoreCase));
+        if (group.Id.HasValue && existing == null)
+        {
+            return $"Tax group '{group.Id}' was not found.";
+        }
+
+        group.Id = existing?.Id;
+        if (existing == null && group.TaxPercentage == null)
+        {
+            return $"taxPercentage is required for the new tax group {McpProposalText.Quote(group.Name)}.";
+        }
+
+        if (group.TaxPercentage is < 0m or > 100m)
+        {
+            return $"Tax percentage for {McpProposalText.Quote(group.Name ?? existing?.Name)} must be between 0 and 100.";
+        }
+
+        foreach (var rate in group.Rates ?? [])
+        {
+            if (!TryNormalizeDestination(rate.CountryCode, rate.RegionCode, out var countryCode, out var regionCode))
+            {
+                return $"Invalid 2-letter ISO countryCode {McpProposalText.Quote(rate.CountryCode)} in tax group {McpProposalText.Quote(group.Name ?? existing?.Name)}.";
+            }
+
+            rate.CountryCode = countryCode;
+            rate.RegionCode = regionCode;
+            if (rate.TaxPercentage is null or < 0m or > 100m)
+            {
+                return $"Regional tax percentage for {McpProposalText.Quote(rate.CountryCode)} must be between 0 and 100.";
+            }
+        }
+
+        return (group.Rates ?? []).GroupBy(r => (r.CountryCode, r.RegionCode)).Any(g => g.Count() > 1)
+            ? $"Tax group {McpProposalText.Quote(group.Name ?? existing?.Name)} lists a destination more than once."
+            : null;
+    }
+
+    /// <summary>
+    /// Turns the name of an existing tax group into its id. Only a group this proposal creates keeps its name.
+    /// </summary>
+    private static string? ResolveGroup(
+        IShippingTaxGroupReference reference,
+        IReadOnlyList<TaxGroupItem> groups,
+        IReadOnlyList<TaxGroup> existingGroups)
+    {
+        if (reference.ShippingTaxGroupId.HasValue)
+        {
+            reference.ShippingTaxGroupName = null;
+            return existingGroups.Any(g => g.Id == reference.ShippingTaxGroupId.Value)
+                ? null
+                : $"Tax group '{reference.ShippingTaxGroupId}' was not found.";
+        }
+
+        if (reference.ShippingTaxGroupName == null)
+        {
             return null;
         }
 
-        if (payload == null)
+        if (groups.Any(g => !g.Id.HasValue && string.Equals(g.Name, reference.ShippingTaxGroupName, StringComparison.OrdinalIgnoreCase)))
         {
-            errors.AddErrorMessage("Tax setup arguments are required.");
             return null;
         }
 
-        foreach (var g in payload.TaxGroups)
+        var existing = existingGroups.FirstOrDefault(g =>
+            string.Equals(g.Name, reference.ShippingTaxGroupName, StringComparison.OrdinalIgnoreCase));
+        if (existing == null)
         {
-            if (string.IsNullOrWhiteSpace(g.Name))
-            {
-                errors.AddErrorMessage("Every tax group must have a non-empty name.");
-                break;
-            }
-
-            g.Name = g.Name.Trim();
-            if (g.TaxPercentage < 0m || g.TaxPercentage > 100m)
-            {
-                errors.AddErrorMessage($"Tax percentage for '{g.Name}' must be between 0 and 100.");
-                break;
-            }
-
-            foreach (var r in g.Rates)
-            {
-                r.CountryCode = (r.CountryCode ?? string.Empty).Trim().ToUpperInvariant();
-                r.RegionCode = string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim().ToUpperInvariant();
-                if (r.CountryCode.Length != 2 || !r.CountryCode.All(char.IsAsciiLetter))
-                {
-                    errors.AddErrorMessage($"Invalid 2-letter ISO countryCode '{r.CountryCode}' in tax group '{g.Name}'.");
-                    break;
-                }
-
-                if (r.TaxPercentage < 0m || r.TaxPercentage > 100m)
-                {
-                    errors.AddErrorMessage($"Regional tax percentage for '{r.CountryCode}' must be between 0 and 100.");
-                    break;
-                }
-            }
+            return $"Tax group {McpProposalText.Quote(reference.ShippingTaxGroupName)} was not found.";
         }
 
-        foreach (var ov in payload.ShippingTaxOverrides)
-        {
-            ov.CountryCode = (ov.CountryCode ?? string.Empty).Trim().ToUpperInvariant();
-            ov.RegionCode = string.IsNullOrWhiteSpace(ov.RegionCode) ? null : ov.RegionCode.Trim().ToUpperInvariant();
-            if (ov.CountryCode.Length != 2 || !ov.CountryCode.All(char.IsAsciiLetter))
-            {
-                errors.AddErrorMessage($"Invalid 2-letter ISO countryCode '{ov.CountryCode}' in shippingTaxOverrides.");
-                break;
-            }
-        }
-
-        return payload;
+        reference.ShippingTaxGroupId = existing.Id;
+        reference.ShippingTaxGroupName = null;
+        return null;
     }
 
-    private static void CopyErrors<T>(CrudResult<T> source, CrudResult<object> target)
+    /// <summary>
+    /// Stores one reference to the tax group: its id, the name of a group this proposal creates, or null for
+    /// "no tax group" when that was asked for.
+    /// </summary>
+    private static void StoreGroupReference(JsonObject change, IShippingTaxGroupReference reference)
     {
-        foreach (var msg in source.Messages)
+        var wasSent = change.ContainsKey(ShippingTaxGroupKey) || change.ContainsKey("shippingTaxGroupName");
+        change.Remove(ShippingTaxGroupKey);
+        change.Remove("shippingTaxGroupName");
+        if (reference.ShippingTaxGroupName != null)
         {
-            target.Messages.Add(msg);
+            change["shippingTaxGroupName"] = reference.ShippingTaxGroupName;
         }
-
-        if (target.Success)
+        else if (wasSent)
         {
-            target.AddErrorMessage("Tax setup operation failed.");
+            change[ShippingTaxGroupKey] = reference.ShippingTaxGroupId?.ToString("D");
         }
     }
+
+    private static bool TryNormalizeDestination(string? country, string? region, out string countryCode, out string? regionCode)
+    {
+        countryCode = (country ?? string.Empty).Trim().ToUpperInvariant();
+        regionCode = string.IsNullOrWhiteSpace(region) ? null : region.Trim().ToUpperInvariant();
+        return countryCode.Length == 2 && countryCode.All(char.IsAsciiLetter);
+    }
+
+    private static TaxGroupRate? FindRate(IEnumerable<TaxGroupRate> rates, TaxGroupRateItem item) =>
+        rates.FirstOrDefault(r => IsSameDestination(r.CountryCode, r.RegionCode, item.CountryCode, item.RegionCode));
+
+    private static ShippingTaxOverride? FindOverride(IEnumerable<ShippingTaxOverride> overrides, ShippingTaxOverrideItem item) =>
+        overrides.FirstOrDefault(o => IsSameDestination(o.CountryCode, o.RegionCode, item.CountryCode, item.RegionCode));
+
+    private static bool IsSameDestination(string country, string? region, string otherCountry, string? otherRegion) =>
+        string.Equals(country, otherCountry, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(region ?? string.Empty, otherRegion ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsManual(string alias) => string.Equals(alias, ManualProvider, StringComparison.OrdinalIgnoreCase);
 
     private sealed class TaxSetupPayload
     {
-        public List<TaxGroupItem> TaxGroups { get; set; } = [];
-        public List<ShippingTaxOverrideItem> ShippingTaxOverrides { get; set; } = [];
+        public List<TaxGroupItem>? TaxGroups { get; set; }
+        public List<ShippingTaxOverrideItem>? ShippingTaxOverrides { get; set; }
         public ManualTaxProviderSettingsItem? ManualProviderSettings { get; set; }
     }
 
     private sealed class TaxGroupItem
     {
         public Guid? Id { get; set; }
-        public string Name { get; set; } = string.Empty;
-        public decimal TaxPercentage { get; set; }
-        public List<TaxGroupRateItem> Rates { get; set; } = [];
+        public string? Name { get; set; }
+        public decimal? TaxPercentage { get; set; }
+        public List<TaxGroupRateItem>? Rates { get; set; }
     }
 
     private sealed class TaxGroupRateItem
     {
         public string CountryCode { get; set; } = string.Empty;
         public string? RegionCode { get; set; }
-        public decimal TaxPercentage { get; set; }
+        public decimal? TaxPercentage { get; set; }
     }
 
-    private sealed class ShippingTaxOverrideItem
+    private interface IShippingTaxGroupReference
+    {
+        Guid? ShippingTaxGroupId { get; set; }
+        string? ShippingTaxGroupName { get; set; }
+    }
+
+    private sealed class ShippingTaxOverrideItem : IShippingTaxGroupReference
     {
         public string CountryCode { get; set; } = string.Empty;
         public string? RegionCode { get; set; }
@@ -602,9 +692,9 @@ public class TaxSetupProposalHandler(
         public string? ShippingTaxGroupName { get; set; }
     }
 
-    private sealed class ManualTaxProviderSettingsItem
+    private sealed class ManualTaxProviderSettingsItem : IShippingTaxGroupReference
     {
-        public bool ActivateManualProvider { get; set; }
+        public bool? ActivateManualProvider { get; set; }
         public bool? IsShippingTaxable { get; set; }
         public Guid? ShippingTaxGroupId { get; set; }
         public string? ShippingTaxGroupName { get; set; }

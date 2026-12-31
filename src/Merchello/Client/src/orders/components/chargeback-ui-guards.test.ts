@@ -250,4 +250,96 @@ describe("Phase 1 Chargeback & Dispute UI Guards (P1-01, P2-02, P2-06)", () => {
     expect(text).not.toContain("Record Payment");
     expect(text).not.toContain("Balance Due");
   });
+
+  it.each([
+    ["lost", false, true],
+    ["won", false, true], // A later dispute was won. The first one still has its chargeback.
+    ["resolved_unknown", false, false],
+    ["open", true, false],
+  ])("payment panel offers to win a lost dispute while its chargeback counts (%s)", async (disputeStatus, isDisputed, isOffered) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({
+      data: [{
+        id: "pay-1", paymentType: PaymentType.Payment, isPaymentSuccessful: true, amount: 100, chargedBackAmount: 40, refundableAmount: 0,
+        currencyCode: "USD", dateCreated: "2026-01-01T12:00:00Z", isDisputed, disputeStatus, refunds: [],
+      }],
+    });
+    apiMocks.getPaymentStatus.mockResolvedValue({ data: { status: InvoicePaymentStatus.Paid, statusDisplay: "Paid", currencyCode: "USD" } });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-two-disputes";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    expect(panel.shadowRoot?.querySelector('uui-button[label="Mark Dispute Won"]') !== null).toBe(isOffered);
+  });
+
+  it.each([true, false])("payment panel offers Record Payment only when the server allows it (%s)", async (canRecordPayment) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({ data: [] });
+    apiMocks.getPaymentStatus.mockResolvedValue({
+      data: {
+        // Unmatched money was given back: the order reads "Refunded" but can still be paid
+        status: InvoicePaymentStatus.Refunded,
+        statusDisplay: "Refunded",
+        statusCssClass: "refunded",
+        invoiceTotal: 100,
+        totalPaid: 40,
+        totalRefunded: 40,
+        netPayment: 0,
+        balanceDue: 100,
+        creditDue: 0,
+        balanceStatus: "Refunded",
+        balanceStatusCssClass: "balanced",
+        balanceStatusLabel: "",
+        currencyCode: "USD",
+        currencySymbol: "$",
+        isCancelled: false,
+        canRecordPayment,
+      },
+    });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-unmatched-returned";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    const button = panel.shadowRoot?.querySelector('uui-button[label="Record Payment"]');
+    expect(button !== null).toBe(canRecordPayment);
+  });
+
+  it.each([
+    ["underpaid", "Balance Due", "$30.00"],
+    ["balanced", "", "$0.00"],
+  ])("payment panel shows a balance only when the order is underpaid (%s)", async (cssClass, label, shown) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({ data: [] });
+    apiMocks.getPaymentStatus.mockResolvedValue({
+      data: {
+        status: InvoicePaymentStatus.PartiallyRefunded,
+        statusDisplay: "Partially Refunded",
+        statusCssClass: "partial",
+        invoiceTotal: 80,
+        totalPaid: 80,
+        totalRefunded: 30,
+        netPayment: 50,
+        balanceDue: 30,
+        creditDue: 0,
+        balanceStatusCssClass: cssClass,
+        balanceStatusLabel: label,
+        currencyCode: "USD",
+        currencySymbol: "$",
+        isCancelled: false,
+        canRecordPayment: true,
+      },
+    });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-part-refund";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    const row = panel.shadowRoot?.querySelector(".status-row.total:last-child")?.textContent?.replace(/\s+/g, " ").trim();
+    expect(row).toBe(`Balance Due ${shown}`);
+  });
 });

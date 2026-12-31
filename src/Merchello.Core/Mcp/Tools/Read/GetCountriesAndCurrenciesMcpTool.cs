@@ -24,6 +24,11 @@ public class GetCountriesAndCurrenciesMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var countryCode = McpToolJsonHelper.GetOptionalString(arguments, "countryCode")?.ToUpperInvariant();
         var search = McpToolJsonHelper.GetOptionalString(arguments, "search");
 

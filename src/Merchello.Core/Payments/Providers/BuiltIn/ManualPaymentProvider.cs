@@ -194,22 +194,10 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
         ProcessPaymentRequest request,
         CancellationToken cancellationToken)
     {
-        var formData = request.FormData ?? [];
-        var poNumber = formData.GetValueOrDefault(Constants.FormFields.PurchaseOrderNumber, "").Trim();
-
-        // Validate PO number is not empty and within DB max length (100)
-        if (string.IsNullOrWhiteSpace(poNumber))
+        var (poNumber, numberError) = PurchaseOrderNumber.Read(request.FormData);
+        if (numberError != null)
         {
-            return new PaymentResult
-            {
-                Success = false,
-                ErrorMessage = "Purchase order number is required."
-            };
-        }
-
-        if (poNumber.Length > 100)
-        {
-            return PaymentResult.Failed("Purchase order number must be 100 characters or fewer.");
+            return PaymentResult.Failed(numberError);
         }
 
         // Save PO number to invoice
@@ -289,13 +277,13 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
     {
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return Task.FromResult(RefundResult.Failure("Transaction ID is required for refund."));
+            return Task.FromResult(RefundResult.Refused("Transaction ID is required for refund."));
         }
 
         var refundAmount = request.Amount ?? request.OriginalAmount;
         if (refundAmount is not > 0m)
         {
-            return Task.FromResult(RefundResult.Failure("Refund amount must be greater than zero."));
+            return Task.FromResult(RefundResult.Refused("Refund amount must be greater than zero."));
         }
 
         var refundTransactionId = $"manual_refund_{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid():N}";

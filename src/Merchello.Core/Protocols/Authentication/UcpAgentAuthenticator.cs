@@ -17,7 +17,7 @@ public class UcpAgentAuthenticator(
     IUcpHttpMessageSigner httpMessageSigner,
     ILogger<UcpAgentAuthenticator> logger) : IAgentAuthenticator
 {
-    private const int MaxRequestBodyBytes = 2 * 1024 * 1024; // 2 MB defensive cap
+    private const int MaxRequestBodyBytes = 256 * 1024;
 
     private static readonly PathString[] TransactionalPathPrefixes =
     [

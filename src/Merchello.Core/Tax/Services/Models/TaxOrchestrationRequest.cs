@@ -25,6 +25,12 @@ public class TaxOrchestrationRequest
 
     public required List<TaxableLineItem> LineItems { get; init; }
 
+    /// <summary>
+    /// Builds <see cref="LineItems"/> again from the rates a provider returned. Set only when some prices include tax
+    /// and others do not: an order discount is then shared out by what lines cost with tax, so it depends on the rates.
+    /// </summary>
+    internal Func<IReadOnlyCollection<LineTaxResult>, List<TaxableLineItem>>? RebuildLineItems { get; init; }
+
     public decimal ShippingAmount { get; init; }
 
     public Guid? CustomerId { get; init; }

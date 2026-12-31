@@ -6,6 +6,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { TaxRateModalData, TaxRateModalValue } from "@tax/modals/tax-rate-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -25,6 +26,8 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
+  @state() private _regionsLoadError: string | null = null;
   @state() private _isLoadingRegions = false;
   @state() private _countryCode = "";
   @state() private _regionCode = "";
@@ -61,7 +64,8 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
     this._isLoadingCountries = true;
 
     // Use locality countries for tax rates
-    const { data } = await MerchelloApi.getLocalityCountries();
+    const { data, error } = await MerchelloApi.getLocalityCountries();
+    this._countriesLoadError = error?.message ?? null;
     if (data) {
       this._countries = data.map((c) => ({ code: c.code, name: c.name }));
     }
@@ -72,8 +76,10 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
   private async _loadRegions(countryCode: string): Promise<void> {
     this._isLoadingRegions = true;
     this._regions = [];
+    this._regionsLoadError = null;
 
-    const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+    const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+    this._regionsLoadError = error?.message ?? null;
     if (data) {
       this._regions = data.map((r) => ({ regionCode: r.regionCode, name: r.name }));
     }
@@ -86,6 +92,7 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
     this._countryCode = value;
     this._regionCode = "";
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (value) {
       this._loadRegions(value);
@@ -134,7 +141,20 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
     return options;
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError ?? this._regionsLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+      this._regionsLoadError !== null ? this._loadRegions(this._countryCode) : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -245,6 +265,10 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${headline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <!-- Info section -->
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
@@ -347,7 +371,7 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
                 id="taxPercentage"
                 label=${localizeTerm(this, "merchelloTax_taxRateAria", "Tax rate")}
                 type="number"
-                step="0.01"
+                step="0.0001"
                 min="0"
                 max="100"
                 .value=${this._taxPercentage.toString()}
@@ -378,7 +402,7 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
             look="primary"
             color="positive"
             label=${submitLabel}
-            ?disabled=${this._isSaving || !this._countryCode}
+            ?disabled=${this._isSaving || this._loadError !== null || !this._countryCode}
             @click=${this._save}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}

@@ -42,7 +42,7 @@ else
         <div class="bg-surface border border-gray-200 rounded-lg p-6 shadow-xl mb-8">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div class="flex items-center gap-4">
-                    <div class="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full">
+                    <div class="inline-flex flex-shrink-0 items-center justify-center w-16 h-16 bg-green-100 rounded-full">
                         <svg class="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                         </svg>
@@ -50,7 +50,7 @@ else
                     <div>
                         <p class="text-sm text-gray-600">@T("checkout.paymentSuccessful", "Payment successful")</p>
                         <h1 class="font-heading text-2xl lg:text-3xl font-semibold text-gray-900">@T("checkout.postPurchaseTitle", "Before your confirmation")</h1>
-                        <p class="text-gray-600 mt-2">@T("checkout.postPurchaseSubtitle", "Add a last item with one click. Your saved payment method will be charged.")</p>
+                        <p class="text-gray-600 mt-2" data-post-purchase-subtitle>@T("checkout.postPurchaseSubtitle", "Add a last item with one click. Your saved payment method will be charged.")</p>
                     </div>
                 </div>
                 <div class="flex flex-col gap-2">

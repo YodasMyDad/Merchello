@@ -21,6 +21,11 @@ public class ListMarketsMcpTool(IMarketService marketService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var includeInactive = McpToolJsonHelper.GetOptionalBool(arguments, "includeInactive") ?? true;
         var markets = await marketService.GetMarketsAsync(includeInactive, ct);
 

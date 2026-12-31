@@ -68,6 +68,8 @@ Running `npm run build` inside `src/Merchello/Client` runs in order:
 - `/App_Plugins/Merchello/css/widgets.css` *(copied from `Client/public/css/widgets.css` by `build:backoffice`)*
 - `/App_Plugins/Merchello/img/merchello.png`
 
+The pages add `?v=<package version>` to these URLs, so a browser loads the new file after an upgrade and nobody has to clear a cache.
+
 ## Checkout Entry Point & Payment Adapters
 
 `_Layout.cshtml` loads `checkout-app.js` (ES module), `checkout.css`, and `analytics.js`. `SinglePage.cshtml` embeds canonical initial state in a JSON `<script>` tag and mounts `<merchello-checkout>`:

@@ -23,6 +23,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Extensions;
@@ -780,6 +781,7 @@ public class OrderOpsService(
 
             var capturedCount = 0;
             string? firstError = null;
+            List<string> remarks = [];
             foreach (var payment in authorizedPayments)
             {
                 var captureResult = await paymentService.CapturePaymentAsync(new CapturePaymentParameters
@@ -788,26 +790,36 @@ public class OrderOpsService(
                     IdempotencyKey = $"bulk-capture-{payment.Id:N}"
                 }, ct);
 
-                if (captureResult.Success)
+                var error = captureResult.Success
+                    ? null
+                    : captureResult.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message ?? "Failed to capture payment.";
+                if (error == null)
                 {
                     capturedCount++;
+                    remarks.AddRange(captureResult.Messages.Select(m => m.Message).OfType<string>());
+                }
+                else if (error == PaymentAttemptLedger.NothingToCapture)
+                {
+                    remarks.Add(error);
                 }
                 else
                 {
-                    firstError ??= captureResult.Messages
-                        .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                        ?? "Failed to capture payment.";
+                    firstError ??= error;
                 }
             }
 
-            if (capturedCount > 0 && firstError == null)
+            if (firstError == null)
             {
-                response.SucceededCount++;
+                var isSkipped = capturedCount == 0;
+                response.SucceededCount += isSkipped ? 0 : 1;
+                response.SkippedCount += isSkipped ? 1 : 0;
                 response.Items.Add(new BulkOrderActionItemResultDto
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
-                    Succeeded = true
+                    Succeeded = true,
+                    Skipped = isSkipped,
+                    Message = remarks.Count == 0 ? null : string.Join(" ", remarks.Distinct())
                 });
             }
             else
@@ -818,7 +830,7 @@ public class OrderOpsService(
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     Succeeded = false,
-                    Message = firstError ?? "Failed to capture payment."
+                    Message = firstError
                 });
             }
         }
@@ -893,6 +905,7 @@ public class OrderOpsService(
                 : null;
 
             var updatedOrders = 0;
+            var stayedOnHold = false;
             string? firstError = null;
 
             foreach (var order in eligibleOrders)
@@ -907,6 +920,8 @@ public class OrderOpsService(
                 if (assignResult.Success)
                 {
                     updatedOrders++;
+                    stayedOnHold |= parameters.SyncMappedOrderStatus &&
+                                    assignResult.ResultObject?.IsHeldDespiteCustomStatus() == true;
                 }
                 else
                 {
@@ -919,11 +934,13 @@ public class OrderOpsService(
             if (updatedOrders > 0 && firstError == null)
             {
                 response.SucceededCount++;
+                response.StayedOnHoldCount += stayedOnHold ? 1 : 0;
                 response.Items.Add(new BulkOrderActionItemResultDto
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
-                    Succeeded = true
+                    Succeeded = true,
+                    StayedOnHold = stayedOnHold
                 });
             }
             else
@@ -934,6 +951,7 @@ public class OrderOpsService(
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     Succeeded = false,
+                    StayedOnHold = stayedOnHold,
                     Message = firstError ?? "Failed to assign custom status."
                 });
             }
@@ -1391,7 +1409,7 @@ public class OrderOpsService(
                     .AsNoTracking()
                     .Where(d => deliveryIds.Contains(d.Id))
                     .OrderByDescending(d => d.DateCreated)
-                    .ToListAsync(ct));
+                    .ToListAsync(CancellationToken.None));
             readScope.Complete();
         }
 
@@ -1405,7 +1423,7 @@ public class OrderOpsService(
             $"Resent {emailLabel} email to {recipientSummary}",
             parameters.AuthorId,
             parameters.AuthorName,
-            ct);
+            CancellationToken.None);
 
         result.ResultObject = new ResendOrderEmailResultDto
         {
@@ -1472,11 +1490,10 @@ public class OrderOpsService(
         var hadAnyLocalPickupOrder = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
         var nonPickupOrders = orders.Where(o => o.FulfillmentType != ShipmentType.LocalPickup).ToList();
 
+        var storeSettings = storeSettingsService != null ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello : null;
         var storeCurrencyCode = !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
             ? invoice.StoreCurrencyCode.Trim()
-            : (storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
-                : invoice.CurrencyCode);
+            : storeSettings?.StoreCurrencyCode ?? invoice.CurrencyCode;
         var invoiceCurrencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
             ? invoice.CurrencyCode.Trim()
             : storeCurrencyCode;
@@ -1535,6 +1552,14 @@ public class OrderOpsService(
             }
         }
 
+        var isTaxExempt = invoice.ExtendedData != null &&
+            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
+            taxExemptVal.UnwrapJsonElement() is bool b && b;
+
+        var wasTaxedByProvider = invoice.ExtendedData != null &&
+            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxProviderAlias, out var taxProvider) &&
+            !string.Equals(taxProvider.UnwrapJsonElement()?.ToString(), "manual", StringComparison.OrdinalIgnoreCase);
+
         foreach (var order in orders)
         {
             foreach (var li in order.LineItems ?? [])
@@ -1551,6 +1576,7 @@ public class OrderOpsService(
                 }
 
                 var unitPrice = Math.Max(0m, li.Amount);
+                bool? pricesIncludeTax = li.GetPricesIncludeTax(invoice.PricesIncludeTax);
                 if (li.IsZeroUpfrontTrialLine() && unitPrice <= 0m)
                 {
                     hadZeroTrialLines = true;
@@ -1565,13 +1591,18 @@ public class OrderOpsService(
                     }
                     else if (li.ProductId.HasValue && liveFallbackPricesByProductId.TryGetValue(li.ProductId.Value, out var livePrice))
                     {
+                        // A price from the catalogue means what the store's prices mean now
                         unitPrice = ConvertStoreFallbackToPresentment(livePrice);
+                        pricesIncludeTax = null;
                     }
                 }
 
                 // DraftOrderLineItem has no parent-addon link; preserve add-ons as Custom lines with ProductId = null
                 // so they survive draft checkout without being stripped or double-reserving parent stock.
+                // The tax is worked out for the new draft order. Only a line without a tax group keeps the rate it was sold at,
+                // when no tax provider worked that out.
                 var isAddon = li.LineItemType == LineItemType.Addon;
+                var keepsTaxRate = li.TaxGroupId is null && (isTaxExempt || !wasTaxedByProvider);
                 lineItemDtos.Add(new CreateDraftOrderLineItemDto
                 {
                     ProductId = isAddon ? null : li.ProductId,
@@ -1580,11 +1611,11 @@ public class OrderOpsService(
                     Name = string.IsNullOrWhiteSpace(li.Name) ? (li.Sku ?? "Item") : li.Name,
                     Quantity = li.Quantity,
                     UnitPrice = unitPrice,
+                    PricesIncludeTax = pricesIncludeTax,
                     Cost = Math.Max(0m, li.Cost),
                     IsTaxable = li.IsTaxable,
                     TaxGroupId = li.TaxGroupId,
-                    TaxRate = li.TaxRate,
-                    IsManualTaxRateOverride = true,
+                    TaxRate = keepsTaxRate ? li.TaxRate : null,
                     LineItemType = isAddon ? LineItemType.Custom : li.LineItemType
                 });
             }
@@ -1601,10 +1632,6 @@ public class OrderOpsService(
         // For mixed pickup + delivery orders, preserve the buyer's real delivery shipping address.
         var shippingDto = allLocalPickupOrders ? billingDto : MapAddressToDto(invoice.ShippingAddress);
         var shippingSameAsBilling = allLocalPickupOrders || AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
-
-        var isTaxExempt = invoice.ExtendedData != null &&
-            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
-            taxExemptVal.UnwrapJsonElement() is bool b && b;
 
         // Resolve raw pre-VAT-adjusted shipping only across non-pickup delivery orders so gross tax-exempt / cross-border orders never double-strip VAT
         // and mixed pickup + delivery orders retain delivery shipping charges.
@@ -1644,6 +1671,8 @@ public class OrderOpsService(
             SelectedShippingOptionId = !allLocalPickupOrders && singleDeliveryOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
             ShippingName = allLocalPickupOrders ? null : singleDeliveryOrder?.ShippingServiceName,
             ShippingAmount = Math.Max(0m, totalShipping),
+            ShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(
+                invoice.ExtendedData, storeSettings?.ShippingPricesIncludeTax ?? false),
             DiscountAmount = 0m,
             DiscountDescription = null,
             ReserveInventory = false,
@@ -1681,6 +1710,19 @@ public class OrderOpsService(
                 $"Original discounts on {invoice.InvoiceNumber} were not copied automatically. Re-apply any still-valid discounts on the new draft order.");
         }
 
+        var personalisedNames = orders
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.Quantity > 0 && li.GetCustomProperties().Values.Any(v => !string.IsNullOrWhiteSpace(v)))
+            .Select(li => string.IsNullOrWhiteSpace(li.Name) ? (li.Sku ?? "Item") : li.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (personalisedNames.Count > 0 || orders.Any(o => CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(o.CustomPropertiesJson).Count > 0))
+        {
+            result.AddWarningMessage(personalisedNames.Count > 0
+                ? $"Personalisation and uploaded files on {invoice.InvoiceNumber} were not copied: {string.Join(", ", personalisedNames)}. Look up the details on the original order and add them to the draft notes."
+                : $"Custom details on {invoice.InvoiceNumber} were not copied. Look them up on the original order and add them to the draft notes.");
+        }
+
         if (hadSubscriptionLines)
         {
             result.AddWarningMessage(hadZeroTrialLines
@@ -1699,6 +1741,7 @@ public class OrderOpsService(
                 $"{invoice.InvoiceNumber} included Click & Collect local pickup items alongside delivery items. Only delivery shipping charges were carried over — review fulfillment and shipping before sending.");
         }
 
+        result.Messages.AddRange(createResult.Messages);
         result.ResultObject = createResult.ResultObject;
         return result;
     }
@@ -1755,6 +1798,8 @@ public class OrderOpsService(
 
         foreach (var config in configs)
         {
+            // Once one e-mail is queued, the others follow even if staff close the page
+            var sendToken = queued.Count == 0 ? ct : CancellationToken.None;
             var delivery = await emailService.QueueDeliveryAsync(
                 config,
                 notification,
@@ -1762,14 +1807,14 @@ public class OrderOpsService(
                 entityType,
                 toOverride: recipientOverride,
                 suppressReviewAfs: true,
-                ct);
+                sendToken);
             queued.Add(delivery);
 
             if (delivery.Status == OutboundDeliveryStatus.Pending)
             {
                 try
                 {
-                    if (await emailService.TryDeliverInlineAsync(delivery.Id, ct))
+                    if (await emailService.TryDeliverInlineAsync(delivery.Id, CancellationToken.None))
                     {
                         delivered++;
                     }

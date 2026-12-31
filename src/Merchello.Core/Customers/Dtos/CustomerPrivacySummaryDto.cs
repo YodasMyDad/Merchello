@@ -24,6 +24,12 @@ public class CustomerPrivacySummaryDto
 
     public List<string> OpenOrderInvoiceNumbers { get; set; } = [];
 
+    /// <summary>
+    /// Invoices with a payment, capture or refund that the payment provider gave no clear answer about. They need the same
+    /// override as open orders.
+    /// </summary>
+    public List<string> UnansweredPaymentInvoiceNumbers { get; set; } = [];
+
     public int AddressCount { get; set; }
 
     public int SavedPaymentMethodCount { get; set; }

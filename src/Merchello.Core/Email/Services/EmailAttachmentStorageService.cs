@@ -31,7 +31,13 @@ public class EmailAttachmentStorageService(
         ValidatePathSecurity(deliveryFolder, _baseStoragePath);
         Directory.CreateDirectory(deliveryFolder);
 
+        // Two attachments of one email can have the same name; the stored file must not replace the other one.
         var sanitizedFileName = SanitizeFileName(result.FileName);
+        for (var copy = 2; File.Exists(Path.Combine(deliveryFolder, sanitizedFileName)); copy++)
+        {
+            sanitizedFileName = $"{copy}-{SanitizeFileName(result.FileName)}";
+        }
+
         var filePath = Path.Combine(deliveryFolder, sanitizedFileName);
 
         // Security: Ensure file path stays strictly within this delivery's folder

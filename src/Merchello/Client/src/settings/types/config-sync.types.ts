@@ -3,8 +3,8 @@ import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 export interface StoreConfigSettingsSnapshotDto {
   storeKey: string;
   displayName?: string | null;
-  storeCurrencyCode: string;
-  defaultShippingCountry: string;
+  storeCurrencyCode: string | null;
+  defaultShippingCountry: string | null;
   displayPricesIncTax: boolean;
   pricesIncludeTax: boolean;
   shippingPricesIncludeTax: boolean;
@@ -51,6 +51,8 @@ export interface StoreConfigSnapshotDto {
     isTestMode: boolean;
     sortOrder: number;
   }>;
+  /** Sections that the person who exported the file may not see, such as "markets". */
+  leftOut?: string[] | null;
 }
 
 export interface ConfigSyncDiffItemDto {
@@ -68,6 +70,7 @@ export interface ConfigSyncDiffResultDto {
   unchangedCount: number;
   items: ConfigSyncDiffItemDto[];
   warnings?: string[];
+  errors?: string[];
 }
 
 export interface ConfigSyncImportRequestDto {

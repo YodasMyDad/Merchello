@@ -138,6 +138,7 @@ function createSavedPaymentPayload(): CheckoutInitialPayload {
 describe("XB-01: CheckoutEngine saved-payment idempotency stability", () => {
   afterEach(() => {
     sessionStorage.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -145,7 +146,9 @@ describe("XB-01: CheckoutEngine saved-payment idempotency stability", () => {
     const api = new CheckoutApiClient();
     const sentKeys: string[] = [];
 
+    vi.stubGlobal("fetch", vi.fn(async () => jsonFetchResponse({ success: true })));
     vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true } as never);
+    vi.spyOn(api, "getState").mockResolvedValue({} as never);
     let callCount = 0;
     vi.spyOn(api, "processSavedPayment").mockImplementation(async (req) => {
       sentKeys.push(req.idempotencyKey ?? "");
@@ -156,7 +159,7 @@ describe("XB-01: CheckoutEngine saved-payment idempotency stability", () => {
       }
       if (callCount === 2) {
         // Attempt 2: server explicitly declines card (rotates key for next try)
-        return { success: false, errorMessage: "Your card was declined." };
+        return { success: false, errorMessage: "Your card was declined.", isPaymentAttemptOver: true };
       }
       // Attempt 3: succeeds with a fresh key
       return { success: true, invoiceId: "inv-ok", redirectUrl: "/checkout/confirmation/inv-ok" };
@@ -165,6 +168,9 @@ describe("XB-01: CheckoutEngine saved-payment idempotency stability", () => {
     const engine = new CheckoutEngine(createSavedPaymentPayload(), api);
 
     await engine.submitOrder(); // Timeout
+    await engine.submitOrder(); // The card may have been charged, so nothing is sent before the shopper decides
+    expect(sentKeys.length).toBe(1);
+    await engine.payAnotherWay();
     await engine.submitOrder(); // Retry after timeout -> must send SAME key; returns explicit decline
     await engine.submitOrder(); // Retry after explicit decline -> must send NEW key
 
@@ -176,6 +182,10 @@ describe("XB-01: CheckoutEngine saved-payment idempotency stability", () => {
     engine.dispose();
   });
 });
+
+function jsonFetchResponse(payload: unknown): Response {
+  return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+}
 
 interface StubbedResponse {
   status: number;
@@ -200,10 +210,7 @@ function stubCheckoutFetch(savedPaymentResponses: StubbedResponse[]): { sentKeys
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input.toString();
       if (!url.includes("/process-saved-payment")) {
-        return new Response(JSON.stringify({ success: true }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+        return jsonFetchResponse({ success: true });
       }
 
       const requestBody = JSON.parse(String(init?.body ?? "{}")) as { idempotencyKey?: string };
@@ -242,8 +249,10 @@ describe("F2: saved-payment idempotency key survives ambiguous HTTP failures", (
 
     await engine.submitOrder(); // Proxy 502 after the provider may already have charged
     expect(engine.state.paymentError).toBeTruthy();
+    await engine.payAnotherWay();
     await engine.submitOrder(); // App 500 while persisting
     expect(engine.state.paymentError).toBeTruthy();
+    await engine.payAnotherWay();
     await engine.submitOrder(); // Server replays the idempotent result
 
     expect(sentKeys.length).toBe(3);
@@ -268,6 +277,7 @@ describe("F2: saved-payment idempotency key survives ambiguous HTTP failures", (
 
     for (let attempt = 0; attempt < 6; attempt++) {
       await engine.submitOrder();
+      await engine.payAnotherWay(); // Does nothing when the payment was refused and not lost
     }
 
     expect(sentKeys.length).toBe(6);

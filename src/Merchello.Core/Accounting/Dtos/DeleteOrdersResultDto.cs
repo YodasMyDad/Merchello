@@ -9,4 +9,9 @@ public class DeleteOrdersResultDto
     /// The number of invoices that were successfully deleted
     /// </summary>
     public int DeletedCount { get; set; }
+
+    /// <summary>
+    /// The orders that were kept, with the reason
+    /// </summary>
+    public List<DeleteOrderRefusalDto> Refused { get; set; } = [];
 }

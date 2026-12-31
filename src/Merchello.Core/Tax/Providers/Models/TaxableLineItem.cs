@@ -50,4 +50,10 @@ public class TaxableLineItem
     /// Extended data for provider-specific requirements.
     /// </summary>
     public Dictionary<string, string>? ExtendedData { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Amount"/> includes tax. When null, <see cref="TaxCalculationRequest.PricesIncludeTax"/> applies.
+    /// Lines only differ from the request when the provider sets <see cref="TaxProviderMetadata.SupportsMixedTaxInclusion"/>.
+    /// </summary>
+    public bool? PricesIncludeTax { get; init; }
 }

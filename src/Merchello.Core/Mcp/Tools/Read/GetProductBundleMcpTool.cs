@@ -27,6 +27,11 @@ public class GetProductBundleMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var productId = McpToolJsonHelper.GetOptionalGuid(arguments, "productId");
         if (!productId.HasValue)
         {
@@ -97,7 +102,8 @@ public class GetProductBundleMcpTool(
             fulfilmentMode = config.FulfilmentMode.ToString(),
             computedAvailableStock = config.ComputedAvailableStock,
             calculatedComponentCogs = cogs,
-            components = config.Components
+            components = config.Components,
+            hiddenComponentCount = config.HiddenComponentCount
         });
     }
 }

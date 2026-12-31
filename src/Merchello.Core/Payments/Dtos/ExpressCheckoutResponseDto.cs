@@ -16,6 +16,26 @@ public class ExpressCheckoutResponseDto
     public string? ErrorMessage { get; set; }
 
     /// <summary>
+    /// The localisation key of <see cref="ErrorMessage"/>, when it has one.
+    /// </summary>
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// The total for the address in the wallet, when the payment was refused because the shopper had not seen it.
+    /// </summary>
+    public string? FormattedTotal { get; set; }
+
+    /// <summary>
+    /// The amount of <see cref="FormattedTotal"/>. Show it in the wallet before the shopper pays again.
+    /// </summary>
+    public decimal? Total { get; set; }
+
+    /// <summary>
+    /// The currency (ISO 4217) of <see cref="Total"/>.
+    /// </summary>
+    public string? Currency { get; set; }
+
+    /// <summary>
     /// Error code from the provider (if any).
     /// </summary>
     public string? ErrorCode { get; set; }

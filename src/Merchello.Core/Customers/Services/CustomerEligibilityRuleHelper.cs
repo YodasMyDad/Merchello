@@ -90,6 +90,41 @@ internal static class CustomerEligibilityRuleHelper
         return updatedCount;
     }
 
+    /// <summary>
+    /// Takes the customer's addresses out of the names and descriptions staff gave discounts and offers, for example
+    /// "10% off for jo@example.com". Leave out an address that is also the account address of another customer. The caller saves.
+    /// </summary>
+    internal static async Task RedactEmailsFromOffersAsync(
+        MerchelloDbContext db,
+        IReadOnlyCollection<string> normalizedEmails,
+        CancellationToken ct)
+    {
+        foreach (var email in normalizedEmails)
+        {
+            var discounts = await db.Discounts
+                .Where(d => d.Name.ToLower().Contains(email) ||
+                            (d.Description != null && d.Description.ToLower().Contains(email)))
+                .ToListAsync(ct);
+            var offers = await db.UpsellRules
+                .Where(u => u.Name.ToLower().Contains(email) ||
+                            (u.Description != null && u.Description.ToLower().Contains(email)))
+                .ToListAsync(ct);
+            foreach (var discount in discounts)
+            {
+                discount.Name = CustomerPrivacyService.RedactCustomerTokens(discount.Name, [email], string.Empty) ?? string.Empty;
+                discount.Description = CustomerPrivacyService.RedactCustomerTokens(discount.Description, [email], string.Empty);
+                discount.DateUpdated = DateTime.UtcNow;
+            }
+
+            foreach (var offer in offers)
+            {
+                offer.Name = CustomerPrivacyService.RedactCustomerTokens(offer.Name, [email], string.Empty) ?? string.Empty;
+                offer.Description = CustomerPrivacyService.RedactCustomerTokens(offer.Description, [email], string.Empty);
+                offer.DateUpdated = DateTime.UtcNow;
+            }
+        }
+    }
+
     internal static async Task<int> ReassignCustomerInEligibilityRulesAsync(
         MerchelloDbContext db,
         Guid sourceCustomerId,

@@ -12,7 +12,7 @@ public class StageUpsellRuleMcpTool(IMcpProposalService proposalService) : IMcpT
     public string Name => "stage_upsell_rule";
 
     public string Description =>
-        "Stages creation or update of a rule-based upsell recommendation (trigger rules, recommended products/collections, display locations, checkout mode) for human review in Backoffice.";
+        "Stages creation or update of a rule-based upsell recommendation (trigger rules, recommended products/collections, display locations, checkout mode) for human review in Backoffice. When updating, fields you leave out stay as they are and null clears a value. The reviewer sees every changed field.";
 
     public string RequiredScope => McpScopes.DiscountsStage;
 
@@ -21,9 +21,9 @@ public class StageUpsellRuleMcpTool(IMcpProposalService proposalService) : IMcpT
     public bool IsStageTool => true;
 
     public string InputSchemaJson =>
-        """{"type":"object","required":["name","heading"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"heading":{"type":"string"},"description":{"type":"string"},"message":{"type":"string"},"priority":{"type":"integer","default":1000},"maxProducts":{"type":"integer","minimum":1,"maximum":20,"default":4},"sortBy":{"type":"string","enum":["BestSeller","PriceLowToHigh","PriceHighToLow","Name","DateAdded","Random"],"default":"BestSeller"},"suppressIfInCart":{"type":"boolean","default":true},"displayLocation":{"type":"integer","description":"Bitmask: 1=Checkout, 2=Basket, 4=ProductPage, 8=Email, 16=Confirmation, 31=All.","default":31},"checkoutMode":{"type":"string","enum":["Inline","Interstitial","OrderBump","PostPurchase"],"default":"Inline"},"defaultChecked":{"type":"boolean","default":false},"autoAddToBasket":{"type":"boolean","default":false},"startsAt":{"type":"string","format":"date-time"},"endsAt":{"type":"string","format":"date-time"},"triggerRules":{"type":"array","items":{"type":"object"}},"recommendationRules":{"type":"array","items":{"type":"object"}}}}""";
+        """{"type":"object","properties":{"id":{"type":"string","description":"Existing upsell rule ID to update. Without it, name and heading are required."},"name":{"type":"string"},"heading":{"type":"string"},"description":{"type":["string","null"]},"message":{"type":["string","null"]},"priority":{"type":"integer","description":"Default when creating: 1000."},"maxProducts":{"type":"integer","minimum":1,"maximum":20,"description":"Default when creating: 4."},"sortBy":{"type":"string","enum":["BestSeller","PriceLowToHigh","PriceHighToLow","Name","DateAdded","Random"],"description":"Default when creating: BestSeller."},"suppressIfInCart":{"type":"boolean","description":"Default when creating: true."},"displayLocation":{"type":"integer","description":"Bitmask: 1=Checkout, 2=Basket, 4=ProductPage, 8=Email, 16=Confirmation, 31=All. Default when creating: 31."},"checkoutMode":{"type":"string","enum":["Inline","Interstitial","OrderBump","PostPurchase"],"description":"Default when creating: Inline."},"defaultChecked":{"type":"boolean","description":"Default when creating: false."},"autoAddToBasket":{"type":"boolean","description":"Default when creating: false."},"startsAt":{"type":"string","format":"date-time"},"endsAt":{"type":["string","null"],"format":"date-time"},"triggerRules":{"type":"array","items":{"type":"object"}},"recommendationRules":{"type":"array","items":{"type":"object"}}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

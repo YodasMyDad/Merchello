@@ -79,7 +79,7 @@ public class AcmeShippingProvider(ICurrencyService currencyService) : ShippingPr
         }
         catch (Exception ex) // Return Errors on the quote; never throw
         {
-            return new ShippingRateQuote { ProviderKey = Metadata.Key, ProviderName = Metadata.DisplayName, Errors = [$"Rate fetch failed: {ex.Message}"] };
+            return new ShippingRateQuote { ProviderKey = Metadata.Key, ProviderName = Metadata.DisplayName, Errors = [$"Rate fetch failed: {ex.Message}"], Outage = ex is HttpRequestException { StatusCode: null } or OperationCanceledException ? CarrierOutageKind.Unavailable : null };
         }
     }
 }
@@ -110,7 +110,8 @@ public class AcmeShippingProvider(ICurrencyService currencyService) : ShippingPr
 - **Config fields:** `GetConfigurationFieldsAsync()` (global credentials) and `GetMethodConfigFieldsAsync()` (per-warehouse fields).
 - **Service types:** `GetSupportedServiceTypesAsync(ct)` returning `ShippingServiceType` (`Code`, `DisplayName`, `ProviderKey`), or `GetAvailableServicesAsync(originCountry, originPostal, destCountry, destPostal, ct)` for dynamic per-route discovery.
 - **Service filtering & markups:** `ShippingProviderBase` implements `GetRatesForServicesAsync()` and `GetRatesForAllServicesAsync()` (exclusions + `ApplyMarkup()` via `CurrencyService.Round()`); override if your carrier filters server-side.
-- **Delivery date selection:** Set `SupportsDeliveryDateSelection = true` and override `GetAvailableDeliveryDatesAsync(req, level, ct)`, `CalculateDeliveryDateSurchargeAsync(req, level, date, ct)`, and `ValidateDeliveryDateAsync(req, level, date, ct)`.
+- **Delivery date selection:** Set `SupportsDeliveryDateSelection = true` and override `GetAvailableDeliveryDatesAsync(req, level, ct)`, `CalculateDeliveryDateSurchargeAsync(req, level, date, ct)`, and `ValidateDeliveryDateAsync(req, level, date, ct)`. `req.CurrencyCode` and `level.CurrencyCode` are the store currency, so return the surcharge in that currency. Checkout asks when the shopper chooses the date and again when the order is placed. Throw when you cannot tell: Merchello then uses your earlier answer for the same date, option, basket and address (for up to 30 minutes), or asks the shopper to try again. Do not return `true` or `0` as a guess.
+- **Time limit:** Pass `ct` on to every call you make. Merchello cancels it after `Merchello:CarrierQuoteTimeoutSeconds` (default `10`, at most `30`).
 
 ## Shipping Selection Key Contract & Common Mistakes
 
@@ -121,6 +122,9 @@ public class AcmeShippingProvider(ICurrencyService currencyService) : ShippingPr
 - **Relying on fixed costs when `UsesLiveRates = true`:** Live providers bypass flat-rate tables.
 - **Reading `request.Items` instead of `request.Packages`:** Warehouse-scoped quote calls and the Backoffice **Test** modal populate `Packages` even when `Items` is empty — always build parcel payloads from `Packages` first.
 - **10-minute `shipping-quote:` cache:** Tagged `Constants.CacheTags.ShippingQuotes` and auto-invalidated by `ShippingProviderManager` on save/toggle/delete; save the provider or clear cache when testing manual markup edits.
+- **Failed answers are kept for 30 seconds:** If your provider throws or returns only `Errors`, the same request does not call it again for 30 seconds. Saving the provider resets this.
+- **Say when your carrier is down:** Set `ShippingRateQuote.Outage` on a failed answer when the carrier has a problem: `Unavailable` (connection error or HTTP 5xx), `TimedOut` or `RateLimited` (HTTP 429). After two outages in a row, Merchello skips the carrier for all shoppers of that store for 30 seconds. `Unavailable` only counts when it took 3 seconds or more. Leave `Outage` empty when the carrier refused one request, for example because of a wrong postcode. If `ct` runs out, or your provider throws one of the HTTP or time-out exceptions, Merchello sees that by itself.
+- **Who sees `Errors`:** With `UsesLiveRates = true` they go to the log and shoppers see a neutral text, so you can put the carrier's own message there. With `UsesLiveRates = false` shoppers can see them as they are, like *"No shipping options available for all items to GB."* from Flat Rate. Write those for shoppers, and never put an exception message or an API response there. The Backoffice **Test** modal shows `Errors` to staff in both cases.
 
 ## Reference Implementations & Contracts
 

@@ -33,6 +33,9 @@ flowchart TD
     Found --> Scoped["IStoreContext Active\n• Isolated Store Settings & Providers\n• Scoped Cookies ({cookie}_{storeKey})\n• Scoped Cache Keys (merchello:s:{id}:...)\n• Stashed PathPrefix & UmbracoRootKey"]
 ```
 
+!!! note "When the database does not answer"
+    A shop with several stores answers `503 Service Unavailable` (with `Retry-After`) while it cannot look up the store of a request. It never shows another store instead. A shop with one store, and Umbraco's own pages, stay available.
+
 !!! note "Why Path-Prefix Store Bindings Beat a Catch-All `/` Root"
     If your primary Umbraco site sits at `/` (no path prefix) and you configure a second store with path prefix `/eu` (with or without its own Umbraco root), visiting `/eu/canvas-tote-bag` or `/eu/checkout` automatically matches the `eu` store instead of falling back to the `/` root's default store.
 
@@ -192,11 +195,14 @@ Inspect `GET /api/merchello/storefront/context` (with `X-Merchello-Store` or `?s
 
 ### 4. Store-Isolated Cookies (Automatic)
 
-Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs of the same browser, `StorefrontCookieHelper.ResolveCookieName` automatically isolates non-default store cookies by appending `_{storeKey}` (lowercase), while keeping exact legacy names on single-store installs and the default store:
+Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs of the same browser, `StorefrontCookieHelper.ResolveCookieName` automatically gives every store its own cookies by appending `_{storeKey}` (lowercase). Only the first store, with the key `default`, keeps the plain names. The names depend on the store key alone, so carts survive when another store becomes the default store:
 
-| Purpose | Single-Store / Default Store (`default`) | Non-Default Store (e.g. `uk`) |
+| Purpose | First Store (key `default`) | Every Other Store (e.g. `uk`) |
 | --- | --- | --- |
 | Guest Basket ID (`HttpOnly`) | `MerchBasketId` | `MerchBasketId_uk` |
+| Baskets Set Aside by a Recovery Link (`HttpOnly`) | `Merchello.SetAsideBaskets` | `Merchello.SetAsideBaskets_uk` |
+| Guest's own basket while paying a draft order or an AI agent's checkout (`HttpOnly`) | `MerchOwnBasketId` | `MerchOwnBasketId_uk` |
+| Open checkout of an AI agent (`HttpOnly`) | `MerchAgentCheckout` | `MerchAgentCheckout_uk` |
 | Display Currency Override | `Merchello.Currency` | `Merchello.Currency_uk` |
 | Shipping Country | `Merchello.ShippingCountry` | `Merchello.ShippingCountry_uk` |
 | Shipping State / Region | `Merchello.ShippingRegion` | `Merchello.ShippingRegion_uk` |

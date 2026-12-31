@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Providers.WorldPay.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -21,6 +22,7 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// <summary>
 /// WorldPay payment provider using the Access Worldpay platform (REST API).
 /// Supports credit cards via Checkout SDK (hosted fields) with 3D Secure 2, Apple Pay, and Google Pay.
+/// See: https://docs.worldpay.com/access/products/payments
 /// </summary>
 /// <remarks>
 /// Configuration required:
@@ -29,13 +31,14 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// - merchantEntity: Entity for billing/reporting
 /// - merchantId: AccessCheckoutIdentity for Checkout SDK
 /// - captureMode: automatic (default) or manual
+/// - mismatchAction: accept (default), cancelSecurityCode or cancelAny, for automatic capture
 /// - appleMerchantId / applePayMerchantCertPem / applePayMerchantKeyPem: (Optional) Apple Pay mTLS setup
 /// - googleMerchantId / googlePayBusinessMerchantId: (Optional) Google Pay setup
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/worldpay
-/// Required webhook events: authorized, sentForSettlement, sentForRefund, cancelled, refused, chargedBack, refundFailed
+/// Required webhook events: authorized, sentForSettlement, sentForRefund, cancelled, refused, error, expired, chargedBack, refundFailed
 /// </remarks>
-public class WorldPayPaymentProvider : PaymentProviderBase
+public partial class WorldPayPaymentProvider : PaymentProviderBase
 {
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
@@ -48,12 +51,23 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         Timeout = TimeSpan.FromSeconds(30)
     });
 
-    private const string PaymentsMediaType = "application/vnd.worldpay.payments-v7+json";
-    private const string ThreeDsMediaType = "application/vnd.worldpay.verifications.customers-v3.hal+json";
+    private const string JsonMediaType = "application/json";
+    private const string PaymentsPath = "api/payments";
+    private const string PaymentQueriesPath = "paymentQueries/payments";
+    private const string PaymentQueriesMediaType = "application/vnd.worldpay.payment-queries-v1.hal+json";
+    private const string DeviceDataStep = "3dsDeviceData";
+    private const string ChallengeStep = "3dsChallenges";
+    private const string DefaultChallengeWindowSize = "390x400";
     private const string WorldPayPaymentAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/worldpay-payment-adapter.js";
     private const string WorldPayExpressAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js";
     private const string ApiVersion = "2024-06-01";
-    private const int MaxNarrativeLength = 25;
+    private const int MaxNarrativeLength = 24;
+    private const string UnknownRefundMessage =
+        "WorldPay did not confirm the refund, but may have made it. Check the payment in WorldPay before you try again.";
+    private const string NoLinkMessage =
+        "WorldPay did not give Merchello access to this payment, and nothing was changed. Try again in a few minutes, or use the WorldPay dashboard and record it here by hand.";
+
+    private static readonly TimeSpan PaymentQueryTimeout = TimeSpan.FromSeconds(10);
 
     // Clock-skew allowance for the far-future sanity check on a signed webhook's eventTimestamp.
     private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
@@ -82,12 +96,27 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         string? NarrativeLine1,
         string DefaultCurrency,
         string CaptureMode,
+        string? MismatchAction,
         string? CountryCode,
         bool IsTestMode)
     {
         public bool IsConfigured => BaseAddress is not null && !string.IsNullOrEmpty(BasicAuthCredentials);
         public bool IsManualCapture => string.Equals(CaptureMode, "manual", StringComparison.OrdinalIgnoreCase);
+        public bool CancelsOnAddressMismatch => string.Equals(MismatchAction, "cancelAny", StringComparison.OrdinalIgnoreCase);
+        public bool CancelsOnSecurityCodeMismatch =>
+            CancelsOnAddressMismatch || string.Equals(MismatchAction, "cancelSecurityCode", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Outcome of a call that can charge the shopper. <see cref="ErrorMessage"/> is null only when the payment
+    /// succeeded or needs another 3DS step.
+    /// </summary>
+    private sealed record PaymentCallResult(
+        WorldPayPaymentResponse? Payment,
+        string? ErrorMessage = null,
+        string? ErrorCode = null,
+        bool IsOutcomeUnknown = false,
+        bool IsDefinitive = false);
 
     private volatile WorldPayConfig? _config;
 
@@ -165,6 +194,10 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             - **Merchant ID**: Your AccessCheckoutIdentity for the Checkout SDK
             - **Capture Mode**: Automatic (Authorize & Settle) or Manual (Authorize Only)
 
+            Ask your Implementation Manager to confirm that your account can use the **Payments API** (`/api/payments`, version `2024-06-01`) with integrated 3D Secure.
+
+            Automatic capture takes a payment the bank approved even when the security code or address does not match, as WorldPay recommends. To cancel those payments instead, change **If Card Details Do Not Match**. Address checks often fail for genuine shoppers, especially outside the UK and US.
+
             ### 3. Configure Webhooks
 
             Contact your Implementation Manager to configure webhooks:
@@ -178,7 +211,9 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                - `sentForRefund` - Refund submitted
                - `cancelled` - Authorization cancelled
                - `refused` - Payment declined
-               - `chargedBack` - Chargeback opened
+               - `error` - Payment not completed
+               - `expired` - Authorization expired before it was captured
+               - `chargedBack` - Payment charged back: the money went back to the shopper
                - `refundFailed` - Refund unsuccessful
             3. Enter your **Webhook Secret** for `Event-Signature` (`{keyId}/SHA256/{hex}`) HMAC verification
 
@@ -205,21 +240,18 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             ### 7. Test Card Numbers
 
-            **Basic test cards** (any future expiry, any 3-digit CVV):
+            Every card payment goes through 3D Secure. Use any future expiry date and any 3-digit security code:
 
             | Card Number | Result |
             |-------------|--------|
-            | `4444 3333 2222 1111` | Successful transaction |
-            | `4444 3333 2222 1112` | Processor Declined |
-            | `5555 5555 5555 4444` | Mastercard success |
-            | `3434 343434 34343` | American Express success |
+            | `4000 0000 0000 2701` | Visa, paid without a 3D Secure challenge |
+            | `5200 0000 0000 2235` | Mastercard, paid without a 3D Secure challenge |
+            | `4000 0000 0000 2503` | Visa, 3D Secure challenge, then paid |
+            | `4000 0000 0000 2925` | Visa, 3D Secure fails without a challenge |
+            | `4000 0000 0000 2370` | Visa, 3D Secure challenge fails |
+            | `4000 0000 0000 2990` | Visa, 3D Secure unavailable |
 
-            **3D Secure test cards**:
-
-            | Card Number | Result |
-            |-------------|--------|
-            | `4000 0000 0000 1091` | 3DS Challenge |
-            | `4000 0000 0000 1000` | 3DS Frictionless |
+            To test a card the bank declines, use `4000 0000 0000 2701` with the billing name `REFUSED`.
 
             ### 8. Going Live
 
@@ -332,9 +364,24 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             },
             new()
             {
+                Key = "mismatchAction",
+                Label = "If Card Details Do Not Match",
+                Description = "What automatic capture does when the bank approves a payment but reports a wrong security code or address",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = "accept",
+                Options =
+                [
+                    new SelectOption { Value = "accept", Label = "Take the payment (recommended by WorldPay)" },
+                    new SelectOption { Value = "cancelSecurityCode", Label = "Cancel if the security code is wrong" },
+                    new SelectOption { Value = "cancelAny", Label = "Cancel if the security code or address is wrong" }
+                ]
+            },
+            new()
+            {
                 Key = "narrativeLine1",
                 Label = "Statement Descriptor",
-                Description = "Text that appears on customer's statement (max 25 chars)",
+                Description = "Text that appears on customer's statement (max 24 chars)",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
                 Placeholder = "Your Store Name"
@@ -488,6 +535,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             NarrativeLine1: configuration.GetValue("narrativeLine1")?.Trim(),
             DefaultCurrency: defaultCurrency,
             CaptureMode: captureMode,
+            MismatchAction: configuration.GetValue("mismatchAction")?.Trim(),
             CountryCode: configuration.GetValue("countryCode")?.Trim().ToUpperInvariant(),
             IsTestMode: isTestMode);
     }
@@ -575,315 +623,558 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             return PaymentResult.Failed("Currency code is required for WorldPay payment.");
         }
 
+        var isSent = false;
         try
         {
-            // SECURITY: Never accept or deserialize client-supplied 3DS authentication data from request.Metadata.
-            // Only accept a server-verified challenge reference or execute fresh 3DS authentication server-side.
-            var challengeReference = request.Metadata?.GetValueOrDefault("threeDSChallengeReference")
-                ?? request.Metadata?.GetValueOrDefault("challengeReference");
+            var currency = request.CurrencyCode.Trim().ToUpperInvariant();
+            var amountMinorUnits = ToMinorUnits(request.Amount.Value, currency);
+            var chargedAmount = FromMinorUnits(amountMinorUnits, currency);
+            var continuation = request.Metadata?.GetValueOrDefault("threeDSContinuation")?.Trim();
 
-            WorldPay3DSAuthentication? threeDSAuth = null;
-
-            if (!string.IsNullOrWhiteSpace(challengeReference))
+            PaymentCallResult call;
+            string? transactionReference;
+            if (!string.IsNullOrEmpty(continuation))
             {
-                var verifyResult = await Verify3DSChallengeAsync(
-                    config,
-                    request.InvoiceId.ToString(),
-                    challengeReference.Trim(),
-                    request.IdempotencyKey,
-                    cancellationToken);
-
-                if (!string.Equals(verifyResult.Outcome, "authenticated", StringComparison.OrdinalIgnoreCase))
+                if (!TryReadContinuation(config, continuation, request.InvoiceId, amountMinorUnits, currency, out var step, out var linkData, out transactionReference))
                 {
-                    return PaymentResult.Failed($"3DS verification failed: {verifyResult.Outcome}");
+                    _logger.LogWarning("Rejected a WorldPay 3DS continuation that does not match invoice {InvoiceId}.", request.InvoiceId);
+                    return PaymentResult.Failed("Your order changed during card verification. Please try again.", "3ds_continuation_invalid");
                 }
 
-                threeDSAuth = verifyResult.Authentication;
+                isSent = true;
+                call = await SendPaymentCallAsync(
+                    config,
+                    BuildActionUrl(linkData, step),
+                    step == DeviceDataStep
+                        ? new { collectionReference = NullIfWhiteSpace(request.Metadata?.GetValueOrDefault("ddcCollectionReference")) }
+                        : null,
+                    request.InvoiceId,
+                    transactionReference,
+                    amountMinorUnits,
+                    currency,
+                    cancellationToken);
+                // The link names the payment, so a refusal is about that very payment
+                call = call with { IsDefinitive = call.IsDefinitive || call is { Payment: not null, IsOutcomeUnknown: false } };
             }
             else
             {
-                var authResult = await Authenticate3DSAsync(config, request, cancellationToken);
-
-                switch (authResult.Outcome)
+                var challengeReturnUrl = SanitizeThreeDsReturnUrl(request.Metadata?.GetValueOrDefault("returnUrl") ?? request.ReturnUrl);
+                if (string.IsNullOrEmpty(challengeReturnUrl))
                 {
-                    case "authenticated":
-                        threeDSAuth = authResult.Authentication;
-                        break;
-
-                    case "challenged":
-                        return new PaymentResult
-                        {
-                            Success = false,
-                            Status = PaymentResultStatus.RequiresAction,
-                            ActionRequired = new PaymentActionRequired
-                            {
-                                Type = "3ds_challenge",
-                                ChallengeUrl = authResult.Challenge?.Url,
-                                ChallengeData = new Dictionary<string, string?>
-                                {
-                                    ["reference"] = authResult.Challenge?.Reference,
-                                    ["jwt"] = authResult.Challenge?.Jwt,
-                                    ["payload"] = authResult.Challenge?.Payload,
-                                    ["sessionState"] = request.PaymentMethodToken
-                                }
-                            },
-                            ErrorMessage = "3D Secure challenge required"
-                        };
-
-                    case "authenticationFailed":
-                        _logger.LogWarning("WorldPay 3DS authentication failed for invoice {InvoiceId}.", request.InvoiceId);
-                        return PaymentResult.Failed("3D Secure authentication failed.", "3ds_authentication_failed");
-
-                    case "authenticationUnavailable":
-                        // Card or issuer does not support 3DS; proceed without 3DS liability shift
-                        _logger.LogWarning("3DS authentication unavailable: {Outcome}. Proceeding without 3DS.", authResult.Outcome);
-                        break;
-
-                    default:
-                        return PaymentResult.Failed($"3DS authentication failed: {authResult.Outcome}");
+                    _logger.LogWarning("WorldPay 3D Secure needs an HTTPS checkout URL. None could be resolved for invoice {InvoiceId}.", request.InvoiceId);
+                    return PaymentResult.Failed("Card verification is not available on this site.", "3ds_return_url_missing");
                 }
+
+                transactionReference = BuildTransactionReference(request.InvoiceId, request.IdempotencyKey);
+                isSent = true;
+                call = await SendPaymentCallAsync(
+                    config,
+                    PaymentsPath,
+                    CreatePaymentRequest(
+                        config,
+                        request.InvoiceId,
+                        transactionReference,
+                        method: "card",
+                        new WorldPayPaymentInstrument
+                        {
+                            Type = "checkout",
+                            SessionHref = request.PaymentMethodToken.Trim(),
+                            CardHolderName = NullIfWhiteSpace(request.CustomerName) is { } name ? Truncate(name, 255) : null,
+                            BillingAddress = ExtractBillingAddress(request)
+                        },
+                        amountMinorUnits,
+                        currency,
+                        request.CustomerEmail,
+                        request.Metadata?.GetValueOrDefault("ipAddress"),
+                        new WorldPayThreeDS
+                        {
+                            Type = "integrated",
+                            Mode = "always",
+                            DeviceData = ExtractDeviceData(request),
+                            Challenge = new WorldPayChallengeOptions
+                            {
+                                WindowSize = request.Metadata?.GetValueOrDefault("challengeWindowSize") is
+                                    "250x400" or "390x400" or "600x400" or "500x600" or "fullPage"
+                                        ? request.Metadata["challengeWindowSize"]
+                                        : DefaultChallengeWindowSize,
+                                Preference = "noPreference",
+                                ReturnUrl = challengeReturnUrl
+                            }
+                        }),
+                    request.InvoiceId,
+                    transactionReference,
+                    amountMinorUnits,
+                    currency,
+                    cancellationToken);
             }
 
-            var currency = request.CurrencyCode.Trim().ToUpperInvariant();
-            var amountMinorUnits = ToMinorUnits(request.Amount.Value, currency);
-            var isManualCapture = config.IsManualCapture;
-
-            var authRequest = new WorldPayAuthorizationRequest
+            if (call.ErrorMessage is not null)
             {
-                TransactionReference = request.InvoiceId.ToString(),
-                Merchant = new WorldPayMerchant
+                return new PaymentResult
                 {
-                    Entity = string.IsNullOrWhiteSpace(config.MerchantEntity) ? "default" : config.MerchantEntity
-                },
-                Instruction = new WorldPayInstruction
-                {
-                    Narrative = new WorldPayNarrative
-                    {
-                        Line1 = SanitizeNarrative(config.NarrativeLine1)
-                    },
-                    Value = new WorldPayValue
-                    {
-                        Currency = currency,
-                        Amount = amountMinorUnits
-                    },
-                    PaymentInstrument = new WorldPayPaymentInstrument
-                    {
-                        Type = "card/checkout",
-                        SessionHref = request.PaymentMethodToken.Trim()
-                    },
-                    CustomerAuthentication = threeDSAuth is not null
-                        ? new WorldPayCustomerAuthentication
-                        {
-                            Version = threeDSAuth.Version,
-                            Eci = threeDSAuth.Eci,
-                            AuthenticationValue = threeDSAuth.AuthenticationValue,
-                            TransactionId = threeDSAuth.TransactionId
-                        }
-                        : null,
-                    Settlement = new WorldPaySettlement
-                    {
-                        Auto = !isManualCapture
-                    }
-                },
-                Channel = "ecom"
-            };
+                    Success = false,
+                    Status = PaymentResultStatus.Failed,
+                    ErrorMessage = call.ErrorMessage,
+                    ErrorCode = call.ErrorCode,
+                    IsTransientFailure = call.IsOutcomeUnknown,
+                    IsDefinitive = call.IsDefinitive,
+                    GatewayReference = transactionReference
+                };
+            }
 
-            var json = JsonSerializer.Serialize(authRequest, WorldPayJsonOptions.Default);
-            using var httpRequest = CreateHttpRequest(
-                config,
-                HttpMethod.Post,
-                "payments/authorizations",
-                PaymentsMediaType,
-                json,
-                PaymentsMediaType,
-                idempotencyKey: request.IdempotencyKey,
-                correlationId: request.InvoiceId.ToString());
+            var payment = call.Payment!;
+            transactionReference ??= NullIfWhiteSpace(payment.TransactionReference);
+            return NormalizeOutcome(payment.Outcome) switch
+            {
+                "3dsdevicedatarequired" => CreateThreeDsAction(
+                    config,
+                    request.InvoiceId,
+                    amountMinorUnits,
+                    currency,
+                    DeviceDataStep,
+                    transactionReference,
+                    payment.Actions?.GetValueOrDefault("supply3dsDeviceData"),
+                    "3ds_device_data",
+                    payment.DeviceDataCollection?.Url,
+                    new Dictionary<string, string?>
+                    {
+                        ["jwt"] = payment.DeviceDataCollection?.Jwt,
+                        ["bin"] = payment.DeviceDataCollection?.Bin
+                    }),
+                "3dschallenged" => CreateThreeDsAction(
+                    config,
+                    request.InvoiceId,
+                    amountMinorUnits,
+                    currency,
+                    ChallengeStep,
+                    transactionReference,
+                    payment.Actions?.GetValueOrDefault("complete3dsChallenge"),
+                    "3ds_challenge",
+                    payment.Challenge?.Url,
+                    new Dictionary<string, string?>
+                    {
+                        ["jwt"] = payment.Challenge?.Jwt,
+                        ["reference"] = payment.Challenge?.Reference
+                    }),
+                var outcome => new PaymentResult
+                {
+                    Success = true,
+                    Status = outcome == "authorized" ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
+                    TransactionId = ResolveTransactionId(payment, request.InvoiceId),
+                    GatewayReference = transactionReference,
+                    Amount = chargedAmount
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error processing WorldPay payment for invoice {InvoiceId}", request.InvoiceId);
+            return isSent ? PaymentResult.TransientFailure(ex.Message) : PaymentResult.Failed(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Sends a call that can charge the shopper, and asks WorldPay what became of the payment when the answer does not
+    /// say. Never throws. The token ends when the time for the whole payment is over, not when the shopper leaves.
+    /// </summary>
+    private async Task<PaymentCallResult> SendPaymentCallAsync(
+        WorldPayConfig config,
+        string relativeUri,
+        object? body,
+        Guid invoiceId,
+        string? transactionReference,
+        long amountMinorUnits,
+        string currency,
+        CancellationToken cancellationToken)
+    {
+        var call = await SendPaymentCallCoreAsync(config, relativeUri, body, invoiceId, cancellationToken);
+        return call.IsOutcomeUnknown && transactionReference is not null
+            ? await QueryPaymentOutcomeAsync(config, transactionReference, amountMinorUnits, currency, cancellationToken) ?? call
+            : call;
+    }
+
+    /// <summary>
+    /// Looks up a payment by our reference. See: https://docs.worldpay.com/access/products/payment-queries/query-by-trans-ref
+    /// </summary>
+    /// <returns>
+    /// Null when WorldPay does not know yet: a payment can take 60 seconds to appear. The webhook settles it later.
+    /// </returns>
+    private async Task<PaymentCallResult?> QueryPaymentOutcomeAsync(
+        WorldPayConfig config,
+        string transactionReference,
+        long amountMinorUnits,
+        string currency,
+        CancellationToken cancellationToken)
+    {
+        var response = await GetPaymentQueryAsync<WorldPayPaymentQueryResponse>(
+            config,
+            $"{PaymentQueriesPath}?transactionReference={Uri.EscapeDataString(transactionReference)}",
+            cancellationToken);
+        if (response?.Embedded?.Payments is not [var found] ||
+            !string.Equals(found.TransactionReference, transactionReference, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (found.Value is null || found.Value.Amount != amountMinorUnits ||
+            !string.Equals(found.Value.Currency, currency, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogError(
+                "WorldPay has transaction {TransactionReference} with another amount than {Amount} {Currency}. Staff must check it.",
+                transactionReference,
+                amountMinorUnits,
+                currency);
+            return null;
+        }
+
+        var outcome = NormalizeOutcome(found.LastEvent) switch
+        {
+            "salesucceeded" or "settlementrequested" or "settlementrequestsubmitted" => "sentForSettlement",
+            // With automatic settlement WorldPay may still cancel this payment, so only the next event settles it
+            "authorizationsucceeded" when config.IsManualCapture || !config.CancelsOnSecurityCodeMismatch => "authorized",
+            "authorizationrefused" or "authorizationfailed" or "salerefused" or "salefailed" => "refused",
+            "cancellationrequested" or "cancellationrequestsubmitted" or "reversalrequested" or "reversalrequestsubmitted" => "sentForCancellation",
+            _ => null
+        };
+        _logger.LogInformation(
+            "WorldPay reports {LastEvent} for transaction {TransactionReference} after an unclear response.",
+            found.LastEvent,
+            transactionReference);
+        return outcome is null
+            ? null
+            : ClassifyPayment(new WorldPayPaymentResponse
+            {
+                Outcome = outcome,
+                TransactionReference = transactionReference,
+                PaymentId = found.PaymentId
+            }) with { IsDefinitive = true };
+    }
+
+    private async Task<T?> GetPaymentQueryAsync<T>(WorldPayConfig config, string relativeUri, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(PaymentQueryTimeout);
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(config.BaseAddress!, relativeUri));
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuthCredentials);
+            httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(PaymentQueriesMediaType));
+            using var response = await SendAsync(httpRequest, timeout.Token);
+            var responseBody = await response.Content.ReadAsStringAsync(timeout.Token);
+            if (response.IsSuccessStatusCode)
+            {
+                return TryDeserialize<T>(responseBody);
+            }
+
+            LogFailedResponse("payment query", response, responseBody);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The WorldPay payment query failed.");
+        }
+
+        return null;
+    }
+
+    private async Task<PaymentCallResult> SendPaymentCallCoreAsync(
+        WorldPayConfig config,
+        string relativeUri,
+        object? body,
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, relativeUri, body);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("WorldPay authorization failed: {StatusCode} - {Response}",
-                    response.StatusCode, TruncateForLog(responseBody));
+                LogFailedResponse("payment", response, responseBody);
 
-                var errorResponse = TryDeserializeError(responseBody);
-                return PaymentResult.Failed(
-                    errorResponse?.Message ?? $"Payment failed with status {(int)response.StatusCode}",
-                    errorResponse?.ErrorName);
+                var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
+                return new PaymentCallResult(
+                    Payment: null,
+                    error?.Message ?? $"Payment failed with status {(int)response.StatusCode}",
+                    error?.ErrorName,
+                    IsOutcomeUnknown(response.StatusCode, error?.ErrorName));
             }
 
-            var authResponse = TryDeserialize<WorldPayAuthorizationResponse>(responseBody);
-            var outcome = authResponse?.Outcome?.Trim();
-            var transactionId = ExtractTransactionIdFromResponse(authResponse)
-                ?? $"wp_{request.InvoiceId:N}_{DateTime.UtcNow:yyyyMMddHHmmss}";
-            var resolvedAmount = FromMinorUnits(amountMinorUnits, currency);
-
-            if (string.Equals(outcome, "sentForSettlement", StringComparison.OrdinalIgnoreCase))
+            var payment = TryDeserialize<WorldPayPaymentResponse>(responseBody);
+            if (payment is not null &&
+                !string.IsNullOrWhiteSpace(payment.TransactionReference) &&
+                ParseInvoiceId(payment.TransactionReference) != invoiceId)
             {
-                return PaymentResult.Completed(transactionId, resolvedAmount);
+                _logger.LogError(
+                    "WorldPay answered for transaction {TransactionReference} instead of invoice {InvoiceId}.",
+                    payment.TransactionReference,
+                    invoiceId);
+                return new PaymentCallResult(payment, "WorldPay returned a different payment.", IsOutcomeUnknown: true);
             }
 
-            if (string.Equals(outcome, "authorized", StringComparison.OrdinalIgnoreCase))
+            var call = ClassifyPayment(payment);
+            if (call.ErrorMessage is null)
             {
-                return isManualCapture
-                    ? PaymentResult.Authorized(transactionId, resolvedAmount)
-                    : PaymentResult.Completed(transactionId, resolvedAmount);
+                return call;
             }
 
-            return PaymentResult.Failed($"Payment {outcome ?? "failed"}");
-        }
-        catch (HttpRequestException ex)
-        {
-            _logger.LogError(ex, "HTTP error calling WorldPay API");
-            return PaymentResult.Failed($"Network error: {ex.Message}");
+            _logger.LogWarning(
+                "WorldPay payment for invoice {InvoiceId} ended with outcome {Outcome} ({RefusalCode} {RefusalDescription}).",
+                invoiceId,
+                payment?.Outcome ?? "none",
+                payment?.RefusalCode,
+                payment?.RefusalDescription);
+
+            return call;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error processing WorldPay payment");
-            return PaymentResult.Failed(ex.Message);
+            _logger.LogError(ex, "Error calling the WorldPay Payments API for invoice {InvoiceId}", invoiceId);
+
+            // A connection that was never established cannot have carried the payment
+            var neverSent = ex is HttpRequestException
+            {
+                HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError
+            };
+            return new PaymentCallResult(Payment: null, $"Network error: {ex.Message}", IsOutcomeUnknown: !neverSent);
         }
     }
 
-    private async Task<WorldPay3DSAuthResponse> Authenticate3DSAsync(
-        WorldPayConfig config,
-        ProcessPaymentRequest request,
-        CancellationToken cancellationToken)
+    private static PaymentCallResult ClassifyPayment(WorldPayPaymentResponse? payment)
     {
-        var currency = request.CurrencyCode!.Trim().ToUpperInvariant();
-
-        var authRequest = new WorldPay3DSAuthRequest
+        (string? errorMessage, bool isUnknown) = NormalizeOutcome(payment?.Outcome) switch
         {
-            TransactionReference = request.InvoiceId.ToString(),
-            Merchant = new WorldPayMerchant
-            {
-                Entity = string.IsNullOrWhiteSpace(config.MerchantEntity) ? "default" : config.MerchantEntity
-            },
-            Instruction = new WorldPay3DSInstruction
-            {
-                PaymentInstrument = new WorldPay3DSPaymentInstrument
-                {
-                    Type = "card/checkout",
-                    SessionHref = request.PaymentMethodToken!.Trim(),
-                    CardHolderName = request.CustomerName,
-                    BillingAddress = ExtractBillingAddress(request)
-                },
-                Value = new WorldPayValue
-                {
-                    Currency = currency,
-                    Amount = ToMinorUnits(request.Amount!.Value, currency)
-                }
-            },
-            DeviceData = ExtractDeviceData(request),
-            Challenge = new WorldPay3DSChallenge
-            {
-                WindowSize = request.Metadata?.GetValueOrDefault("challengeWindowSize") ?? "390x400",
-                Preference = "noPreference",
-                ReturnUrl = SanitizeThreeDsReturnUrl(request.Metadata?.GetValueOrDefault("returnUrl") ?? request.ReturnUrl)
-            },
-            RiskData = new WorldPay3DSRiskData
-            {
-                Account = new WorldPay3DSAccount
-                {
-                    PreviousSuspiciousActivity = false,
-                    Type = string.IsNullOrEmpty(request.CustomerEmail) ? "guest" : "registeredUser",
-                    Email = request.CustomerEmail
-                }
-            }
+            "authorized" or "sentforsettlement" or "3dsdevicedatarequired" or "3dschallenged" => (null, false),
+            "refused" or "fraudhighrisk" => ("Your card was declined.", false),
+            "3dsauthenticationfailed" => ("Your bank could not verify this card.", false),
+            "3dsunavailable" => ("Card verification is unavailable. Please try again or use another card.", false),
+            "sentforcancellation" => ("The payment was cancelled because the card details did not match.", false),
+            _ => ($"Unexpected WorldPay payment outcome: {payment?.Outcome ?? "none"}", true)
         };
-
-        var json = JsonSerializer.Serialize(authRequest, WorldPayJsonOptions.Default);
-
-        using var httpRequest = CreateHttpRequest(
-            config,
-            HttpMethod.Post,
-            "verifications/customers/3ds/authentication",
-            ThreeDsMediaType,
-            json,
-            ThreeDsMediaType,
-            idempotencyKey: null,
-            correlationId: request.InvoiceId.ToString());
-
-        using var response = await SendAsync(httpRequest, cancellationToken);
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogWarning("WorldPay 3DS authentication failed: {StatusCode} - {Response}",
-                response.StatusCode, TruncateForLog(responseBody));
-
-            return new WorldPay3DSAuthResponse { Outcome = "authenticationFailed" };
-        }
-
-        var authResponse = TryDeserialize<WorldPay3DSAuthResponse>(responseBody);
-        return authResponse ?? new WorldPay3DSAuthResponse { Outcome = "authenticationFailed" };
+        return errorMessage is null
+            ? new PaymentCallResult(payment)
+            : new PaymentCallResult(payment, errorMessage, payment?.Outcome, isUnknown);
     }
 
-    private async Task<WorldPay3DSAuthResponse> Verify3DSChallengeAsync(
+    private WorldPayPaymentRequest CreatePaymentRequest(
         WorldPayConfig config,
+        Guid invoiceId,
         string transactionReference,
-        string challengeReference,
-        string? idempotencyKey,
-        CancellationToken cancellationToken)
-    {
-        var verifyRequest = new WorldPay3DSVerifyRequest
+        string method,
+        WorldPayPaymentInstrument paymentInstrument,
+        long amountMinorUnits,
+        string currency,
+        string? email,
+        string? ipAddress,
+        WorldPayThreeDS? threeDS) => new()
         {
             TransactionReference = transactionReference,
+            OrderReference = invoiceId.ToString(),
             Merchant = new WorldPayMerchant
             {
                 Entity = string.IsNullOrWhiteSpace(config.MerchantEntity) ? "default" : config.MerchantEntity
             },
-            Challenge = new WorldPay3DSChallengeVerify
+            Instruction = new WorldPayInstruction
             {
-                Reference = challengeReference
-            }
+                Method = method,
+                PaymentInstrument = paymentInstrument,
+                ThreeDS = threeDS,
+                Customer = CreateCustomer(email, ipAddress),
+                Narrative = new WorldPayNarrative { Line1 = SanitizeNarrative(config.NarrativeLine1) },
+                Value = new WorldPayValue { Currency = currency, Amount = amountMinorUnits },
+                Settlement = new WorldPaySettlement
+                {
+                    Auto = !config.IsManualCapture,
+                    // Always explicit, because WorldPay's default is to cancel and a later API version changes it
+                    CancelOn = config.IsManualCapture
+                        ? null
+                        : new WorldPaySettlementCancelOn
+                        {
+                            CvcNotMatched = config.CancelsOnSecurityCodeMismatch ? "enabled" : "disabled",
+                            AvsNotMatched = config.CancelsOnAddressMismatch ? "enabled" : "disabled"
+                        }
+                }
+            },
+            Channel = "ecom"
         };
 
-        var json = JsonSerializer.Serialize(verifyRequest, WorldPayJsonOptions.Default);
+    /// <summary>
+    /// WorldPay needs a unique reference per payment, so each attempt adds a suffix to the invoice ID. The same
+    /// idempotency key gives the same reference.
+    /// </summary>
+    private static string BuildTransactionReference(Guid invoiceId, string? idempotencyKey) =>
+        BuildActionReference(invoiceId.ToString(), idempotencyKey, hashLength: 16);
 
-        using var httpRequest = CreateHttpRequest(
-            config,
-            HttpMethod.Post,
-            "verifications/customers/3ds/verification",
-            ThreeDsMediaType,
-            json,
-            ThreeDsMediaType,
-            idempotencyKey: idempotencyKey,
-            correlationId: transactionReference);
-
-        using var response = await SendAsync(httpRequest, cancellationToken);
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogWarning("WorldPay 3DS verification failed: {StatusCode} - {Response}",
-                response.StatusCode, TruncateForLog(responseBody));
-
-            return new WorldPay3DSAuthResponse { Outcome = "verificationFailed" };
-        }
-
-        var verifyResponse = TryDeserialize<WorldPay3DSAuthResponse>(responseBody);
-        return verifyResponse ?? new WorldPay3DSAuthResponse { Outcome = "verificationFailed" };
+    private static Guid? ParseInvoiceId(string? transactionReference)
+    {
+        const int guidLength = 36;
+        var reference = transactionReference?.Trim();
+        return reference?.Length >= guidLength &&
+               Guid.TryParse(reference[..guidLength], out var invoiceId) &&
+               (reference.Length == guidLength || reference[guidLength] == '-')
+            ? invoiceId
+            : null;
     }
 
-    private static WorldPay3DSDeviceData? ExtractDeviceData(ProcessPaymentRequest request)
+    private static WorldPayCustomer? CreateCustomer(string? email, string? ipAddress)
     {
-        if (request.Metadata is null)
-            return null;
-
-        return new WorldPay3DSDeviceData
+        var validEmail = NullIfWhiteSpace(email) is { Length: <= 128 } trimmed && trimmed.IndexOf('@') is > 0 and var at && at < trimmed.Length - 1
+            ? trimmed
+            : null;
+        string? validIp = null;
+        if (IPAddress.TryParse(ipAddress?.Trim(), out var ip))
         {
-            CollectionReference = request.Metadata.GetValueOrDefault("ddcCollectionReference"),
-            AcceptHeader = request.Metadata.GetValueOrDefault("acceptHeader") ?? "text/html",
-            UserAgentHeader = request.Metadata.GetValueOrDefault("userAgent"),
-            BrowserLanguage = request.Metadata.GetValueOrDefault("browserLanguage") ?? "en-GB",
-            IpAddress = request.Metadata.GetValueOrDefault("ipAddress"),
-            BrowserScreenHeight = int.TryParse(request.Metadata.GetValueOrDefault("screenHeight"), out var h) ? h : null,
-            BrowserScreenWidth = int.TryParse(request.Metadata.GetValueOrDefault("screenWidth"), out var w) ? w : null,
-            BrowserColorDepth = NormalizeEmvColorDepth(request.Metadata.GetValueOrDefault("colorDepth")),
-            TimeZone = request.Metadata.GetValueOrDefault("timeZone"),
-            BrowserJavaEnabled = false,
-            BrowserJavascriptEnabled = true
+            validIp = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        }
+
+        return validEmail is null && validIp is null
+            ? null
+            : new WorldPayCustomer { Email = validEmail, IpAddress = validIp };
+    }
+
+    private PaymentResult CreateThreeDsAction(
+        WorldPayConfig config,
+        Guid invoiceId,
+        long amountMinorUnits,
+        string currency,
+        string step,
+        string? transactionReference,
+        WorldPayLink? nextAction,
+        string actionType,
+        string? url,
+        Dictionary<string, string?> data)
+    {
+        // Nothing is charged until the next step is called, so a response without its link is a definite failure
+        var linkData = ExtractLinkData(nextAction?.Href);
+        if (linkData is null)
+        {
+            _logger.LogError("WorldPay asked for 3DS step {Step} on invoice {InvoiceId} without a link to continue.", step, invoiceId);
+            return PaymentResult.Failed("Card verification could not be started. Please try again.", "3ds_link_missing");
+        }
+
+        data["continuation"] = CreateContinuation(
+            config,
+            step,
+            transactionReference is null ? linkData : $"{linkData}.{transactionReference}",
+            invoiceId,
+            amountMinorUnits,
+            currency);
+        return new PaymentResult
+        {
+            Success = false,
+            Status = PaymentResultStatus.RequiresAction,
+            ErrorMessage = "3D Secure verification required",
+            ActionRequired = new PaymentActionRequired
+            {
+                Type = actionType,
+                ChallengeUrl = url,
+                ChallengeData = data
+            }
         };
+    }
+
+    // SECURITY: the browser carries the link of the paused payment between 3DS steps. It is signed together with the
+    // invoice, amount and currency so a link cannot be swapped to another payment or used after the total changes.
+    private static string CreateContinuation(
+        WorldPayConfig config,
+        string step,
+        string linkData,
+        Guid invoiceId,
+        long amountMinorUnits,
+        string currency) =>
+        $"{step}.{linkData}.{SignContinuation(config, step, linkData, invoiceId, amountMinorUnits, currency)}";
+
+    private static bool TryReadContinuation(
+        WorldPayConfig config,
+        string continuation,
+        Guid invoiceId,
+        long amountMinorUnits,
+        string currency,
+        out string step,
+        out string linkData,
+        out string? transactionReference)
+    {
+        step = string.Empty;
+        linkData = string.Empty;
+        transactionReference = null;
+
+        var stepEnd = continuation.IndexOf('.');
+        var linkEnd = continuation.LastIndexOf('.');
+        if (stepEnd <= 0 || linkEnd <= stepEnd + 1)
+        {
+            return false;
+        }
+
+        step = continuation[..stepEnd];
+        linkData = continuation[(stepEnd + 1)..linkEnd];
+        if (step is not (DeviceDataStep or ChallengeStep) ||
+            !FixedTimeEqualsUtf8(
+                continuation[(linkEnd + 1)..],
+                SignContinuation(config, step, linkData, invoiceId, amountMinorUnits, currency)))
+        {
+            return false;
+        }
+
+        // A verification started before an update has no transaction reference
+        var referenceStart = linkData.LastIndexOf('.');
+        if (referenceStart > 0 && ParseInvoiceId(linkData[(referenceStart + 1)..]) == invoiceId)
+        {
+            transactionReference = linkData[(referenceStart + 1)..];
+            linkData = linkData[..referenceStart];
+        }
+
+        return true;
+    }
+
+    private static string SignContinuation(
+        WorldPayConfig config,
+        string step,
+        string linkData,
+        Guid invoiceId,
+        long amountMinorUnits,
+        string currency)
+    {
+        var key = HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(config.BasicAuthCredentials!),
+            "merchello-worldpay-3ds-continuation"u8);
+        var message = string.Create(CultureInfo.InvariantCulture, $"{step}\n{linkData}\n{invoiceId:N}\n{amountMinorUnits}\n{currency}");
+        return Convert.ToHexStringLower(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(message)));
+    }
+
+    private static WorldPayDeviceData ExtractDeviceData(ProcessPaymentRequest request)
+    {
+        var metadata = request.Metadata ?? [];
+        var timeZone = metadata.GetValueOrDefault("timeZone")?.Trim();
+
+        return new WorldPayDeviceData
+        {
+            AcceptHeader = Truncate(NullIfWhiteSpace(metadata.GetValueOrDefault("acceptHeader")) ?? "text/html", 2048),
+            UserAgentHeader = Truncate(NullIfWhiteSpace(metadata.GetValueOrDefault("userAgent")) ?? "Mozilla/5.0", 2048),
+            BrowserLanguage = NormalizeBrowserLanguage(metadata.GetValueOrDefault("browserLanguage")),
+            BrowserScreenHeight = int.TryParse(metadata.GetValueOrDefault("screenHeight"), out var h) ? h : null,
+            BrowserScreenWidth = int.TryParse(metadata.GetValueOrDefault("screenWidth"), out var w) ? w : null,
+            BrowserColorDepth = NormalizeEmvColorDepth(metadata.GetValueOrDefault("colorDepth")),
+            TimeZone = int.TryParse(timeZone, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var offset) && offset is > -10000 and < 10000
+                ? offset.ToString(CultureInfo.InvariantCulture)
+                : null,
+            BrowserJavaEnabled = false,
+            BrowserJavascriptEnabled = true,
+            Channel = "browser"
+        };
+    }
+
+    // WorldPay rejects language tags over 8 characters (e.g. zh-Hans-CN)
+    private static string NormalizeBrowserLanguage(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+        {
+            return "en-GB";
+        }
+
+        var trimmed = language.Trim();
+        return trimmed.Length <= 8 ? trimmed : Truncate(trimmed.Split('-')[0], 8);
     }
 
     private static string? NormalizeEmvColorDepth(string? rawColorDepth)
@@ -929,22 +1220,27 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             : string.Empty;
     }
 
-    private static WorldPay3DSBillingAddress? ExtractBillingAddress(ProcessPaymentRequest request)
+    private static WorldPayBillingAddress? ExtractBillingAddress(ProcessPaymentRequest request)
     {
         if (request.Metadata is null)
             return null;
 
-        var address1 = request.Metadata.GetValueOrDefault("billingAddress1");
-        if (string.IsNullOrEmpty(address1))
+        var address1 = NullIfWhiteSpace(request.Metadata.GetValueOrDefault("billingAddress1"));
+        var city = NullIfWhiteSpace(request.Metadata.GetValueOrDefault("billingCity"));
+        var postalCode = NullIfWhiteSpace(request.Metadata.GetValueOrDefault("billingPostalCode"));
+        var countryCode = NullIfWhiteSpace(request.Metadata.GetValueOrDefault("billingCountryCode"))?.ToUpperInvariant();
+
+        // The address is optional, but WorldPay rejects the whole payment when it is incomplete. Only Ireland may omit the postcode.
+        if (address1 is null || city is null || countryCode is not { Length: 2 } || (postalCode is null && countryCode != "IE"))
             return null;
 
-        return new WorldPay3DSBillingAddress
+        return new WorldPayBillingAddress
         {
-            Address1 = address1,
-            Address2 = request.Metadata.GetValueOrDefault("billingAddress2"),
-            City = request.Metadata.GetValueOrDefault("billingCity"),
-            PostalCode = request.Metadata.GetValueOrDefault("billingPostalCode"),
-            CountryCode = request.Metadata.GetValueOrDefault("billingCountryCode") ?? "GB"
+            Address1 = Truncate(address1, 80),
+            Address2 = NullIfWhiteSpace(request.Metadata.GetValueOrDefault("billingAddress2")) is { } address2 ? Truncate(address2, 80) : null,
+            City = Truncate(city, 50),
+            PostalCode = postalCode is null ? null : Truncate(postalCode, 15),
+            CountryCode = countryCode
         };
     }
 
@@ -1007,7 +1303,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 ["amount"] = amount,
                 ["currency"] = currency.Trim().ToUpperInvariant(),
                 ["countryCode"] = countryCode,
-                ["displayName"] = SanitizeNarrative(config.NarrativeLine1, "Store")
+                ["displayName"] = ResolveWalletDisplayName(config)
             },
             IsAvailable = true
         };
@@ -1078,7 +1374,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             {
                 merchantIdentifier = config.AppleMerchantId,
                 displayName = string.IsNullOrWhiteSpace(displayName)
-                    ? SanitizeNarrative(config.NarrativeLine1, "Store")
+                    ? ResolveWalletDisplayName(config)
                     : displayName.Trim(),
                 initiative = "web",
                 initiativeContext
@@ -1172,112 +1468,76 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             return ExpressCheckoutResult.Failed("Currency code is required for WorldPay express checkout.");
         }
 
+        var method = request.MethodAlias?.Trim().ToLowerInvariant();
+        if (method is not ("applepay" or "googlepay"))
+        {
+            return ExpressCheckoutResult.Failed($"Unsupported WorldPay wallet: '{request.MethodAlias}'.");
+        }
+
         try
         {
-            var instrumentType = request.MethodAlias?.Trim().ToLowerInvariant() switch
-            {
-                "applepay" => "card/wallet+applepay",
-                "googlepay" => "card/wallet+googlepay",
-                _ => "card/wallet"
-            };
-
             var currency = request.Currency.Trim().ToUpperInvariant();
             var amountMinorUnits = ToMinorUnits(request.Amount, currency);
-            var expressTransactionRef = request.ProviderData?.TryGetValue("invoiceId", out var invoiceIdStr) == true &&
-                                        Guid.TryParse(invoiceIdStr, out var expressInvoiceGuid) &&
-                                        expressInvoiceGuid != Guid.Empty
-                ? expressInvoiceGuid.ToString()
-                : $"exp_{Guid.NewGuid():N}"[..20];
-            var isManualCapture = config.IsManualCapture;
+            var chargedAmount = FromMinorUnits(amountMinorUnits, currency);
+            var invoiceId = Guid.TryParse(request.ProviderData?.GetValueOrDefault("invoiceId"), out var parsedInvoiceId) && parsedInvoiceId != Guid.Empty
+                ? parsedInvoiceId
+                : Guid.NewGuid();
 
-            var authRequest = new WorldPayAuthorizationRequest
-            {
-                TransactionReference = expressTransactionRef,
-                Merchant = new WorldPayMerchant
-                {
-                    Entity = string.IsNullOrWhiteSpace(config.MerchantEntity) ? "default" : config.MerchantEntity
-                },
-                Instruction = new WorldPayInstruction
-                {
-                    Narrative = new WorldPayNarrative
-                    {
-                        Line1 = SanitizeNarrative(config.NarrativeLine1)
-                    },
-                    Value = new WorldPayValue
-                    {
-                        Currency = currency,
-                        Amount = amountMinorUnits
-                    },
-                    PaymentInstrument = new WorldPayPaymentInstrument
-                    {
-                        Type = instrumentType,
-                        WalletToken = request.PaymentToken
-                    },
-                    Settlement = new WorldPaySettlement
-                    {
-                        Auto = !isManualCapture
-                    }
-                },
-                Channel = "ecom"
-            };
-
-            var idempotencyKey = request.ProviderData?.GetValueOrDefault("idempotencyKey");
-            var json = JsonSerializer.Serialize(authRequest, WorldPayJsonOptions.Default);
-            using var httpRequest = CreateHttpRequest(
+            var transactionReference = BuildTransactionReference(invoiceId, request.ProviderData?.GetValueOrDefault("idempotencyKey"));
+            var call = await SendPaymentCallAsync(
                 config,
-                HttpMethod.Post,
-                "payments/authorizations",
-                PaymentsMediaType,
-                json,
-                PaymentsMediaType,
-                idempotencyKey: idempotencyKey,
-                correlationId: expressTransactionRef);
-            using var response = await SendAsync(httpRequest, cancellationToken);
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                PaymentsPath,
+                CreatePaymentRequest(
+                    config,
+                    invoiceId,
+                    transactionReference,
+                    method,
+                    new WorldPayPaymentInstrument { Type = "encrypted", WalletToken = request.PaymentToken },
+                    amountMinorUnits,
+                    currency,
+                    request.CustomerData.Email,
+                    ipAddress: null,
+                    threeDS: null),
+                invoiceId,
+                transactionReference,
+                amountMinorUnits,
+                currency,
+                cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("WorldPay express checkout failed: {StatusCode} - {Response}",
-                    response.StatusCode, TruncateForLog(responseBody));
-
-                var errorResponse = TryDeserializeError(responseBody);
-                return ExpressCheckoutResult.Failed(
-                    errorResponse?.Message ?? $"Payment failed with status {(int)response.StatusCode}",
-                    errorResponse?.ErrorName);
-            }
-
-            var authResponse = TryDeserialize<WorldPayAuthorizationResponse>(responseBody);
-            var outcome = authResponse?.Outcome?.Trim();
-            var transactionId = ExtractTransactionIdFromResponse(authResponse)
-                ?? $"wp_exp_{DateTime.UtcNow:yyyyMMddHHmmss}";
-            var resolvedAmount = FromMinorUnits(amountMinorUnits, currency);
-
-            if (string.Equals(outcome, "sentForSettlement", StringComparison.OrdinalIgnoreCase))
-            {
-                return ExpressCheckoutResult.Completed(transactionId, resolvedAmount);
-            }
-
-            if (string.Equals(outcome, "authorized", StringComparison.OrdinalIgnoreCase))
+            if (call.ErrorMessage is not null)
             {
                 return new ExpressCheckoutResult
                 {
-                    Success = true,
-                    Status = isManualCapture ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
-                    TransactionId = transactionId,
-                    Amount = resolvedAmount
+                    Success = false,
+                    Status = PaymentResultStatus.Failed,
+                    ErrorMessage = call.ErrorMessage,
+                    ErrorCode = call.ErrorCode,
+                    IsTransientFailure = call.IsOutcomeUnknown,
+                    IsDefinitive = call.IsDefinitive,
+                    GatewayReference = transactionReference
                 };
             }
 
-            return ExpressCheckoutResult.Failed($"Payment {outcome ?? "failed"}");
-        }
-        catch (HttpRequestException ex)
-        {
-            _logger.LogError(ex, "HTTP error calling WorldPay API for express checkout");
-            return ExpressCheckoutResult.Failed($"Network error: {ex.Message}");
+            var payment = call.Payment!;
+            var isAuthorized = NormalizeOutcome(payment.Outcome) == "authorized";
+            if (!isAuthorized && NormalizeOutcome(payment.Outcome) != "sentforsettlement")
+            {
+                // Express checkout has no 3DS step and nothing is charged before one, so this payment cannot continue
+                return ExpressCheckoutResult.Failed("This card needs verification. Please pay by card instead.", payment.Outcome);
+            }
+
+            return new ExpressCheckoutResult
+            {
+                Success = true,
+                Status = isAuthorized ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
+                TransactionId = ResolveTransactionId(payment, invoiceId),
+                GatewayReference = transactionReference,
+                Amount = chargedAmount
+            };
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error processing WorldPay express checkout");
+            _logger.LogError(ex, "Error preparing WorldPay express checkout");
             return ExpressCheckoutResult.Failed(ex.Message);
         }
     }
@@ -1294,12 +1554,19 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is not { IsConfigured: true })
         {
@@ -1326,69 +1593,46 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
-            var escapedLinkData = Uri.EscapeDataString(transactionId.Trim());
-            string settleUrl;
-            string? jsonBody;
-
-            if (amount.HasValue)
+            if (await ResolveAddressAsync(config, transactionId, "settle", cancellationToken) is not { } address)
             {
-                var normalizedCurrency = currencyCode!.Trim().ToUpperInvariant();
-                settleUrl = $"payments/settlements/partials/{escapedLinkData}";
+                return PaymentCaptureResult.Failure(NoLinkMessage);
+            }
 
-                var partialRequest = new
+            using var httpRequest = amount.HasValue
+                ? CreateActionRequest(config, address, PartialSettleAction, transactionId, new
                 {
-                    value = new
-                    {
-                        currency = normalizedCurrency,
-                        amount = ToMinorUnits(amount.Value, normalizedCurrency)
-                    },
-                    reference = BuildActionReference("ps", transactionId),
-                    sequence = new
-                    {
-                        number = 1,
-                        total = 1
-                    }
-                };
-                jsonBody = JsonSerializer.Serialize(partialRequest, WorldPayJsonOptions.Default);
-            }
-            else
-            {
-                settleUrl = $"payments/settlements/full/{escapedLinkData}";
-                jsonBody = null;
-            }
-
-            using var httpRequest = CreateHttpRequest(
-                config,
-                HttpMethod.Post,
-                settleUrl,
-                PaymentsMediaType,
-                jsonBody,
-                jsonBody is not null ? PaymentsMediaType : null,
-                idempotencyKey: null,
-                correlationId: transactionId);
+                    reference = BuildActionReference("ps", request.IdempotencyKey),
+                    value = CreateValue(amount.Value, currencyCode!),
+                    sequence = new { number = 1, total = 1 }
+                })
+                : CreateActionRequest(config, address, SettleAction, transactionId);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("WorldPay capture failed: {StatusCode} - {Response}",
-                    response.StatusCode, TruncateForLog(responseBody));
+                LogFailedResponse("capture", response, responseBody);
 
-                var errorResponse = TryDeserializeError(responseBody);
-                return PaymentCaptureResult.Failure(
-                    errorResponse?.Message ?? $"Capture failed with status {(int)response.StatusCode}",
-                    errorResponse?.ErrorName);
+                var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
+                var message = DescribeFailure(address, response.StatusCode, error) ?? $"Capture failed with status {(int)response.StatusCode}";
+                return IsOutcomeUnknown(response.StatusCode, error?.ErrorName)
+                    ? CaptureFailure.Unclear(message)
+                    : CaptureFailure.FromStatus((int)response.StatusCode, message, error?.ErrorName);
             }
 
-            var resolvedAmount = amount ?? TryExtractResponseAmount(responseBody, currencyCode ?? config.DefaultCurrency) ?? 0m;
+            // Refunds follow the links of the settlement, so its link data replaces the authorization's
+            var settledTransactionId = address.IsCardPayments
+                ? ReadCardPaymentsRefundLink(responseBody)
+                : MarkPaymentsApi(ExtractLinkData(TryDeserialize<WorldPayPaymentResponse>(responseBody)));
             return PaymentCaptureResult.Successful(
-                transactionId: transactionId,
-                amount: resolvedAmount);
+                settledTransactionId ?? transactionId,
+                amount ?? 0m,
+                replacePaymentTransactionId: settledTransactionId is not null);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error capturing WorldPay payment");
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -1410,34 +1654,26 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
-            var escapedLinkData = Uri.EscapeDataString(transactionId.Trim());
-            var cancelUrl = $"payments/authorizations/cancellations/{escapedLinkData}";
+            if (await ResolveAddressAsync(config, transactionId, "cancel", cancellationToken) is not { } address)
+            {
+                return PaymentVoidResult.Failure(NoLinkMessage);
+            }
 
-            using var httpRequest = CreateHttpRequest(
-                config,
-                HttpMethod.Post,
-                cancelUrl,
-                PaymentsMediaType,
-                jsonBody: null,
-                contentMediaType: null,
-                idempotencyKey: null,
-                correlationId: transactionId);
+            using var httpRequest = CreateActionRequest(config, address, CancelAction, transactionId);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("WorldPay void/cancellation failed: {StatusCode} - {Response}",
-                    response.StatusCode, TruncateForLog(responseBody));
+                LogFailedResponse("void", response, responseBody);
 
-                var errorResponse = TryDeserializeError(responseBody);
+                var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
                 return PaymentVoidResult.Failure(
-                    errorResponse?.Message ?? $"Void failed with status {(int)response.StatusCode}",
-                    errorResponse?.ErrorName);
+                    DescribeFailure(address, response.StatusCode, error) ?? $"Void failed with status {(int)response.StatusCode}",
+                    error?.ErrorName);
             }
 
-            var resolvedId = TryExtractCommandOrPaymentId(responseBody) ?? transactionId;
-            return PaymentVoidResult.Successful(resolvedId);
+            return PaymentVoidResult.Successful(transactionId);
         }
         catch (Exception ex)
         {
@@ -1458,148 +1694,115 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("WorldPay is not configured.");
+            return RefundResult.Refused("WorldPay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for WorldPay refund.");
+            return RefundResult.Refused("Transaction ID is required for WorldPay refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
-            var escapedLinkData = Uri.EscapeDataString(request.TransactionId.Trim());
-
             var isFullRefund = !request.Amount.HasValue ||
                                (!request.IsPartialRefund &&
                                 request.OriginalAmount.HasValue &&
                                 request.Amount.Value >= request.OriginalAmount.Value);
 
+            if (!isFullRefund && string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                return RefundResult.Refused("Currency code is required for WorldPay partial refund.");
+            }
+
+            if (await ResolveAddressAsync(config, request.TransactionId, "refund", cancellationToken) is not { } address)
+            {
+                return RefundResult.Refused(NoLinkMessage);
+            }
+
+            var correlationId = request.PaymentId.ToString();
+
             if (!isFullRefund)
             {
-                if (string.IsNullOrWhiteSpace(request.CurrencyCode))
+                // WorldPay sends this reference back in the refund's webhooks, which is how they find the refund
+                var reference = BuildActionReference("pr", request.IdempotencyKey);
+                using var httpRequest = CreateActionRequest(config, address, PartialRefundAction, correlationId, new
                 {
-                    return RefundResult.Failure("Currency code is required for WorldPay partial refund.");
-                }
-
-                var currency = request.CurrencyCode.Trim().ToUpperInvariant();
-                var partialUrl = $"payments/settlements/refunds/partials/{escapedLinkData}";
-                var partialBody = new
-                {
-                    value = new
-                    {
-                        currency,
-                        amount = ToMinorUnits(request.Amount!.Value, currency)
-                    },
-                    reference = BuildActionReference("pr", request.TransactionId, request.IdempotencyKey)
-                };
-
-                var json = JsonSerializer.Serialize(partialBody, WorldPayJsonOptions.Default);
-                using var httpRequest = CreateHttpRequest(
-                    config,
-                    HttpMethod.Post,
-                    partialUrl,
-                    PaymentsMediaType,
-                    json,
-                    PaymentsMediaType,
-                    idempotencyKey: request.IdempotencyKey,
-                    correlationId: request.PaymentId.ToString());
+                    reference,
+                    value = CreateValue(request.Amount!.Value, request.CurrencyCode!)
+                }, request.IdempotencyKey);
+                isSent = true;
                 using var response = await SendAsync(httpRequest, cancellationToken);
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogWarning("WorldPay partial refund failed: {StatusCode} - {Response}",
-                        response.StatusCode, TruncateForLog(responseBody));
+                    LogFailedResponse("partial refund", response, responseBody);
 
-                    var errorResponse = TryDeserializeError(responseBody);
-                    return RefundResult.Failure(
-                        errorResponse?.Message ?? $"Partial refund failed with status {(int)response.StatusCode}",
-                        errorResponse?.ErrorName);
+                    var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
+                    if (IsOutcomeUnknown(response.StatusCode, error?.ErrorName))
+                    {
+                        return RefundResult.Failure(UnknownRefundMessage, error?.ErrorName);
+                    }
+
+                    return RefundResult.Refused(
+                        DescribeFailure(address, response.StatusCode, error) ?? $"Partial refund failed with status {(int)response.StatusCode}",
+                        error?.ErrorName);
                 }
 
-                var refundTxId = TryExtractCommandId(responseBody)
-                    ?? Guid.NewGuid().ToString("N");
-                return RefundResult.Successful(refundTxId, request.Amount.Value);
+                return RefundResult.Successful(reference, request.Amount.Value);
             }
 
-            // Full refund: call payments/settlements/refunds/full/{linkData} first
-            var fullRefundUrl = $"payments/settlements/refunds/full/{escapedLinkData}";
-            using var fullRefundRequest = CreateHttpRequest(
-                config,
-                HttpMethod.Post,
-                fullRefundUrl,
-                PaymentsMediaType,
-                jsonBody: null,
-                contentMediaType: null,
-                idempotencyKey: request.IdempotencyKey,
-                correlationId: request.PaymentId.ToString());
+            using var fullRefundRequest = CreateActionRequest(config, address, RefundAction, correlationId, idempotencyKey: request.IdempotencyKey);
+            isSent = true;
             using var fullRefundResponse = await SendAsync(fullRefundRequest, cancellationToken);
             var fullRefundBody = await fullRefundResponse.Content.ReadAsStringAsync(cancellationToken);
+            var refundedAmount = request.Amount ?? request.OriginalAmount ?? 0m;
 
             if (fullRefundResponse.IsSuccessStatusCode)
             {
-                var refundTxId = TryExtractCommandId(fullRefundBody)
-                    ?? Guid.NewGuid().ToString("N");
-                var refundedAmount = request.Amount
-                    ?? request.OriginalAmount
-                    ?? TryExtractResponseAmount(fullRefundBody, request.CurrencyCode ?? config.DefaultCurrency)
-                    ?? 0m;
-                return RefundResult.Successful(refundTxId, refundedAmount);
+                return RefundResult.Successful(ResolveActionId(fullRefundBody), refundedAmount);
             }
 
-            var fullRefundError = TryDeserializeError(fullRefundBody);
+            LogFailedResponse("refund", fullRefundResponse, fullRefundBody);
+            var fullRefundError = TryDeserialize<WorldPayErrorResponse>(fullRefundBody);
+            if (IsOutcomeUnknown(fullRefundResponse.StatusCode, fullRefundError?.ErrorName))
+            {
+                return RefundResult.Failure(UnknownRefundMessage, fullRefundError?.ErrorName);
+            }
 
             // Fall back to authorization cancellation ONLY if the payment appears unsettled
             if (IsPotentiallyUnsettledError(fullRefundResponse.StatusCode, fullRefundError, fullRefundBody))
             {
-                var cancelUrl = $"payments/authorizations/cancellations/{escapedLinkData}";
-                using var cancelRequest = CreateHttpRequest(
-                    config,
-                    HttpMethod.Post,
-                    cancelUrl,
-                    PaymentsMediaType,
-                    jsonBody: null,
-                    contentMediaType: null,
-                    idempotencyKey: request.IdempotencyKey,
-                    correlationId: request.PaymentId.ToString());
+                using var cancelRequest = CreateActionRequest(config, address, CancelAction, correlationId, idempotencyKey: request.IdempotencyKey);
                 using var cancelResponse = await SendAsync(cancelRequest, cancellationToken);
                 var cancelBody = await cancelResponse.Content.ReadAsStringAsync(cancellationToken);
 
                 if (cancelResponse.IsSuccessStatusCode)
                 {
-                    var cancelTxId = TryExtractCommandId(cancelBody)
-                        ?? Guid.NewGuid().ToString("N");
-                    return RefundResult.Successful(
-                        cancelTxId,
-                        request.Amount ?? request.OriginalAmount ?? 0m);
+                    return RefundResult.Successful(ResolveActionId(cancelBody), refundedAmount);
                 }
 
-                _logger.LogWarning(
-                    "WorldPay full refund ({RefundStatus}) and unsettled cancellation fallback ({CancelStatus}) both failed for {TransactionId}",
-                    fullRefundResponse.StatusCode,
-                    cancelResponse.StatusCode,
-                    request.TransactionId);
-            }
-            else
-            {
-                _logger.LogWarning("WorldPay full refund failed: {StatusCode} - {Response}",
-                    fullRefundResponse.StatusCode, TruncateForLog(fullRefundBody));
+                LogFailedResponse("cancellation in place of a refund", cancelResponse, cancelBody);
+                if (IsOutcomeUnknown(cancelResponse.StatusCode, TryDeserialize<WorldPayErrorResponse>(cancelBody)?.ErrorName))
+                {
+                    return RefundResult.Failure(UnknownRefundMessage);
+                }
             }
 
-            return RefundResult.Failure(
-                fullRefundError?.Message ?? $"Refund failed with status {(int)fullRefundResponse.StatusCode}",
+            return RefundResult.Refused(
+                DescribeFailure(address, fullRefundResponse.StatusCode, fullRefundError) ?? $"Refund failed with status {(int)fullRefundResponse.StatusCode}",
                 fullRefundError?.ErrorName);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error refunding WorldPay payment");
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, UnknownRefundMessage, isSent);
         }
     }
 
@@ -1693,50 +1896,46 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             var paymentId = details?.PaymentId;
             var commandId = details?.CommandId;
 
-            Guid? invoiceId = null;
-            if (!string.IsNullOrWhiteSpace(txRef) && Guid.TryParse(txRef, out var parsedInvoiceId))
-            {
-                invoiceId = parsedInvoiceId;
-            }
+            var invoiceId = ParseInvoiceId(txRef);
 
             var eventType = normalizedType switch
             {
+                // WorldPay may still cancel this payment for a mismatch. Its next event says whether it did.
+                "authorized" when _config is { IsManualCapture: false, CancelsOnSecurityCodeMismatch: true } => WebhookEventType.Unknown,
                 "authorized" => WebhookEventType.PaymentCompleted,
                 "sentforsettlement" => WebhookEventType.PaymentCompleted,
                 "sentforrefund" or "refunded" => WebhookEventType.RefundCompleted,
-                "cancelled" or "sentforcancellation" => WebhookEventType.PaymentCancelled,
+                "cancelled" or "sentforcancellation" or "expired" => WebhookEventType.PaymentCancelled,
                 "refused" => WebhookEventType.PaymentFailed,
-                "chargedback" or "chargebackopened" => WebhookEventType.DisputeOpened,
-                "refundfailed" => WebhookEventType.Unknown,
+                // Payouts have an event with the same name
+                "error" when NormalizeOutcome(details?.Classification) is null or "payment" => WebhookEventType.PaymentFailed,
+                // The money went back to the shopper
+                "chargedback" => WebhookEventType.DisputeResolved,
+                "chargebackopened" => WebhookEventType.DisputeOpened,
+                // The shopper disputes the payment. Nothing is decided yet.
+                "informationrequested" when NormalizeOutcome(details?.Classification) == "chargeback" => WebhookEventType.DisputeOpened,
+                "refundfailed" => WebhookEventType.RefundFailed,
                 _ => WebhookEventType.Unknown
             };
 
             string? originalTransactionId = null;
             string transactionId;
 
-            if (eventType is WebhookEventType.RefundCompleted or WebhookEventType.DisputeOpened)
+            var isDispute = eventType is WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved;
+            if (isDispute || eventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed)
             {
                 originalTransactionId = !string.IsNullOrWhiteSpace(paymentId) ? paymentId : txRef;
-                transactionId = !string.IsNullOrWhiteSpace(commandId)
-                    ? commandId
-                    : (!string.IsNullOrWhiteSpace(paymentId)
-                        ? paymentId
-                        : (txRef ?? $"wp_webhook_{DateTime.UtcNow:yyyyMMddHHmmss}"));
+                transactionId = (isDispute ? null : NullIfWhiteSpace(details?.Reference))
+                    ?? NullIfWhiteSpace(commandId)
+                    ?? NullIfWhiteSpace(paymentId)
+                    ?? txRef
+                    ?? $"wp_webhook_{DateTime.UtcNow:yyyyMMddHHmmss}";
             }
             else
             {
                 transactionId = !string.IsNullOrWhiteSpace(paymentId)
                     ? paymentId
                     : (txRef ?? $"wp_webhook_{DateTime.UtcNow:yyyyMMddHHmmss}");
-            }
-
-            if (normalizedType == "refundfailed")
-            {
-                _logger.LogWarning(
-                    "WorldPay refundFailed webhook received for transaction {TransactionId} (invoice {InvoiceId}). " +
-                    "Ignoring without altering original payment status.",
-                    transactionId,
-                    invoiceId);
             }
 
             var defaultCurrency = _config?.DefaultCurrency ?? "GBP";
@@ -1769,15 +1968,24 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 ? webhookEvent.EventId
                 : $"{rawEventType}:{transactionId}:{webhookEvent.EventTimestamp}";
 
-            return Task.FromResult(WebhookProcessingResult.Successful(
-                eventType: eventType,
-                transactionId: transactionId,
-                invoiceId: invoiceId,
-                amount: amount,
-                eventId: eventId,
-                currencyCode: webhookCurrency,
-                originalTransactionId: originalTransactionId,
-                isAuthorizedOnly: string.Equals(normalizedType, "authorized", StringComparison.Ordinal)));
+            return Task.FromResult(new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = eventType,
+                TransactionId = transactionId,
+                GatewayReference = NullIfWhiteSpace(txRef),
+                InvoiceId = invoiceId,
+                Amount = amount,
+                EventId = eventId,
+                CurrencyCode = webhookCurrency,
+                OriginalTransactionId = originalTransactionId,
+                DisputeOutcome = eventType == WebhookEventType.DisputeResolved ? "lost" : null,
+                OccurredAtUtc = isDispute &&
+                    DateTime.TryParse(webhookEvent.EventTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var occurredAtUtc)
+                        ? occurredAtUtc
+                        : null,
+                IsAuthorizedOnly = string.Equals(normalizedType, "authorized", StringComparison.Ordinal)
+            });
         }
         catch (Exception ex)
         {
@@ -1838,19 +2046,35 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             },
             new()
             {
+                EventType = "error",
+                DisplayName = "Payment Error",
+                Description = "Fired when a payment wasn't completed and the customer may try again.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentFailed
+            },
+            new()
+            {
+                EventType = "expired",
+                DisplayName = "Authorization Expired",
+                Description = "Fired when an authorization ends before it was captured or cancelled.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentCancelled
+            },
+            new()
+            {
                 EventType = "chargedBack",
                 DisplayName = "Charged Back",
-                Description = "Fired when a chargeback/dispute is opened against a payment.",
+                Description = "Fired when a payment was charged back, so the money went back to the shopper.",
                 Category = WebhookEventCategory.Dispute,
-                MerchelloEventType = WebhookEventType.DisputeOpened
+                MerchelloEventType = WebhookEventType.DisputeResolved
             },
             new()
             {
                 EventType = "refundFailed",
                 DisplayName = "Refund Failed",
-                Description = "Fired when a refund fails (logged without failing the original payment).",
+                Description = "Fired when a refund could not be processed and the funds were returned to the merchant.",
                 Category = WebhookEventCategory.Refund,
-                MerchelloEventType = WebhookEventType.Unknown
+                MerchelloEventType = WebhookEventType.RefundFailed
             }
         ];
 
@@ -1881,7 +2105,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 : (config?.DefaultCurrency ?? "GBP");
             var exponent = _currencyService?.GetDecimalPlaces(currency) ?? 2;
             var isRefundEvent = string.Equals(parameters.EventType, "sentForRefund", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parameters.EventType, "refunded", StringComparison.OrdinalIgnoreCase);
+                || string.Equals(parameters.EventType, "refunded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parameters.EventType, "refundFailed", StringComparison.OrdinalIgnoreCase);
 
             var webhookPayload = new
             {
@@ -1933,37 +2158,106 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         WorldPayConfig config,
         HttpMethod method,
         string relativeUri,
-        string acceptMediaType,
-        string? jsonBody = null,
-        string? contentMediaType = null,
-        string? idempotencyKey = null,
-        string? correlationId = null)
+        object? body = null,
+        string mediaType = JsonMediaType)
     {
         var request = new HttpRequestMessage(method, new Uri(config.BaseAddress!, relativeUri));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuthCredentials);
         request.Headers.Add("WP-Api-Version", ApiVersion);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptMediaType));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
 
-        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+        if (body is not null)
         {
-            request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey.Trim());
-        }
-
-        var effectiveCorrelationId = !string.IsNullOrWhiteSpace(correlationId)
-            ? correlationId.Trim()
-            : (!string.IsNullOrWhiteSpace(idempotencyKey) ? idempotencyKey.Trim() : null);
-        if (!string.IsNullOrWhiteSpace(effectiveCorrelationId))
-        {
-            request.Headers.TryAddWithoutValidation("WP-CorrelationId", effectiveCorrelationId);
-        }
-
-        if (jsonBody is not null)
-        {
-            request.Content = new StringContent(jsonBody, Encoding.UTF8, contentMediaType ?? PaymentsMediaType);
+            request.Content = new StringContent(
+                JsonSerializer.Serialize(body, WorldPayJsonOptions.Default),
+                Encoding.UTF8,
+                mediaType);
         }
 
         return request;
     }
+
+    /// <summary>
+    /// Actions on a payment need its link data. A payment recorded from a webhook or a query only has the payment ID, and
+    /// that is never sent in its place: the lookup gives the link data, or staff must use WorldPay's dashboard.
+    /// See: https://docs.worldpay.com/access/products/payment-queries/retrieve-by-payment-id
+    /// </summary>
+    /// <param name="config">The provider settings.</param>
+    /// <param name="transactionId">The recorded transaction ID.</param>
+    /// <param name="actionName">Part of the link that is preferred, e.g. "refund".</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Null when WorldPay gives no link for this payment.</returns>
+    private async Task<WorldPayPaymentAddress?> ResolveAddressAsync(
+        WorldPayConfig config,
+        string transactionId,
+        string actionName,
+        CancellationToken cancellationToken)
+    {
+        const int maxPaymentIdLength = 36;
+        var id = transactionId.Trim();
+        if (id.Length > maxPaymentIdLength || !id.StartsWith("pay", StringComparison.Ordinal))
+        {
+            return ReadAddress(id);
+        }
+
+        var payment = await GetPaymentQueryAsync<WorldPayQueriedPayment>(
+            config,
+            $"{PaymentQueriesPath}/{Uri.EscapeDataString(id)}",
+            cancellationToken);
+        var address = (payment?.Actions?.Values.Select(action => action?.Href) ?? [])
+            .Concat(payment?.Links?.Values.Select(ReadHref) ?? [])
+            .Select(href => href?.Split('?', '#')[0].TrimEnd('/'))
+            .OfType<string>()
+            .Where(href => href.Contains("/payments/", StringComparison.OrdinalIgnoreCase) &&
+                           !href.Contains(PaymentQueriesPath, StringComparison.OrdinalIgnoreCase) &&
+                           !href.Contains('{'))
+            .OrderByDescending(IsLinkForAction)
+            .Select(href => ExtractLinkData(href) is { } linkData
+                ? new WorldPayPaymentAddress(linkData, IsCardPayments: false)
+                : new WorldPayPaymentAddress(ReadLastSegment(href), IsCardPayments: true))
+            .FirstOrDefault(candidate => candidate.LinkData.Length > 0 && candidate.LinkData != id);
+        if (address is null)
+        {
+            _logger.LogWarning("WorldPay gave no link for payment {PaymentId}, so Merchello cannot change it.", id);
+        }
+
+        return address;
+
+        // Refund links have "settlements" in their path as well
+        bool IsLinkForAction(string href) =>
+            href.Contains(actionName, StringComparison.OrdinalIgnoreCase) &&
+            (actionName == "refund" || !href.Contains("refund", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ReadHref(JsonElement link) =>
+        link.ValueKind == JsonValueKind.Object &&
+        link.TryGetProperty("href", out var href) &&
+        href.ValueKind == JsonValueKind.String
+            ? href.GetString()
+            : null;
+
+    private static string BuildActionUrl(string linkData, string action) =>
+        $"{PaymentsPath}/{Uri.EscapeDataString(linkData.Trim())}/{action}";
+
+    /// <summary>
+    /// Whether a payment call that failed this way may still have charged the shopper.
+    /// See: https://docs.worldpay.com/access/products/reference/worldpay-error-responses
+    /// </summary>
+    private static bool IsOutcomeUnknown(HttpStatusCode statusCode, string? errorName) =>
+        statusCode == HttpStatusCode.RequestTimeout ||
+        (int)statusCode >= 500 ||
+        // The first attempt got through, and its result is not in this response
+        errorName is "transactionReferenceIsADuplicate" or "transactionHasAlreadyBeenProcessed";
+
+    private static string? NormalizeOutcome(string? outcome) => outcome?.Trim().ToLowerInvariant();
+
+    private void LogFailedResponse(string operation, HttpResponseMessage response, string responseBody) =>
+        _logger.LogWarning(
+            "WorldPay {Operation} failed: {StatusCode} (WP-CorrelationId {CorrelationId}) - {Response}",
+            operation,
+            response.StatusCode,
+            response.Headers.TryGetValues("WP-CorrelationId", out var values) ? values.FirstOrDefault() : null,
+            TruncateForLog(responseBody));
 
     private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         GetHttpClient().SendAsync(request, cancellationToken);
@@ -1976,6 +2270,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         }
 
         return (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
+    }
+
+    private WorldPayValue CreateValue(decimal amount, string currencyCode)
+    {
+        var currency = currencyCode.Trim().ToUpperInvariant();
+        return new WorldPayValue { Currency = currency, Amount = ToMinorUnits(amount, currency) };
     }
 
     private decimal FromMinorUnits(long minorUnits, string currencyCode)
@@ -2035,30 +2335,16 @@ public class WorldPayPaymentProvider : PaymentProviderBase
     {
         if (_serviceScopeFactory is not null)
         {
-            try
+            using var scope = _serviceScopeFactory.CreateScope();
+            var scopedSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+            if (scopedSettingsService is not null)
             {
-                using var scope = _serviceScopeFactory.CreateScope();
-                var scopedSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-                if (scopedSettingsService is not null)
-                {
-                    return (await scopedSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to resolve runtime store settings via scope in WorldPayPaymentProvider; falling back.");
+                return (await scopedSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
             }
         }
         else if (_storeSettingsService is not null)
         {
-            try
-            {
-                return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to resolve runtime store settings in WorldPayPaymentProvider; falling back to appsettings.");
-            }
+            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
         }
 
         return _merchelloSettings?.Value;
@@ -2182,39 +2468,28 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                host.Equals("cn-apple-pay-gateway-cert.apple.com", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string SanitizeNarrative(string? rawNarrative, string fallback = "Payment")
+    private static string ResolveWalletDisplayName(WorldPayConfig config) =>
+        NullIfWhiteSpace(config.NarrativeLine1) ?? "Store";
+
+    // WorldPay accepts only unaccented letters, digits, spaces and , . / - in the statement text
+    private static string SanitizeNarrative(string? rawNarrative)
     {
-        if (string.IsNullOrWhiteSpace(rawNarrative))
-        {
-            return fallback;
-        }
+        var characters = (rawNarrative ?? string.Empty)
+            .Normalize(NormalizationForm.FormD)
+            .Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is ' ' or ',' or '.' or '/' or '-')
+            .ToArray();
 
-        var builder = new StringBuilder(Math.Min(rawNarrative.Length, MaxNarrativeLength));
-        foreach (var ch in rawNarrative.Trim())
-        {
-            if (char.IsControl(ch))
-            {
-                continue;
-            }
-
-            builder.Append(ch);
-            if (builder.Length == MaxNarrativeLength)
-            {
-                break;
-            }
-        }
-
-        var sanitized = builder.ToString().Trim();
-        return string.IsNullOrWhiteSpace(sanitized) ? fallback : sanitized;
+        return NullIfWhiteSpace(Truncate(new string(characters).Trim(), MaxNarrativeLength)) ?? "Payment";
     }
 
-    private static string BuildActionReference(string prefix, string transactionId, string? idempotencyKey = null)
+    /// <summary>
+    /// Builds a reference that is the same for every retry with one idempotency key, and unique without a key.
+    /// </summary>
+    private static string BuildActionReference(string prefix, string? idempotencyKey = null, int hashLength = 24)
     {
-        var seed = !string.IsNullOrWhiteSpace(idempotencyKey)
-            ? idempotencyKey.Trim()
-            : $"{transactionId}:{Guid.NewGuid():N}";
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(seed))).ToLowerInvariant();
-        return $"{prefix}-{hash[..24]}";
+        var seed = NullIfWhiteSpace(idempotencyKey) ?? Guid.NewGuid().ToString("N");
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)));
+        return $"{prefix}-{hash[..hashLength]}";
     }
 
     private static string? NormalizePem(string? pem)
@@ -2233,9 +2508,6 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         return trimmed;
     }
 
-    private static WorldPayErrorResponse? TryDeserializeError(string responseBody) =>
-        TryDeserialize<WorldPayErrorResponse>(responseBody);
-
     private static T? TryDeserialize<T>(string responseBody) where T : class
     {
         if (string.IsNullOrWhiteSpace(responseBody))
@@ -2253,106 +2525,9 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         }
     }
 
-    private static string? TryExtractCommandId(string responseBody)
-    {
-        if (string.IsNullOrWhiteSpace(responseBody))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(responseBody);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            if (doc.RootElement.TryGetProperty("commandId", out var cmdProp) &&
-                cmdProp.ValueKind == JsonValueKind.String &&
-                !string.IsNullOrWhiteSpace(cmdProp.GetString()))
-            {
-                return cmdProp.GetString();
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore non-JSON or empty responses
-        }
-
-        return null;
-    }
-
-    private static string? TryExtractCommandOrPaymentId(string responseBody)
-    {
-        if (string.IsNullOrWhiteSpace(responseBody))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(responseBody);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            if (doc.RootElement.TryGetProperty("commandId", out var cmdProp) &&
-                cmdProp.ValueKind == JsonValueKind.String &&
-                !string.IsNullOrWhiteSpace(cmdProp.GetString()))
-            {
-                return cmdProp.GetString();
-            }
-
-            if (doc.RootElement.TryGetProperty("paymentId", out var payProp) &&
-                payProp.ValueKind == JsonValueKind.String &&
-                !string.IsNullOrWhiteSpace(payProp.GetString()))
-            {
-                return payProp.GetString();
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore non-JSON or empty responses
-        }
-
-        return null;
-    }
-
-    private decimal? TryExtractResponseAmount(string responseBody, string currencyCode)
-    {
-        if (string.IsNullOrWhiteSpace(responseBody))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(responseBody);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            if (doc.RootElement.TryGetProperty("value", out var valueEl) &&
-                valueEl.ValueKind == JsonValueKind.Object &&
-                valueEl.TryGetProperty("amount", out var amountEl) &&
-                amountEl.TryGetInt64(out var minorUnits))
-            {
-                var currency = valueEl.TryGetProperty("currency", out var currEl) && currEl.ValueKind == JsonValueKind.String
-                    ? currEl.GetString() ?? currencyCode
-                    : currencyCode;
-                return FromMinorUnits(minorUnits, currency);
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore non-JSON response
-        }
-
-        return null;
-    }
+    // The payment ID is shared by every action on a payment, so it never identifies a refund
+    private static string ResolveActionId(string responseBody) =>
+        NullIfWhiteSpace(TryDeserialize<WorldPayPaymentResponse>(responseBody)?.CommandId) ?? RefundTransactionIds.MakeUp();
 
     private static bool IsPotentiallyUnsettledError(
         HttpStatusCode statusCode,
@@ -2370,6 +2545,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                combined.Contains("not allowed", StringComparison.OrdinalIgnoreCase) ||
                combined.Contains("authorized", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
 
     private static string TruncateForLog(string? value, int maxLength = 500)
     {
@@ -2404,47 +2585,29 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         return aBytes.Length == bBytes.Length && CryptographicOperations.FixedTimeEquals(aBytes, bBytes);
     }
 
-    private static string? ExtractTransactionIdFromResponse(WorldPayAuthorizationResponse? response)
+    /// <summary>
+    /// Later captures, voids and refunds need the link data. The payment ID only identifies the payment in webhooks.
+    /// </summary>
+    private static string ResolveTransactionId(WorldPayPaymentResponse payment, Guid invoiceId) =>
+        MarkPaymentsApi(ExtractLinkData(payment)) ?? NullIfWhiteSpace(payment.PaymentId) ?? $"wp_{invoiceId:N}_{DateTime.UtcNow:yyyyMMddHHmmss}";
+
+    private static string? ExtractLinkData(WorldPayPaymentResponse? payment) =>
+        ExtractLinkData(payment?.Links?.Self?.Href)
+        ?? payment?.Actions?.Values.Select(action => ExtractLinkData(action?.Href)).FirstOrDefault(linkData => linkData is not null);
+
+    /// <summary>
+    /// Reads the link data from <c>/api/payments/{linkData}[/{action}]</c>.
+    /// </summary>
+    private static string? ExtractLinkData(string? href)
     {
-        if (response is null)
+        const string marker = "/" + PaymentsPath + "/";
+        var start = href?.IndexOf(marker, StringComparison.OrdinalIgnoreCase) ?? -1;
+        if (start < 0)
         {
             return null;
         }
 
-        string?[] candidateHrefs =
-        [
-            response.Links?.Settle?.Href,
-            response.Links?.PartialSettle?.Href,
-            response.Links?.Refund?.Href,
-            response.Links?.PartialRefund?.Href,
-            response.Links?.Cancel?.Href,
-            response.Links?.Events?.Href
-        ];
-
-        foreach (var href in candidateHrefs)
-        {
-            var extracted = ExtractLastPathSegment(href);
-            if (!string.IsNullOrWhiteSpace(extracted))
-            {
-                return extracted;
-            }
-        }
-
-        return !string.IsNullOrWhiteSpace(response.PaymentId)
-            ? response.PaymentId.Trim()
-            : null;
-    }
-
-    private static string? ExtractLastPathSegment(string? href)
-    {
-        if (string.IsNullOrWhiteSpace(href))
-        {
-            return null;
-        }
-
-        var withoutQuery = href.Split('?', '#')[0].TrimEnd('/');
-        var lastSlash = withoutQuery.LastIndexOf('/');
-        var segment = lastSlash >= 0 ? withoutQuery[(lastSlash + 1)..] : withoutQuery;
-        return string.IsNullOrWhiteSpace(segment) ? null : segment;
+        var linkData = href![(start + marker.Length)..].Split('/', '?', '#')[0];
+        return NullIfWhiteSpace(Uri.UnescapeDataString(linkData));
     }
 }

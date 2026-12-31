@@ -1,4 +1,6 @@
-export interface AddressLookupProviderDto {
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
+
+export interface AddressLookupProviderDto extends ProviderSettingsScopeDto {
   alias: string;
   displayName: string;
   icon?: string;
@@ -8,8 +10,6 @@ export interface AddressLookupProviderDto {
   setupInstructions?: string;
   supportedCountries?: string[];
   isActive: boolean;
-  isStoreOverride?: boolean;
-  inheritsGlobal?: boolean;
   isConfigured?: boolean;
   configuration?: Record<string, string>;
 }
@@ -27,7 +27,9 @@ export interface AddressLookupProviderFieldDto {
 }
 
 export interface SaveAddressLookupProviderSettingsDto {
-  configuration: Record<string, string>;
+  configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }
 
 export interface TestAddressLookupProviderResultDto {

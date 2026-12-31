@@ -21,7 +21,13 @@ public class McpAuditService(
     public const string EntityTypeActionProposal = "McpActionProposal";
     public const string EntityTypeToolCall = "McpToolCall";
 
-    public async Task RecordAsync(RecordMcpAuditParameters parameters, CancellationToken ct = default)
+    // Length of the AuditTrailEntry.IpAddress column.
+    private const int MaxIpAddressLength = 45;
+
+    public Task RecordAsync(RecordMcpAuditParameters parameters, CancellationToken ct = default) =>
+        TryRecordAsync(parameters, ct);
+
+    public async Task<bool> TryRecordAsync(RecordMcpAuditParameters parameters, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
 
@@ -46,10 +52,9 @@ public class McpAuditService(
 
             if (!string.IsNullOrWhiteSpace(parameters.IpHash))
             {
-                // AuditTrailEntry.IpAddress max length is 45 chars; store truncated non-reversible hash prefix
-                entry.IpAddress = parameters.IpHash.Length > 32
-                    ? $"h:{parameters.IpHash[..32]}"
-                    : $"h:{parameters.IpHash}";
+                entry.IpAddress = parameters.IpHash.Length > MaxIpAddressLength
+                    ? parameters.IpHash[..MaxIpAddressLength]
+                    : parameters.IpHash;
             }
 
             using var scope = efCoreScopeProvider.CreateScope();
@@ -60,6 +65,7 @@ public class McpAuditService(
                 return true;
             });
             scope.Complete();
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -69,6 +75,7 @@ public class McpAuditService(
                 parameters.ActionDescription,
                 parameters.EntityType,
                 parameters.EntityId);
+            return false;
         }
     }
 

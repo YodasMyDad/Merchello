@@ -37,7 +37,7 @@ public sealed class DiscountCodeAppliedTrigger(TriggerInfrastructure infrastruct
             AppliedAtUtc = notification.AppliedAtUtc
         };
 
-        yield return CreateTriggerEvent(notification, output, notification.BasketId, notification.DiscountId, notification.AppliedAtUtc);
+        yield return CreateTriggerEvent(notification, output, notification.BasketId, notification.DiscountId, notification.EventId);
     }
 
     protected override bool CanHandle(DiscountCodeAppliedTriggerOutput output, DiscountCodeAppliedTriggerSettings? settings) =>

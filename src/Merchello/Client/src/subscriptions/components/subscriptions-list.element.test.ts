@@ -5,10 +5,13 @@ import type {
   SubscriptionPageDto,
 } from "@subscriptions/types/subscription.types.js";
 
-const { getSubscriptions, getSubscriptionMetrics, getSubscription } = vi.hoisted(() => ({
+const { getSubscriptions, getSubscriptionMetrics, getSubscription, updateSubscriptionShippingAddress, updateSubscriptionQuantity, openModal } = vi.hoisted(() => ({
   getSubscriptions: vi.fn(),
   getSubscriptionMetrics: vi.fn(),
   getSubscription: vi.fn(),
+  updateSubscriptionShippingAddress: vi.fn(),
+  updateSubscriptionQuantity: vi.fn(),
+  openModal: vi.fn(),
 }));
 
 vi.mock("@umbraco-cms/backoffice/external/lit", () => {
@@ -36,7 +39,9 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
 vi.mock("@umbraco-cms/backoffice/element-api", () => ({
   UmbElementMixin: (base: typeof HTMLElement) =>
     class extends base {
-      consumeContext(): void {}
+      consumeContext(token: symbol, receive: (context: unknown) => void): void {
+        if (token.description === "UMB_MODAL_MANAGER_CONTEXT") receive({ open: openModal });
+      }
       observe(): void {}
     },
 }));
@@ -58,6 +63,8 @@ vi.mock("@api/merchello-api.js", () => ({
     getSubscriptions,
     getSubscriptionMetrics,
     getSubscription,
+    updateSubscriptionShippingAddress,
+    updateSubscriptionQuantity,
     getCountries: vi.fn().mockResolvedValue({ data: [] }),
     getLocalityRegions: vi.fn().mockResolvedValue({ data: [] }),
   },
@@ -90,6 +97,7 @@ vi.mock("@permissions/services/permissions.store.js", () => ({
   }),
 }));
 
+import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 import { MerchelloSubscriptionsListElement } from "@subscriptions/components/subscriptions-list.element.js";
 
 interface SubscriptionsTestAccess {
@@ -99,6 +107,13 @@ interface SubscriptionsTestAccess {
   _loading: boolean;
   _errorMessage: string | null;
   _loadData(): Promise<void>;
+  _selected: { id: string; quantity?: number; renewalTotal?: number } | null;
+  _editQuantity: string;
+  _editAddress: { countryCode?: string };
+  _isEditingAddress: boolean;
+  _busyId: string | null;
+  _handleSaveShippingAddress(): Promise<void>;
+  _handleUpdateQuantity(): Promise<void>;
 }
 
 interface Deferred<T> {
@@ -294,5 +309,138 @@ describe("MerchelloSubscriptionsListElement out-of-order response handling", () 
 
     expect(access._items.map((x) => x.id)).toEqual(["sub-b"]);
     expect(access._metrics?.activeCount).toBe(1);
+  });
+
+  describe("an address that makes renewals cost more", () => {
+    const address = { countryCode: "FR" };
+
+    function refuseWith(total: number): { error: RenewalPriceChangeError } {
+      return {
+        error: new RenewalPriceChangeError({
+          error: "Each renewal would cost more.",
+          currentRenewalTotal: 14,
+          formattedCurrentRenewalTotal: "£14.00",
+          newRenewalTotal: total,
+          formattedNewRenewalTotal: `£${total}.00`,
+          currencyCode: "GBP",
+        }),
+      };
+    }
+
+    async function editAddress(): Promise<SubscriptionsTestAccess> {
+      getSubscriptions.mockResolvedValue({ data: createPage([createSubscription("sub-1", "Coffee")], 1) });
+      getSubscriptionMetrics.mockResolvedValue({ data: createMetrics(1) });
+      const el = new MerchelloSubscriptionsListElement();
+      document.body.appendChild(el);
+      const access = el as unknown as SubscriptionsTestAccess;
+      await access._loadData();
+      access._selected = { id: "sub-1" };
+      access._editAddress = address;
+      access._isEditingAddress = true;
+      updateSubscriptionShippingAddress.mockReset();
+      openModal.mockReset();
+      return access;
+    }
+
+    it("is saved only after staff confirm each new total", async () => {
+      const access = await editAddress();
+      openModal.mockReturnValue({ onSubmit: () => Promise.resolve() });
+      updateSubscriptionShippingAddress
+        .mockResolvedValueOnce(refuseWith(19))
+        .mockResolvedValueOnce(refuseWith(24))
+        .mockResolvedValueOnce({ data: { id: "sub-1", shippingAddress: address } });
+
+      await access._handleSaveShippingAddress();
+
+      expect(updateSubscriptionShippingAddress.mock.calls).toEqual([
+        ["sub-1", address, undefined],
+        ["sub-1", address, 19],
+        ["sub-1", address, 24],
+      ]);
+      expect((openModal.mock.calls[0]![2] as { data: { content: string } }).data.content).toContain("£14.00 to £19.00");
+      expect(access._isEditingAddress).toBe(false);
+    });
+
+    it("changes nothing when staff say no", async () => {
+      const access = await editAddress();
+      openModal.mockReturnValue({ onSubmit: () => Promise.reject(new Error("closed")) });
+      updateSubscriptionShippingAddress.mockResolvedValueOnce(refuseWith(19));
+
+      await access._handleSaveShippingAddress();
+
+      expect(updateSubscriptionShippingAddress).toHaveBeenCalledTimes(1);
+      expect(access._isEditingAddress).toBe(true);
+      expect(access._busyId).toBeNull();
+    });
+  });
+
+  describe("a higher quantity", () => {
+    const refuseWith = (total: number): { error: Error } => ({
+      error: new RenewalPriceChangeError({
+        error: "Each renewal would cost more.",
+        currentRenewalTotal: 14,
+        formattedCurrentRenewalTotal: "£14.00",
+        newRenewalTotal: total,
+        formattedNewRenewalTotal: `£${total}.00`,
+        currencyCode: "GBP",
+      }),
+    });
+
+    async function editQuantity(quantity: number): Promise<SubscriptionsTestAccess> {
+      getSubscriptions.mockResolvedValue({ data: createPage([createSubscription("sub-1", "Coffee")], 1) });
+      getSubscriptionMetrics.mockResolvedValue({ data: createMetrics(1) });
+      const el = new MerchelloSubscriptionsListElement();
+      document.body.appendChild(el);
+      const access = el as unknown as SubscriptionsTestAccess;
+      await access._loadData();
+      access._selected = { id: "sub-1", quantity: 2, renewalTotal: 14 };
+      access._editQuantity = String(quantity);
+      updateSubscriptionQuantity.mockReset();
+      openModal.mockReset();
+      return access;
+    }
+
+    it("is saved only after staff confirm each new total", async () => {
+      const access = await editQuantity(3);
+      openModal.mockReturnValue({ onSubmit: () => Promise.resolve() });
+      updateSubscriptionQuantity
+        .mockResolvedValueOnce(refuseWith(19))
+        .mockResolvedValueOnce(refuseWith(24))
+        .mockResolvedValueOnce({ data: { id: "sub-1", quantity: 3 } });
+
+      await access._handleUpdateQuantity();
+
+      expect(updateSubscriptionQuantity.mock.calls).toEqual([
+        ["sub-1", 3, 14],
+        ["sub-1", 3, 19],
+        ["sub-1", 3, 24],
+      ]);
+      expect((openModal.mock.calls[0]![2] as { data: { content: string } }).data.content).toContain(
+        "This quantity raises each renewal from £14.00 to £19.00",
+      );
+      expect(access._selected).toEqual({ id: "sub-1", quantity: 3 });
+    });
+
+    it("changes nothing when staff say no", async () => {
+      const access = await editQuantity(3);
+      openModal.mockReturnValue({ onSubmit: () => Promise.reject(new Error("closed")) });
+      updateSubscriptionQuantity.mockResolvedValueOnce(refuseWith(19));
+
+      await access._handleUpdateQuantity();
+
+      expect(updateSubscriptionQuantity).toHaveBeenCalledTimes(1);
+      expect(access._selected).toMatchObject({ quantity: 2 });
+      expect(access._busyId).toBeNull();
+    });
+
+    it("is not asked about when the quantity goes down", async () => {
+      const access = await editQuantity(1);
+      updateSubscriptionQuantity.mockResolvedValueOnce({ data: { id: "sub-1", quantity: 1 } });
+
+      await access._handleUpdateQuantity();
+
+      expect(updateSubscriptionQuantity.mock.calls).toEqual([["sub-1", 1, undefined]]);
+      expect(openModal).not.toHaveBeenCalled();
+    });
   });
 });

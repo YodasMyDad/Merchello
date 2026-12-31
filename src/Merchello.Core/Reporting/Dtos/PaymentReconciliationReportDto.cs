@@ -13,7 +13,16 @@ public class PaymentReconciliationReportDto
     public decimal TotalRefunded { get; set; }
     public decimal TotalChargedBack { get; set; }
     public decimal TotalOpenDisputes { get; set; }
+
+    /// <summary>
+    /// What was collected, less refunds and chargebacks. Gift cards are not in it: the shop got that money when it sold the card.
+    /// </summary>
     public decimal TotalNetCollected { get; set; }
+
+    /// <summary>
+    /// What customers paid with gift cards, less what was put back on them.
+    /// </summary>
+    public decimal TotalGiftCardsRedeemed { get; set; }
     public decimal TotalExpectedStoreAmount { get; set; }
     public decimal TotalGrossSettledAmount { get; set; }
     public decimal TotalSettledAmount { get; set; }

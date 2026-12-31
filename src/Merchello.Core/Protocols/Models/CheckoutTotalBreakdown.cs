@@ -9,7 +9,7 @@ public class CheckoutTotalBreakdown
     public required long Amount { get; init; }
 
     /// <summary>
-    /// Type: items_discount, subtotal, discount, fulfillment, tax, fee, total
+    /// Type: items_discount, subtotal, discount, fulfillment, tax, fee, adjustment, total
     /// </summary>
     public required string Type { get; init; }
 }

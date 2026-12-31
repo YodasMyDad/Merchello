@@ -1,11 +1,12 @@
 @model MerchelloProductAvailabilityViewModel
 @{
     var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
-    var lowStockThreshold = ViewData["LowStockThreshold"] is int threshold && threshold > 0 ? threshold : 5;
+    // Without the attribute the widget uses the value of the store, where 0 means that stock is never called low
+    int? lowStockThreshold = ViewData["LowStockThreshold"] is not int threshold ? 5 : threshold > 0 ? threshold : null;
 }
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-availability.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-availability.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-product-availability class="@Model.CssClass"
                                 product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"

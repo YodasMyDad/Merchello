@@ -115,7 +115,7 @@
                     }
                     @if (Model.ShowTaxNote && dp.IncludesTax)
                     {
-                        <span class="merchello-price__tax-note">@string.Format(CultureInfo.CurrentCulture, T("widget.incTaxRate", "inc. {0}% tax"), dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture))</span>
+                        <span class="merchello-price__tax-note">@string.Format(CultureInfo.CurrentCulture, T("widget.incTaxRate", "inc. {0}% tax"), dp.TaxRate.ToString("0.####", CultureInfo.InvariantCulture))</span>
                     }
                 </div>
             </div>

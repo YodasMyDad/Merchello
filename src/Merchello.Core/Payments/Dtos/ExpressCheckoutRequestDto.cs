@@ -31,6 +31,17 @@ public class ExpressCheckoutRequestDto
     public Dictionary<string, string>? ProviderData { get; set; }
 
     /// <summary>
+    /// The total the wallet showed when the shopper approved it, in <see cref="ApprovedCurrency"/>. A higher total is
+    /// refused before anything is charged. Without it the current total is charged, so always send it.
+    /// </summary>
+    public decimal? ApprovedTotal { get; set; }
+
+    /// <summary>
+    /// The currency (ISO 4217) of <see cref="ApprovedTotal"/>.
+    /// </summary>
+    public string? ApprovedCurrency { get; set; }
+
+    /// <summary>
     /// Whether the customer accepted store order terms (enforced server-side when required).
     /// </summary>
     public bool? AcceptedTerms { get; set; }

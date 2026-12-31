@@ -12,7 +12,7 @@ public class StageManageProductTypeMcpTool(IMcpProposalService proposalService) 
     public string Name => "stage_manage_product_type";
 
     public string Description =>
-        "Stages creation or rename of a ProductType for human review in Backoffice.";
+        "Stages creation or rename of a ProductType for human review in Backoffice. When updating, fields you leave out stay as they are and null clears a value. The reviewer sees every changed field.";
 
     public string RequiredScope => McpScopes.CatalogStage;
 
@@ -21,9 +21,9 @@ public class StageManageProductTypeMcpTool(IMcpProposalService proposalService) 
     public bool IsStageTool => true;
 
     public string InputSchemaJson =>
-        """{"type":"object","required":["name"],"properties":{"id":{"type":"string","description":"Optional existing product type GUID to rename."},"name":{"type":"string"}}}""";
+        """{"type":"object","required":["name"],"properties":{"id":{"type":"string","description":"Optional existing product type GUID to rename."},"name":{"type":"string","description":"The alias of the product type follows its name."}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

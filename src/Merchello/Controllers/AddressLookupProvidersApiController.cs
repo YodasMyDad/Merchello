@@ -153,14 +153,13 @@ public class AddressLookupProvidersApiController(
         if (provider.Metadata.RequiresApiCredentials)
         {
             var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [];
-            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-                provider.Setting?.StoreId,
+            var view = ProviderConfigurationView.Create(
+                provider.Setting,
+                ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
+                fields,
                 storeContext);
-            var effectiveValues = crossingGlobalToStore
-                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                : ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
 
-            if (!AreRequiredFieldsConfigured(provider.Metadata, fields, effectiveValues))
+            if (!AreRequiredFieldsConfigured(provider.Metadata, fields, view.FilledInKeys))
             {
                 return BadRequest("Configure required credentials before activating this provider.");
             }
@@ -227,52 +226,31 @@ public class AddressLookupProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [];
-        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
-
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            provider.Setting?.StoreId,
-            storeContext);
-        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-            filteredSubmitted,
-            existingValues,
-            fields);
-
-        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            Submitted = request.Configuration,
+            UseGlobalConfiguration = request.UseGlobalConfiguration ?? false,
+            Setting = provider.Setting,
+            Stored = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [],
+            StoreContext = storeContext
+        });
+        if (change.Error != null || change.KeepsStored)
+        {
+            return BadRequest(change.Error ?? "No settings were sent, so nothing was saved.");
         }
 
-        if (crossingGlobalToStore)
+        if (change.UsesGlobal)
         {
-            var missingRequiredSensitive = fields
-                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
-                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
-                            string.IsNullOrWhiteSpace(submittedVal) ||
-                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
-                .Select(f => f.Label)
-                .ToList();
-
-            if (missingRequiredSensitive.Count > 0)
+            if (!await providerManager.UseGlobalSettingsAsync(alias, cancellationToken))
             {
-                return BadRequest(
-                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+                return BadRequest("Failed to save provider settings.");
             }
+
+            return Ok(new { message = "This store now uses the global settings." });
         }
 
-        if (targetChanged &&
-            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-        {
-            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-        }
-
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            filteredSubmitted,
-            (crossingGlobalToStore || targetChanged) ? null : existingValues,
-            sensitiveKeys);
+        var mergedConfiguration = change.Values;
 
         if (string.Equals(provider.Metadata.Alias, "google-places", StringComparison.OrdinalIgnoreCase) &&
             mergedConfiguration.TryGetValue("allowedCountries", out var rawAllowedCountries))
@@ -323,7 +301,7 @@ public class AddressLookupProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -352,21 +330,11 @@ public class AddressLookupProvidersApiController(
     {
         var meta = registered.Metadata;
         var fields = (await registered.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [];
-        var parsed = registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson)
-            ? ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting.SettingsJson)
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        Dictionary<string, string>? config = null;
-        if (registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson))
-        {
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
-        }
-
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
-        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
-        var isConfigured = AreRequiredFieldsConfigured(meta, fields, parsed);
+        var view = ProviderConfigurationView.Create(
+            registered.Setting,
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting?.SettingsJson),
+            fields,
+            storeContext);
 
         return new AddressLookupProviderDto
         {
@@ -379,32 +347,33 @@ public class AddressLookupProvidersApiController(
             SetupInstructions = meta.SetupInstructions,
             SupportedCountries = meta.SupportedCountries?.ToArray(),
             IsActive = registered.IsActive,
-            IsStoreOverride = isStoreOverride,
-            InheritsGlobal = inheritsGlobal,
-            IsConfigured = isConfigured,
-            Configuration = config
+            IsStoreOverride = view.IsStoreOverride,
+            InheritsGlobal = view.InheritsGlobal,
+            UsesGlobalConfiguration = view.UsesGlobalConfiguration,
+            HasUnreadableConfiguration = view.HasUnreadableConfiguration,
+            NeedsSettingsChoice = view.NeedsSettingsChoice,
+            HasGlobalConfiguration = view.HasGlobalConfiguration,
+            GlobalConfigurationKeys = view.GlobalConfigurationKeys,
+            MissingConfigurationFields = view.MissingConfigurationFields,
+            IsConfigured = AreRequiredFieldsConfigured(meta, fields, view.FilledInKeys),
+            Configuration = view.Configuration
         };
     }
 
     private static bool AreRequiredFieldsConfigured(
         AddressLookupProviderMetadata meta,
         IReadOnlyList<ProviderConfigurationField> fields,
-        IReadOnlyDictionary<string, string> values)
+        IReadOnlySet<string> filledInKeys)
     {
         var requiredFields = fields.Where(f => f.IsRequired && !string.IsNullOrWhiteSpace(f.Key)).ToList();
         if (requiredFields.Count > 0)
         {
-            return requiredFields.All(f =>
-                values.TryGetValue(f.Key, out var val) &&
-                !string.IsNullOrWhiteSpace(val) &&
-                !ProviderSettingsMaskingHelper.IsMaskedValue(val));
+            return requiredFields.All(f => filledInKeys.Contains(f.Key));
         }
 
         if (meta.RequiresApiCredentials)
         {
-            return values.Values.Any(v =>
-                !string.IsNullOrWhiteSpace(v) &&
-                !ProviderSettingsMaskingHelper.IsMaskedValue(v));
+            return filledInKeys.Count > 0;
         }
 
         return true;

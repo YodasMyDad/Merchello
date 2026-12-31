@@ -53,6 +53,14 @@ public interface IStorefrontContextService
     void SetCurrency(string currencyCode);
 
     /// <summary>
+    /// Shows this one request in a currency and for a country that the customer did not choose, such as those of an agent's
+    /// checkout. The customer's own choice stays in their cookies: until the request ends, the setters above write none.
+    /// </summary>
+    void UseForThisRequest(string currencyCode, string? countryCode, string? regionCode)
+    {
+    }
+
+    /// <summary>
     /// Gets stock available to the current customer's location.
     /// Only counts stock from warehouses that can ship to their country/region.
     /// </summary>

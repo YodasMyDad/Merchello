@@ -2,6 +2,7 @@ using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,14 +34,17 @@ public sealed class CapturePaymentAction(
             return err!;
         }
 
-        if (settings.Amount.HasValue && settings.Amount.Value <= 0)
+        if (!TryParseAmountOrEverything(settings.Amount, nameof(settings.Amount), out var amount, out var amountErr))
+        {
+            return amountErr!;
+        }
+
+        if (amount <= 0m)
         {
             return FailValidation("Capture amount must be greater than zero when provided.");
         }
 
-        var idempotencyKey = !string.IsNullOrWhiteSpace(settings.IdempotencyKey)
-            ? settings.IdempotencyKey.Trim()
-            : $"automate-capture-{context.RunId:N}-{context.StepId:N}";
+        var idempotencyKey = ResolveIdempotencyKey(context, settings.IdempotencyKey, "automate-capture");
 
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
@@ -51,7 +55,7 @@ public sealed class CapturePaymentAction(
                 new CapturePaymentParameters
                 {
                     PaymentId = paymentId,
-                    Amount = settings.Amount,
+                    Amount = amount,
                     IsManualCapture = settings.IsManualCapture,
                     IdempotencyKey = idempotencyKey
                 },
@@ -59,7 +63,9 @@ public sealed class CapturePaymentAction(
 
             if (!result.Success || result.ResultObject is null)
             {
-                return FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
+                return result is CapturePaymentResult { IsOutcomeUnknown: true }
+                    ? FailWithUnknownOutcome(context, result, $"It is not known whether payment {paymentId} was captured.")
+                    : FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
             }
 
             var payment = result.ResultObject;

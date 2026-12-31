@@ -76,7 +76,7 @@ export class MerchelloActiveStoreController implements ReactiveController {
     return this.state.stores;
   }
 
-  async switchStore(storeId: string | undefined): Promise<ActiveStoreState> {
-    return setActiveStore(storeId);
+  async switchStore(storeId: string | undefined, leavePage?: () => void): Promise<ActiveStoreState> {
+    return setActiveStore(storeId, leavePage);
   }
 }

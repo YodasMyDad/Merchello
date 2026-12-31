@@ -47,3 +47,8 @@ vi.mock("@api/store-settings.js", () => ({
 
 // Mock fetch for API tests
 global.fetch = vi.fn();
+
+// The normal limit of one second is too short on a busy computer. A wait that succeeds still ends at once.
+const waitFor = vi.waitFor.bind(vi);
+vi.waitFor = (callback, options) =>
+  waitFor(callback, typeof options === "number" ? options : { timeout: 20_000, ...options });

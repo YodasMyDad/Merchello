@@ -28,6 +28,11 @@ public class ListStoresMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var includeInactive = McpToolJsonHelper.GetOptionalBool(arguments, "includeInactive") ?? false;
 
         if (multiStoreService == null)

@@ -70,6 +70,10 @@ public class DatabaseSearchProviderTests : IClassFixture<ServiceTestFixture>
         var deltaV1 = data.CreateProduct("Delta Carbon 10", deltaRoot, price: 200m);
         deltaV1.Sku = "RCR-10";
         data.CreateProductWarehouse(deltaV1, warehouse, stock: 3, trackStock: true);
+        foreach (var root in new[] { alphaRoot, betaRoot, gammaRoot, deltaRoot })
+        {
+            data.AddWarehouseToProductRoot(root, warehouse);
+        }
 
         // Must be excluded: NoIndex and Draft
         var hiddenRoot = data.CreateProductRoot("Alpha Hidden Merino", productType: shoesType);

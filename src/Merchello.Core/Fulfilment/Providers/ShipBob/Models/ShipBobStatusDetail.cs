@@ -13,6 +13,9 @@ public sealed record ShipBobStatusDetail
     [JsonPropertyName("name")]
     public string? Name { get; init; }
 
+    [JsonPropertyName("description")]
+    public string? Description { get; init; }
+
     [JsonPropertyName("exception_fulfillment_center_id")]
     public int? ExceptionFulfillmentCenterId { get; init; }
 }

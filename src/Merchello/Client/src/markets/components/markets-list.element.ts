@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import type { CurrencyDto } from "@setup/types/setup.types.js";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
@@ -96,6 +97,8 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   @state() private _entryProductSku = "";
   @state() private _entryCurrency = "";
   @state() private _entryPrice = "";
+  /** The store price that was filled in for the product; it means nothing in another currency. */
+  #offeredEntryPrice = "";
   @state() private _entryCompareAtPrice = "";
   @state() private _entryMinQty = "1";
 
@@ -502,20 +505,33 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     await this._loadAll();
   }
 
+  private _changeEntryCurrency(currencyCode: string): void {
+    this._entryCurrency = currencyCode;
+    this.#withdrawOfferedEntryPrice();
+  }
+
+  /** The price that was filled in belongs to one product in one currency. A price that staff typed stays. */
+  #withdrawOfferedEntryPrice(): void {
+    if (this._entryPrice === this.#offeredEntryPrice) this._entryPrice = "";
+    this.#offeredEntryPrice = "";
+  }
+
   private _clearSelectedEntryProduct(): void {
     this._entryProductId = "";
     this._entryProductName = "";
     this._entryProductSku = "";
+    this.#withdrawOfferedEntryPrice();
   }
 
   private async _pickEntryProduct(pl: PriceListDto): Promise<void> {
     if (!this.#modalManager) return;
-    const currency = this._currencies.find((c) => c.code.toUpperCase() === pl.currencyCode.toUpperCase());
+    // Product prices are in the store currency, whatever currency the price list has.
+    const { currencyCode: storeCurrencyCode, currencySymbol: storeCurrencySymbol } = await getStoreSettings();
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
-          currencySymbol: currency?.symbol ?? "$",
-          currencyCode: pl.currencyCode,
+          currencySymbol: storeCurrencySymbol,
+          currencyCode: storeCurrencyCode,
           selectRoots: false,
           propertyEditorMode: true,
           showAddons: false,
@@ -531,8 +547,11 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       this._entryProductId = first.productId;
       this._entryProductName = first.name || localizeTerm(this, "merchelloMarkets_columnProduct", "Product");
       this._entryProductSku = first.sku ?? "";
-      if (!this._entryPrice && Number.isFinite(first.price)) {
-        this._entryPrice = String(first.price);
+      this.#withdrawOfferedEntryPrice();
+      const entryCurrencyCode = this._entryCurrency || pl.currencyCode;
+      const isStoreCurrency = entryCurrencyCode.toUpperCase() === storeCurrencyCode.toUpperCase();
+      if (!this._entryPrice && isStoreCurrency && Number.isFinite(first.price)) {
+        this._entryPrice = this.#offeredEntryPrice = String(first.price);
       }
     } catch {
       // User cancelled picker
@@ -1467,7 +1486,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                     <uui-select
                       label=${localizeTerm(this, "merchelloMarkets_overrideCurrencyAria", "Override currency")}
                       .options=${this._getCurrencyOptions(activeEntryCurrency)}
-                      @change=${(e: Event) => (this._entryCurrency = (e.target as HTMLSelectElement).value || pl.currencyCode)}></uui-select>
+                      @change=${(e: Event) => this._changeEntryCurrency((e.target as HTMLSelectElement).value || pl.currencyCode)}></uui-select>
                   </div>
                   <div class="field">
                     <label>${localizeTerm(this, "merchelloMarkets_fixedPriceRequiredLabel", "Fixed price *")}</label>

@@ -101,12 +101,12 @@ public class Product
     /// <summary>
     /// Date the product was created
     /// </summary>
-    public DateTime DateCreated { get; set; } = DateTime.Now;
+    public DateTime DateCreated { get; set; } = DateTime.UtcNow;
 
     /// <summary>
     /// Date the product was updated
     /// </summary>
-    public DateTime DateUpdated { get; set; } = DateTime.Now;
+    public DateTime DateUpdated { get; set; } = DateTime.UtcNow;
 
 
     /// <summary>

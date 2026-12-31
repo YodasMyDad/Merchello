@@ -43,6 +43,12 @@ public class CreatePaymentSessionParameters
     public bool SavePaymentMethod { get; init; }
 
     /// <summary>
+    /// The signed-in member's own customer. Only when it is the customer of the invoice does the provider use what it
+    /// keeps for that customer. Without it, a payment method can be saved for the renewals of this order only.
+    /// </summary>
+    public Guid? SignedInCustomerId { get; init; }
+
+    /// <summary>
     /// Customer email address (for receipts and pre-filling provider checkout pages).
     /// </summary>
     public string? CustomerEmail { get; init; }

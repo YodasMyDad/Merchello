@@ -49,6 +49,17 @@ public interface ISubscriptionPaymentProvider
         CancellationToken ct = default) =>
         UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, ct);
 
+    /// <summary>
+    /// Sets the amount of every following renewal of a subscription that charges delivery: product, quantity and delivery
+    /// together. Nothing is charged or credited for the current period. Return
+    /// <see cref="ProviderSubscriptionResult.ApprovalRedirectUrl"/> and the new
+    /// <see cref="ProviderSubscriptionResult.ProviderPlanId"/> when the buyer has to approve the change first.
+    /// </summary>
+    Task<ProviderSubscriptionResult> UpdateSubscriptionRenewalAmountAsync(
+        UpdateProviderSubscriptionAmountRequest request,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support changing the renewal amount."));
+
     Task<ProviderSubscriptionResult> GetProviderSubscriptionAsync(
         string providerSubscriptionId,
         CancellationToken ct = default) =>

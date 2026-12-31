@@ -5,8 +5,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Amazon.Pay.API.Exceptions;
 using Amazon.Pay.API.Types;
 using Amazon.Pay.API.WebStore.Charge;
+using Amazon.Pay.API.WebStore.ChargePermission;
 using Amazon.Pay.API.WebStore.CheckoutSession;
 using Amazon.Pay.API.WebStore.Interfaces;
 using Amazon.Pay.API.WebStore.Refund;
@@ -446,6 +448,32 @@ public class AmazonPayPaymentProviderTests
     }
 
     [Fact]
+    public async Task Capture_ARetrySendsTheSameKey_AndNoAnswerIsNotCalledFailed()
+    {
+        List<string> keys = [];
+        var status = 200;
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CaptureCharge("CHG-1", It.IsAny<CaptureChargeRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Callback<string, CaptureChargeRequest, Dictionary<string, string>>((_, _, headers) => keys.Add(headers["x-amz-pay-idempotency-key"]))
+            .Returns(() => CreateChargeResponse(status, "CHG-1", "Captured", 100m, Currency.USD, captureAmount: 40m));
+        var provider = CreateProvider(clientMock);
+        await provider.ConfigureAsync(CreateConfig(region: "NA"));
+        var request = new PaymentCaptureRequest
+        {
+            TransactionId = "CHG-1", Amount = 40m, AuthorizedAmount = 100m, CurrencyCode = "USD", IdempotencyKey = "0123456789abcdef0123456789abcdef"
+        };
+
+        await provider.CapturePaymentAsync(request);
+        await provider.CapturePaymentAsync(request);
+        status = 503;
+        var unclear = await provider.CapturePaymentAsync(request);
+
+        keys.Distinct().ShouldHaveSingleItem().Length.ShouldBeLessThanOrEqualTo(32);
+        unclear.ErrorCode.ShouldBe(PaymentCaptureErrorCodes.OutcomeUnknown);
+    }
+
+    [Fact]
     public async Task VoidPaymentAsync_CallsCancelCharge()
     {
         CancelChargeRequest? capturedCancel = null;
@@ -595,6 +623,29 @@ public class AmazonPayPaymentProviderTests
     }
 
     [Fact]
+    public async Task ValidateWebhookAsync_WhenTheSigningCertificateCannotBeDownloaded_ThrowsInsteadOfRejecting()
+    {
+        AmazonPayPaymentProvider.ClearSigningCertCache();
+        var provider = CreateProvider(httpHandler: new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))));
+        await provider.ConfigureAsync(CreateConfig(isTestMode: false));
+        var envelope = JsonSerializer.Serialize(new
+        {
+            Type = "Notification",
+            MessageId = "sns-msg-cert-down",
+            TopicArn = "arn:aws:sns:us-east-1:123456789012:amazon-pay-ipn",
+            Message = "{}",
+            Timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+            SignatureVersion = "2",
+            Signature = Convert.ToBase64String([1, 2, 3]),
+            SigningCertURL = $"https://sns.us-east-1.amazonaws.com/SimpleNotificationService-{Guid.NewGuid():N}.pem"
+        });
+
+        await Should.ThrowAsync<HttpRequestException>(
+            () => provider.ValidateWebhookAsync(envelope, new Dictionary<string, string>()));
+    }
+
+    [Fact]
     public async Task ProcessWebhookAsync_HandlesSubscriptionConfirmationChargeAndRefundIpnsAuthoritatively()
     {
         var invoiceId = Guid.NewGuid();
@@ -676,9 +727,13 @@ public class AmazonPayPaymentProviderTests
         await provider.ConfigureAsync(CreateConfig(isTestMode: true));
 
         var templates = await provider.GetWebhookEventTemplatesAsync();
-        templates.Count.ShouldBe(5);
+        templates.Count.ShouldBe(9);
         templates.ShouldContain(t => t.EventType == "CHARGE.CAPTURED");
         templates.ShouldContain(t => t.EventType == "REFUND.REFUNDED");
+        templates.ShouldContain(t => t.EventType == "REFUND.DECLINED" && t.MerchelloEventType == WebhookEventType.RefundFailed);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.ACTION_REQUIRED" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.RESOLVED_WON" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.RESOLVED_LOST" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
 
         var invoiceId = Guid.NewGuid();
         var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
@@ -784,7 +839,9 @@ public class AmazonPayPaymentProviderTests
 
         var expectedTopicArn = "arn:aws:sns:us-east-1:123456789012:expected-topic";
         var freshTimestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
-        var staleTimestamp = DateTimeOffset.UtcNow.AddMinutes(-20).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        var retriedTimestamp = DateTimeOffset.UtcNow.AddHours(-3).AddMinutes(-10).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        var staleTimestamp = DateTimeOffset.UtcNow.AddHours(-5).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        var futureTimestamp = DateTimeOffset.UtcNow.AddMinutes(20).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
         // 1. Unconfigured provider must fail closed even with X-Merchello-Skip-Validation
         var unconfigured = CreateProvider(httpHandler: httpHandler);
@@ -800,9 +857,15 @@ public class AmazonPayPaymentProviderTests
             BuildSignedEnvelope(expectedTopicArn, freshTimestamp),
             new Dictionary<string, string>())).ShouldBeTrue();
 
-        // 3. Stale timestamp (>15m skew) rejected
+        // 3. Amazon's last hourly retry is accepted; older or future timestamps are rejected
+        (await provider.ValidateWebhookAsync(
+            BuildSignedEnvelope(expectedTopicArn, retriedTimestamp),
+            new Dictionary<string, string>())).ShouldBeTrue();
         (await provider.ValidateWebhookAsync(
             BuildSignedEnvelope(expectedTopicArn, staleTimestamp),
+            new Dictionary<string, string>())).ShouldBeFalse();
+        (await provider.ValidateWebhookAsync(
+            BuildSignedEnvelope(expectedTopicArn, futureTimestamp),
             new Dictionary<string, string>())).ShouldBeFalse();
 
         // 4. Mismatched TopicArn rejected
@@ -816,6 +879,275 @@ public class AmazonPayPaymentProviderTests
         (await anyTopicProvider.ValidateWebhookAsync(
             BuildSignedEnvelope("not-an-arn", freshTimestamp),
             new Dictionary<string, string>())).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    [InlineData(500, true)]
+    [InlineData(404, false)]
+    [InlineData(409, false)]
+    [InlineData(422, false)]
+    public async Task ProcessPaymentAsync_WhenCompleteCheckoutSessionFails_OnlyReportsKnownRefusalsAsFailed(
+        int sdkStatus,
+        bool expectedTransient)
+    {
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateSessionResponse(sdkStatus));
+
+        var result = await ProcessReturnAsync(clientMock);
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_WhenCompleteCheckoutSessionThrows_ReportsUnknownOutcome()
+    {
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Throws(new AmazonPayClientException("The operation has timed out."));
+
+        (await ProcessReturnAsync(clientMock)).IsTransientFailure.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_WhenCallerCancels_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => ProcessReturnAsync(new Mock<IWebStoreClient>(), cts.Token));
+    }
+
+    /// <summary>
+    /// The SDK repeats a request by itself, and Amazon refuses to complete a session twice. So the refusal can be about the
+    /// repeat, or about a second visit to the return page. The session tells what became of the first.
+    /// </summary>
+    [Theory]
+    [InlineData(1, "422", "Completed", true, false, null)]
+    [InlineData(1, "422", "Canceled", false, false, null)]
+    [InlineData(1, "422", "Open", false, true, null)]
+    [InlineData(1, "422", null, false, true, null)] // The session cannot be looked up either
+    [InlineData(0, "InvalidCheckoutSessionStatus", "Completed", true, false, null)]
+    [InlineData(0, "InvalidCheckoutSessionStatus", "Canceled", false, false, null)]
+    [InlineData(1, "422", "Completed of another order", false, false, "invoice_mismatch")]
+    public async Task ProcessPaymentAsync_WhenTheRefusalMayBeAboutARepeat_AsksForTheSession(
+        int retries, string reason, string? sessionState, bool isPaid, bool isUnclear, string? errorCode)
+    {
+        var invoiceId = Guid.NewGuid();
+        var refusal = CreateSessionResponse(422, rawResponse: $$"""{"reasonCode":"{{reason}}"}""");
+        SetProperty(refusal, "Retries", retries);
+        var session = CreateSessionResponse(sessionState == null ? 500 : 200, chargeId: "S01-CHG-1", chargePermissionId: "S01-PERM-1");
+        var details = new StatusDetails();
+        SetProperty(details, "State", sessionState?.Split(' ')[0]);
+        SetProperty(session, "StatusDetails", details);
+        SetProperty(session, "MerchantMetadata", new MerchantMetadata
+        {
+            MerchantReferenceId = (errorCode == null ? invoiceId : Guid.NewGuid()).ToString()
+        });
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(refusal);
+        clientMock.Setup(c => c.GetCheckoutSession("cs-123", It.IsAny<Dictionary<string, string>>())).Returns(session);
+        clientMock
+            .Setup(c => c.GetCharge("S01-CHG-1", It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateChargeResponse(200, "S01-CHG-1", "Captured", 25m, Currency.USD, 25m, merchantReferenceId: invoiceId.ToString()));
+
+        var result = await ProcessReturnAsync(clientMock, invoiceId: invoiceId);
+
+        result.Success.ShouldBe(isPaid, result.ErrorMessage);
+        result.IsTransientFailure.ShouldBe(isUnclear);
+        result.ErrorCode.ShouldBe(errorCode);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task ProcessPaymentAsync_WhenCreateChargeIsRefusedAfterARepeat_IsUnknown(int retries, bool isUnclear)
+    {
+        var refusal = CreateChargeResponse(422, "S01-CHG-1", "Declined", 25m, Currency.USD);
+        SetProperty(refusal, "Retries", retries);
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateSessionResponse(200, chargePermissionId: "S01-PERM-1"));
+        clientMock.Setup(c => c.CreateCharge(It.IsAny<CreateChargeRequest>(), It.IsAny<Dictionary<string, string>>())).Returns(refusal);
+
+        var result = await ProcessReturnAsync(clientMock);
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isUnclear);
+    }
+
+    [Theory]
+    [InlineData(0, "Captured", true)]
+    [InlineData(404, "Captured", true)]
+    [InlineData(200, "SomethingNew", true)]
+    [InlineData(200, "Declined", false)]
+    public async Task ProcessPaymentAsync_AfterSessionCompleted_OnlyDeclinedChargeIsFailed(
+        int chargeStatus,
+        string chargeState,
+        bool expectedTransient)
+    {
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateSessionResponse(200, chargeId: "S01-CHG-1"));
+        clientMock
+            .Setup(c => c.GetCharge("S01-CHG-1", It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateChargeResponse(chargeStatus, "S01-CHG-1", chargeState, 25m, Currency.USD));
+
+        var result = await ProcessReturnAsync(clientMock);
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(500, true)]
+    [InlineData(401, false)]
+    [InlineData(422, false)]
+    public async Task ProcessPaymentAsync_WhenCreateChargeFails_OnlyAmbiguousStatusIsUnknown(int chargeStatus, bool expectedTransient)
+    {
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateSessionResponse(200, chargePermissionId: "S01-PERM-1"));
+        clientMock
+            .Setup(c => c.CreateCharge(It.IsAny<CreateChargeRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateChargeResponse(chargeStatus, "S01-CHG-1", "Declined", 25m, Currency.USD));
+
+        var result = await ProcessReturnAsync(clientMock);
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_RefundDeclined_MapsToRefundFailed()
+    {
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.GetRefund("S01-REF-DEC", null))
+            .Returns(CreateRefundResponse(200, "S01-REF-DEC", "S01-CHG-CAP", "Declined", 19.99m, Currency.USD));
+
+        var provider = CreateProvider(clientMock);
+        await provider.ConfigureAsync(CreateConfig(region: "NA", isTestMode: false));
+
+        var result = await provider.ProcessWebhookAsync(WrapIpn("REFUND", "S01-REF-DEC", "notif-dec"), new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.RefundFailed);
+        result.TransactionId.ShouldBe("S01-REF-DEC");
+        result.OriginalTransactionId.ShouldBe("S01-CHG-CAP");
+    }
+
+    /// <summary>
+    /// Amazon shows a completed session with "merchantMetadata": null.
+    /// See https://www.developer.amazon.com/docs/amazon-pay-checkout/v1-verify-and-complete-checkout.html
+    /// </summary>
+    [Theory]
+    [InlineData(1, 422, "422")]
+    [InlineData(0, 422, "InvalidCheckoutSessionStatus")]
+    [InlineData(0, 0, "none")]
+    [InlineData(0, 500, "InternalServerError")]
+    [InlineData(0, 503, "ServiceUnavailable")]
+    [InlineData(0, 429, "TooManyRequests")]
+    public async Task ProcessPaymentAsync_AnswerLost_CompletedSessionHasNoMetadata_IsNotCalledFailed(int retries, int status, string reason)
+    {
+        var invoiceId = Guid.NewGuid();
+        var refusal = CreateSessionResponse(status, rawResponse: $$"""{"reasonCode":"{{reason}}"}""");
+        SetProperty(refusal, "Retries", retries);
+        var session = CreateSessionResponse(200, chargeId: "S01-CHG-1", chargePermissionId: "S01-PERM-1");
+        var details = new StatusDetails();
+        SetProperty(details, "State", "Completed");
+        SetProperty(session, "StatusDetails", details);
+        SetProperty(session, "MerchantMetadata", null);
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(refusal);
+        clientMock.Setup(c => c.GetCheckoutSession("cs-123", It.IsAny<Dictionary<string, string>>())).Returns(session);
+        clientMock
+            .Setup(c => c.GetCharge("S01-CHG-1", It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateChargeResponse(200, "S01-CHG-1", "Captured", 25m, Currency.USD, 25m, merchantReferenceId: invoiceId.ToString()));
+
+        var result = await ProcessReturnAsync(clientMock, invoiceId: invoiceId);
+
+        (result.Success || result.IsTransientFailure).ShouldBeTrue(
+            $"the money was captured, but: {result.Status} '{result.ErrorMessage}' code={result.ErrorCode} definitive={result.IsDefinitive}");
+    }
+
+    /// <summary>
+    /// The session does not say which order it was for. Then the charge permission does, and without it nobody knows.
+    /// </summary>
+    [Theory]
+    [InlineData("ours", true, false, null)]
+    [InlineData("another", false, false, "invoice_mismatch")]
+    [InlineData("none", false, true, "invoice_mismatch")]
+    [InlineData("lookup-refused", false, true, "invoice_mismatch")]
+    [InlineData("lookup-lost", false, true, null)]
+    public async Task ProcessPaymentAsync_CompletedSessionWithoutMetadata_AsksTheChargePermission(
+        string permission, bool isPaid, bool isUnclear, string? errorCode)
+    {
+        var invoiceId = Guid.NewGuid();
+        var session = CreateSessionResponse(200, chargeId: "S01-CHG-1", chargePermissionId: "S01-PERM-1");
+        var details = new StatusDetails();
+        SetProperty(details, "State", "Completed");
+        SetProperty(session, "StatusDetails", details);
+        SetProperty(session, "MerchantMetadata", null);
+        var answer = new ChargePermissionResponse();
+        SetProperty(answer, "Status", permission == "lookup-refused" ? 503 : 200);
+        var reference = permission switch { "ours" => invoiceId.ToString(), "another" => Guid.NewGuid().ToString(), _ => null };
+        SetProperty(answer, "MerchantMetadata", reference == null ? null : new MerchantMetadata { MerchantReferenceId = reference });
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CompleteCheckoutSession("cs-123", It.IsAny<CompleteCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateSessionResponse(422, rawResponse: """{"reasonCode":"InvalidCheckoutSessionStatus"}"""));
+        clientMock.Setup(c => c.GetCheckoutSession("cs-123", It.IsAny<Dictionary<string, string>>())).Returns(session);
+        clientMock
+            .Setup(c => c.GetChargePermission("S01-PERM-1", It.IsAny<Dictionary<string, string>>()))
+            .Returns(() => permission == "lookup-lost" ? throw new HttpRequestException("reset") : answer);
+        clientMock
+            .Setup(c => c.GetCharge("S01-CHG-1", It.IsAny<Dictionary<string, string>>()))
+            .Returns(CreateChargeResponse(200, "S01-CHG-1", "Captured", 25m, Currency.USD, 25m));
+
+        var result = await ProcessReturnAsync(clientMock, invoiceId: invoiceId);
+
+        result.Success.ShouldBe(isPaid, result.ErrorMessage);
+        result.IsTransientFailure.ShouldBe(isUnclear, result.ErrorMessage);
+        if (errorCode != null)
+        {
+            result.ErrorCode.ShouldBe(errorCode);
+            result.TransactionId.ShouldBe(isUnclear ? "S01-CHG-1" : null);
+        }
+    }
+
+    private async Task<PaymentResult> ProcessReturnAsync(
+        Mock<IWebStoreClient> clientMock,
+        CancellationToken cancellationToken = default,
+        Guid? invoiceId = null)
+    {
+        var provider = CreateProvider(clientMock);
+        await provider.ConfigureAsync(CreateConfig(region: "NA"));
+
+        return await provider.ProcessPaymentAsync(
+            new ProcessPaymentRequest
+            {
+                InvoiceId = invoiceId ?? Guid.NewGuid(),
+                ProviderAlias = "amazonpay",
+                SessionId = "cs-123",
+                Amount = 25m,
+                CurrencyCode = "USD"
+            },
+            cancellationToken);
     }
 
     private static string WrapIpn(string objectType, string objectId, string notificationId) =>

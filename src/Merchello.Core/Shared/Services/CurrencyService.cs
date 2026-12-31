@@ -119,7 +119,9 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
 
         // Rate is presentment → store, so divide to convert store → presentment
         // Example: $100 USD with rate 1.36 (GBP→USD) = £73.53 GBP
-        return Round(storeCurrencyAmount / exchangeRate, presentmentCurrency);
+        // The rate is often 1 / the display rate, which decimal cannot hold exactly. Without the first rounding, exactly
+        // half a yen becomes 0.4999… here while the product page, which multiplies, rounds it up.
+        return Round(Math.Round(storeCurrencyAmount / exchangeRate, 12), presentmentCurrency);
     }
 
     private static string NormalizeCurrencyCode(string currencyCode)

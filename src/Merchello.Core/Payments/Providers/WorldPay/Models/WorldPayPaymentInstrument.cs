@@ -10,6 +10,12 @@ internal class WorldPayPaymentInstrument
     [JsonPropertyName("sessionHref")]
     public string? SessionHref { get; set; }
 
+    [JsonPropertyName("cardHolderName")]
+    public string? CardHolderName { get; set; }
+
+    [JsonPropertyName("billingAddress")]
+    public WorldPayBillingAddress? BillingAddress { get; set; }
+
     [JsonPropertyName("walletToken")]
     public string? WalletToken { get; set; }
 }

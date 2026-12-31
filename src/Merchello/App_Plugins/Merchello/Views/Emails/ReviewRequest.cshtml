@@ -14,7 +14,9 @@
         : $"How are you enjoying your order from {Model.Store.Name}?";
     var preheader = n.IsReminder
         ? "Your feedback helps other shoppers choose with confidence"
-        : $"Share a quick review for order #{n.InvoiceNumber}";
+        : !string.IsNullOrWhiteSpace(n.InvoiceNumber)
+            ? $"Share a quick review for order #{n.InvoiceNumber}"
+            : "Share a quick review of your order";
 }
 
 @Html.Mjml().EmailStart(heading, preheader)
@@ -26,7 +28,7 @@
     @Html.Mjml().Heading(heading)
     @Html.Mjml().Text(greeting)
     <mj-text>
-      Thank you for your recent order@if (!string.IsNullOrWhiteSpace(n.InvoiceNumber)) { <text> (<strong>#@n.InvoiceNumber</strong>)</text> }. We would love to hear what you think — it only takes a few seconds and you can attach a photo right from your phone.
+      Thank you for your recent order@{ if (!string.IsNullOrWhiteSpace(n.InvoiceNumber)) { <text> (<strong>#@n.InvoiceNumber</strong>)</text> } }. We would love to hear what you think — it only takes a few seconds and you can attach a photo right from your phone.
     </mj-text>
   </mj-column>
 </mj-section>
@@ -61,7 +63,7 @@
 <mj-section>
   <mj-column>
     <mj-text font-size="12px" color="#777777">
-      Your review will automatically be marked as a <strong>Verified Buyer</strong>. If you have any questions about your order, please reply to this email@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> or contact <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      Your review will automatically be marked as a <strong>Verified Buyer</strong>. If you have any questions about your order, please reply to this email@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> or contact <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

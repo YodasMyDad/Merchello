@@ -240,13 +240,11 @@ public class ShipBobFulfilmentProviderTests
     }
 
     [Fact]
-    public async Task GetInventoryLevelsAsync_WhenNotConfigured_ReturnsEmptyList()
+    public async Task GetInventoryLevelsAsync_WhenNotConfigured_SaysSo()
     {
-        // Act
-        var result = await _provider.GetInventoryLevelsAsync();
-
-        // Assert
-        result.ShouldBeEmpty();
+        // An empty list would look like a successful sync.
+        (await Should.ThrowAsync<InvalidOperationException>(() => _provider.GetInventoryLevelsAsync()))
+            .Message.ShouldContain("not set up");
     }
 
     [Fact]
@@ -265,17 +263,27 @@ public class ShipBobFulfilmentProviderTests
             }.ToJson()
         });
 
+        // https://developer.shipbob.com/2026-01/api/inventory/get-all-inventory-levels-grouped-by-fulfillment-center
         var handler = new ShipBobApiClientTests_OneShotHandler("""
-            [
-              {
-                "id": 101,
-                "name": "Fallback Name",
-                "sku": "SKU-INV-001",
-                "total_fulfillable_quantity": 9,
-                "total_committed_quantity": 1,
-                "total_awaiting_quantity": 0
-              }
-            ]
+            {
+              "items": [
+                {
+                  "inventory_id": 101,
+                  "name": "Fallback Name",
+                  "sku": "SKU-INV-001",
+                  "locations": [
+                    {
+                      "id": 7,
+                      "name": "Cicero",
+                      "fulfillable_quantity": 9,
+                      "committed_quantity": 1,
+                      "awaiting_quantity": 0
+                    }
+                  ]
+                }
+              ],
+              "next": null
+            }
             """);
         var settings = new ShipBobSettings
         {
@@ -425,16 +433,11 @@ public class ShipBobFulfilmentProviderTests
     [Fact]
     public async Task ProcessWebhookAsync_PrefersOrderIdAsProviderReference_WhenBothOrderIdAndReferenceIdExist()
     {
-        await _provider.ConfigureAsync(new FulfilmentProviderConfiguration
-        {
-            Id = Guid.NewGuid(),
-            ProviderKey = "shipbob",
-            SettingsJson = new ShipBobSettings
-            {
-                PersonalAccessToken = "pat_test_token",
-                ChannelId = 12345
-            }.ToJson()
-        });
+        var orderId = Guid.NewGuid();
+        var api = new FakeShipBobApi();
+        api.SetOrder(777, orderId, "Fulfilled", [("TEST-SKU-001", 1)],
+            FakeShipBobApi.Parcel(555, "Completed", [("TEST-SKU-001", 1)], trackingNumber: "TRACK-777"));
+        using var provider = await api.CreateProviderAsync();
 
         const string payload = """
             {
@@ -467,87 +470,41 @@ public class ShipBobFulfilmentProviderTests
             ["x-webhook-topic"] = "order.shipped"
         });
 
-        var parsed = await _provider.ProcessWebhookAsync(request);
+        var parsed = await provider.ProcessWebhookAsync(request);
 
         parsed.Success.ShouldBeTrue();
         parsed.StatusUpdates.Count.ShouldBe(1);
         parsed.StatusUpdates[0].ProviderReference.ShouldBe("777");
-        parsed.StatusUpdates[0].ExtendedData["ShipBobReferenceId"].ToString().ShouldBe("ORDER-GUID-ABC");
+        parsed.StatusUpdates[0].ExtendedData["ShipBobReferenceId"].ToString().ShouldBe(orderId.ToString());
         parsed.ShipmentUpdates.Count.ShouldBe(1);
         parsed.ShipmentUpdates[0].ProviderReference.ShouldBe("777");
+        parsed.ShipmentUpdates[0].ProviderShipmentId.ShouldBe("555");
     }
 
     [Fact]
-    public async Task PollOrderStatusAsync_WithNumericProviderReferences_UsesOrderIdEndpoint()
+    public async Task PollOrderStatusAsync_WithNumericProviderReferences_AsksForAllOrdersInOneCall()
     {
-        await _provider.ConfigureAsync(new FulfilmentProviderConfiguration
-        {
-            Id = Guid.NewGuid(),
-            ProviderKey = "shipbob",
-            SettingsJson = new ShipBobSettings
-            {
-                PersonalAccessToken = "pat_test_token",
-                ChannelId = 12345,
-                ApiBaseUrl = "https://sandbox-api.shipbob.com",
-                ApiVersion = "2026-01"
-            }.ToJson()
-        });
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var api = new FakeShipBobApi();
+        api.SetOrder(123, first, "Processing", [("A", 1)],
+            FakeShipBobApi.Parcel(1231, "Completed", [("A", 1)], statusDetail: 201, detailName: "InTransit"));
+        api.SetOrder(456, second, "Fulfilled", [("A", 1)],
+            FakeShipBobApi.Parcel(4561, "Completed", [("A", 1)], statusDetail: 203, detailName: "Delivered"));
+        using var provider = await api.CreateProviderAsync();
 
-        var handler = new SequenceJsonHandler(
-        [
-            """
-            {
-              "id": 123,
-              "reference_id": "ORDER-GUID-123",
-              "status": "in_transit"
-            }
-            """,
-            """
-            {
-              "id": 456,
-              "reference_id": "ORDER-GUID-456",
-              "status": "processing",
-              "shipments": [
-                {
-                  "id": 4561,
-                  "status": "delivered",
-                  "status_details": [
-                    { "id": 203 }
-                  ],
-                  "created_date": "2026-01-01T00:00:00Z"
-                }
-              ]
-            }
-            """
-        ]);
-
-        var settings = new ShipBobSettings
-        {
-            PersonalAccessToken = "pat_test_token",
-            ChannelId = 12345,
-            ApiVersion = "2026-01"
-        };
-        var apiClient = new ShipBobApiClient(
-            new HttpClient(handler) { BaseAddress = new Uri("https://api.shipbob.test") },
-            settings,
-            NullLogger.Instance);
-        SetProviderApiClientForTest(_provider, apiClient);
-
-        var updates = await _provider.PollOrderStatusAsync(["123", "456"]);
+        var updates = await provider.PollOrderStatusAsync(["123", "456"]);
 
         updates.Count.ShouldBe(2);
         updates.ShouldContain(x =>
             x.ProviderReference == "123" &&
             x.MappedStatus == OrderStatus.Shipped &&
-            x.ExtendedData["ShipBobReferenceId"].ToString() == "ORDER-GUID-123");
+            x.ExtendedData["ShipBobReferenceId"].ToString() == first.ToString());
         updates.ShouldContain(x =>
             x.ProviderReference == "456" &&
             x.MappedStatus == OrderStatus.Completed &&
-            x.ExtendedData["ShipBobReferenceId"].ToString() == "ORDER-GUID-456");
-
-        handler.Requests.Count.ShouldBe(2);
-        handler.Requests[0].RequestUri!.PathAndQuery.ShouldBe("/2026-01/order/123");
-        handler.Requests[1].RequestUri!.PathAndQuery.ShouldBe("/2026-01/order/456");
+            x.ExtendedData["ShipBobReferenceId"].ToString() == second.ToString());
+        api.Calls.ShouldBe(["GET /2026-01/order?IDs=123%2C456&Limit=100"]);
     }
 
     #endregion
@@ -751,27 +708,6 @@ public class ShipBobFulfilmentProviderTests
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             });
-        }
-    }
-
-    private sealed class SequenceJsonHandler(IReadOnlyList<string> bodies) : HttpMessageHandler
-    {
-        private int _index;
-
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(request);
-
-            var index = Math.Min(_index, bodies.Count - 1);
-            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-            {
-                Content = new StringContent(bodies[index], Encoding.UTF8, "application/json")
-            };
-
-            _index++;
-            return Task.FromResult(response);
         }
     }
 

@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { FilterGroupModalData, FilterGroupModalValue } from "@filters/modals/filter-group-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -134,6 +135,7 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloFilters_groupNameLabel", "Filter group name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="filter-group-name"
                     name="filterGroupName"
                     label=${localizeTerm(this, "merchelloFilters_groupNameLabel", "Filter group name")}

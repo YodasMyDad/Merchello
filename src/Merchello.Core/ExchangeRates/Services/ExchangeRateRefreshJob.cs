@@ -98,7 +98,7 @@ public class ExchangeRateRefreshJob(
     {
         var fetchedSnapshots = new Dictionary<string, ExchangeRateSnapshot>(StringComparer.OrdinalIgnoreCase);
 
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(ExchangeRateRefreshJob),

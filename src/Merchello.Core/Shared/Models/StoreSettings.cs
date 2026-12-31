@@ -2,7 +2,8 @@ namespace Merchello.Core.Shared.Models;
 
 /// <summary>
 /// Store identity and contact information used across checkout, emails, and documents.
-/// Configured via appsettings.json under "Merchello:Store".
+/// Set in the Backoffice under Merchello, Store Settings. The values under "Merchello:Store" in appsettings.json are only the
+/// first ones: they are not used once the store settings are saved.
 /// </summary>
 public class StoreSettings
 {

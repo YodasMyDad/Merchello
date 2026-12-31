@@ -1,12 +1,16 @@
 using System.Linq;
+using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.Extensions.Options;
 using Shouldly;
 using Xunit;
 
@@ -336,6 +340,13 @@ public class UpsellEngineTests : IClassFixture<ServiceTestFixture>
         matchProduct.Filters.Add(king);
         nonMatchProduct.Filters.Add(queen);
 
+        var warehouse = builder.CreateWarehouse("Main", "GB");
+        foreach (var product in new[] { matchProduct, nonMatchProduct })
+        {
+            builder.AddWarehouseToProductRoot(product.ProductRoot, warehouse);
+            builder.CreateProductWarehouse(product, warehouse, stock: 5);
+        }
+
         await builder.SaveChangesAsync();
 
         var ruleResult = await _upsellService.CreateAsync(new CreateUpsellParameters
@@ -529,9 +540,83 @@ public class UpsellEngineTests : IClassFixture<ServiceTestFixture>
         suggestions.ShouldNotBeNull();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetSuggestionsForInvoiceAsync_PricesTheOfferFromTheCatalogue_NotFromTheInvoice(bool invoicePricesIncludeTax)
+    {
+        // One tax inclusive line (from a price list) makes the whole invoice tax inclusive. The catalogue stays without tax.
+        var invoiceId = await CreateInvoiceWithOfferAsync(i => i.PricesIncludeTax = invoicePricesIncludeTax);
+
+        var suggestions = await _engine.GetSuggestionsForInvoiceAsync(invoiceId);
+
+        suggestions.ShouldHaveSingleItem().Products.ShouldHaveSingleItem().Price.ShouldBe(12m);
+    }
+
+    [Theory]
+    [InlineData(false, 12)]
+    [InlineData(true, 10)]
+    public async Task GetSuggestionsForInvoiceAsync_ExemptCustomer_SeesThePriceWithoutTax(bool isGrossShop, decimal expected)
+    {
+        var invoiceId = await CreateInvoiceWithOfferAsync(i => i.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true);
+        var runtime = await _fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync();
+        MerchelloSettings[] settings = [runtime.Merchello, _fixture.GetService<IOptions<MerchelloSettings>>().Value];
+        var original = settings.Select(s => (s.PricesIncludeTax, s.DisplayPricesIncTax)).ToList();
+        try
+        {
+            foreach (var s in settings)
+            {
+                (s.PricesIncludeTax, s.DisplayPricesIncTax) = (isGrossShop, true);
+            }
+
+            var suggestions = await _engine.GetSuggestionsForInvoiceAsync(invoiceId);
+
+            suggestions.ShouldHaveSingleItem().Products.ShouldHaveSingleItem().Price.ShouldBe(expected);
+        }
+        finally
+        {
+            foreach (var (s, old) in settings.Zip(original))
+            {
+                (s.PricesIncludeTax, s.DisplayPricesIncTax) = old;
+            }
+        }
+    }
+
     // =====================================================
     // Helpers
     // =====================================================
+
+    /// <summary>An order for boots, with a rule that offers laces for 12.00 and 20% VAT.</summary>
+    private async Task<Guid> CreateInvoiceWithOfferAsync(Action<Invoice> configure)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Main", "GB");
+        builder.AddServiceRegion(warehouse, "GB");
+        var taxGroup = builder.CreateTaxGroup("VAT", 20m);
+        var bought = builder.CreateProduct("Boots", builder.CreateProductRoot("Boots", taxGroup), 50m);
+        var offeredRoot = builder.CreateProductRoot("Laces", taxGroup);
+        var offered = builder.CreateProduct("Laces", offeredRoot, 12m);
+        builder.AddWarehouseToProductRoot(offeredRoot, warehouse);
+        builder.CreateProductWarehouse(offered, warehouse, stock: 10);
+        var invoice = builder.CreateInvoice("mixed@example.com", 60m);
+        configure(invoice);
+        builder.CreateLineItem(builder.CreateOrder(invoice, warehouse), bought, quantity: 1, amount: 50m, taxRate: 20m);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var rule = await _upsellService.CreateAsync(new CreateUpsellParameters
+        {
+            Name = "Laces",
+            Heading = "Need laces?",
+            DisplayLocation = UpsellDisplayLocation.Email,
+            TriggerRules = [new() { TriggerType = UpsellTriggerType.SpecificProducts, TriggerIds = [bought.ProductRootId] }],
+            RecommendationRules =
+            [
+                new() { RecommendationType = UpsellRecommendationType.SpecificProducts, RecommendationIds = [offeredRoot.Id] }
+            ]
+        });
+        await _upsellService.ActivateAsync(rule.ResultObject!.Id);
+        return invoice.Id;
+    }
 
     private UpsellContext CreateBasicContext()
     {

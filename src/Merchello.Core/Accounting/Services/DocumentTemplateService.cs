@@ -196,14 +196,7 @@ public partial class DocumentTemplateService(
 
             if (entity.IsDefault)
             {
-                var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == entity.TemplateType && t.IsDefault && t.StoreId == entity.StoreId)
-                    .ToListAsync(ct);
-                foreach (var sibling in siblingDefaults)
-                {
-                    sibling.IsDefault = false;
-                    sibling.DateUpdated = DateTime.UtcNow;
-                }
+                await ClearOtherDefaultsAsync(db, entity.Id, entity.TemplateType, entity.EntityType, ct);
             }
 
             db.DocumentTemplates.Add(entity);
@@ -218,6 +211,28 @@ public partial class DocumentTemplateService(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A store has one default template for each kind of document, for example for printing invoices. A config import
+    /// uses the same rule.
+    /// </summary>
+    private async Task ClearOtherDefaultsAsync(
+        MerchelloDbContext db,
+        Guid defaultTemplateId,
+        DocumentTemplateType templateType,
+        DocumentEntityType entityType,
+        CancellationToken ct)
+    {
+        var others = await db.DocumentTemplates
+            .ApplyStoreScope(storeContext, t => t.StoreId)
+            .Where(t => t.TemplateType == templateType && t.EntityType == entityType && t.IsDefault && t.Id != defaultTemplateId)
+            .ToListAsync(ct);
+        foreach (var other in others)
+        {
+            other.IsDefault = false;
+            other.DateUpdated = DateTime.UtcNow;
+        }
     }
 
     /// <inheritdoc />
@@ -272,14 +287,7 @@ public partial class DocumentTemplateService(
                 {
                     if (parameters.IsDefault)
                     {
-                        var siblingDefaults = await db.DocumentTemplates
-                            .Where(t => t.TemplateType == effectiveTemplateType && t.IsDefault && t.StoreId == stampStoreId)
-                            .ToListAsync(ct);
-                        foreach (var sibling in siblingDefaults)
-                        {
-                            sibling.IsDefault = false;
-                            sibling.DateUpdated = DateTime.UtcNow;
-                        }
+                        await ClearOtherDefaultsAsync(db, parameters.Id, effectiveTemplateType, builtInTarget.EntityType, ct);
                     }
 
                     entity = documentTemplateFactory.Create(
@@ -333,23 +341,17 @@ public partial class DocumentTemplateService(
                 return (DocumentTemplate?)null;
             }
 
-            if (parameters.IsDefault && !entity.IsDefault)
+            var targetEntityType = isBuiltInOverride ? entity.EntityType : parameters.EntityType;
+            if (parameters.IsDefault)
             {
-                var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == targetTemplateType && t.IsDefault && t.StoreId == entity.StoreId && t.Id != entity.Id)
-                    .ToListAsync(ct);
-                foreach (var sibling in siblingDefaults)
-                {
-                    sibling.IsDefault = false;
-                    sibling.DateUpdated = DateTime.UtcNow;
-                }
+                await ClearOtherDefaultsAsync(db, entity.Id, targetTemplateType, targetEntityType, ct);
             }
 
             entity.Alias = targetAlias;
             entity.Name = parameters.Name.Trim();
             entity.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
             entity.TemplateType = targetTemplateType;
-            entity.EntityType = isBuiltInOverride ? entity.EntityType : parameters.EntityType;
+            entity.EntityType = targetEntityType;
             entity.OutputFormat = targetOutputFormat;
             entity.ViewPath = string.IsNullOrWhiteSpace(parameters.ViewPath) ? null : parameters.ViewPath.Trim();
             entity.TemplateContent = string.IsNullOrWhiteSpace(parameters.TemplateContent) ? null : parameters.TemplateContent;
@@ -504,32 +506,42 @@ public partial class DocumentTemplateService(
         string? templatePath,
         string? templateContent,
         DocumentTemplatePdfSettings? pdfSettings,
-        Action<string> addError)
+        Action<string> addError) =>
+        ValidateTemplateFields(templateType, outputFormat, templatePath, templateContent, pdfSettings, (message, _) => addError(message));
+
+    /// <summary>Also says which settings an error is about, by their names in a config file.</summary>
+    internal static bool ValidateTemplateFields(
+        DocumentTemplateType templateType,
+        DocumentOutputFormat outputFormat,
+        string? templatePath,
+        string? templateContent,
+        DocumentTemplatePdfSettings? pdfSettings,
+        Action<string, string[]> addError)
     {
         var isValid = true;
 
         if (templateType == DocumentTemplateType.Print &&
             outputFormat is not (DocumentOutputFormat.Pdf or DocumentOutputFormat.Html))
         {
-            addError("Print templates must use PDF or HTML output format.");
+            addError("Print templates must use PDF or HTML output format.", ["templateType", "outputFormat"]);
             isValid = false;
         }
         else if (templateType == DocumentTemplateType.Export &&
                  outputFormat is not (DocumentOutputFormat.Csv or DocumentOutputFormat.Xml or DocumentOutputFormat.Json))
         {
-            addError("Export templates must use CSV, XML, or JSON output format.");
+            addError("Export templates must use CSV, XML, or JSON output format.", ["templateType", "outputFormat"]);
             isValid = false;
         }
 
         if (!IsSafeTemplatePath(templatePath))
         {
-            addError("TemplatePath must be a .cshtml file under ~/Views/Merchello/Print/ or ~/Views/Merchello/Export/.");
+            addError("TemplatePath must be a .cshtml file under ~/Views/Merchello/Print/ or ~/Views/Merchello/Export/.", ["viewPath"]);
             isValid = false;
         }
 
         if (templateContent != null && templateContent.Length > MaxTemplateContentLength)
         {
-            addError($"Template content must be {MaxTemplateContentLength:N0} characters or fewer.");
+            addError($"Template content must be {MaxTemplateContentLength:N0} characters or fewer.", ["templateContent"]);
             isValid = false;
         }
 
@@ -547,7 +559,7 @@ public partial class DocumentTemplateService(
 
             if (unknownColumns.Count > 0)
             {
-                addError($"Unknown CSV export column(s): {string.Join(", ", unknownColumns)}. Valid columns: {string.Join(", ", DocumentTemplateTokenCatalog.StandardCsvColumns)}.");
+                addError($"Unknown CSV export column(s): {string.Join(", ", unknownColumns)}. Valid columns: {string.Join(", ", DocumentTemplateTokenCatalog.StandardCsvColumns)}.", ["templateContent", "templateType", "outputFormat"]);
                 isValid = false;
             }
         }
@@ -556,43 +568,43 @@ public partial class DocumentTemplateService(
         {
             if (!Enum.IsDefined(pdfSettings.PaperSize))
             {
-                addError("Invalid paper size.");
+                addError("Invalid paper size.", ["pdfSettings.paperSize"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.DocumentTitle) && pdfSettings.DocumentTitle.Trim().Length > MaxDocumentTitleLength)
             {
-                addError($"Document title must be {MaxDocumentTitleLength} characters or fewer.");
+                addError($"Document title must be {MaxDocumentTitleLength} characters or fewer.", ["pdfSettings.documentTitle"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText) && pdfSettings.CustomHeaderText.Trim().Length > MaxCustomHeaderFooterLength)
             {
-                addError($"Custom header text must be {MaxCustomHeaderFooterLength} characters or fewer.");
+                addError($"Custom header text must be {MaxCustomHeaderFooterLength} characters or fewer.", ["pdfSettings.customHeaderText"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.TaxRegistrationNumber) && pdfSettings.TaxRegistrationNumber.Trim().Length > MaxTaxRegistrationNumberLength)
             {
-                addError($"Tax registration number must be {MaxTaxRegistrationNumberLength} characters or fewer.");
+                addError($"Tax registration number must be {MaxTaxRegistrationNumberLength} characters or fewer.", ["pdfSettings.taxRegistrationNumber"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.BankDetails) && pdfSettings.BankDetails.Trim().Length > MaxBankDetailsLength)
             {
-                addError($"Bank details must be {MaxBankDetailsLength} characters or fewer.");
+                addError($"Bank details must be {MaxBankDetailsLength} characters or fewer.", ["pdfSettings.bankDetails"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.CustomFooterText) && pdfSettings.CustomFooterText.Trim().Length > MaxCustomHeaderFooterLength)
             {
-                addError($"Custom footer text must be {MaxCustomHeaderFooterLength} characters or fewer.");
+                addError($"Custom footer text must be {MaxCustomHeaderFooterLength} characters or fewer.", ["pdfSettings.customFooterText"]);
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.AccentColorHex) && !HexColorRegex().IsMatch(pdfSettings.AccentColorHex.Trim()))
             {
-                addError("Accent color must be a valid hex color (e.g., #1f2937).");
+                addError("Accent color must be a valid hex color (e.g., #1f2937).", ["pdfSettings.accentColorHex"]);
                 isValid = false;
             }
         }

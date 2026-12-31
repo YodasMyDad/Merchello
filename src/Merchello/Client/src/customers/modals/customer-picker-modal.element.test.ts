@@ -3,6 +3,7 @@ import type { CustomerListItemDto } from "@customers/types/customer.types.js";
 
 const searchCustomersForSegmentMock = vi.fn();
 
+vi.mock("@umbraco-cms/backoffice/lit-element", () => ({ umbFocus: (): undefined => undefined }));
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   return {

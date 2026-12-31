@@ -26,7 +26,7 @@ public class MerchelloStoreUcpSettings
     /// <summary>Overrides UcpCapabilitySettings.Order. Null = use appsettings default.</summary>
     public bool? CapabilityOrder { get; set; }
 
-    /// <summary>Overrides UcpCapabilitySettings.IdentityLinking. Null = use appsettings default.</summary>
+    /// <summary>Has no effect, see <see cref="Protocols.Models.UcpCapabilitySettings.IdentityLinking"/>.</summary>
     public bool? CapabilityIdentityLinking { get; set; }
 
     /// <summary>Overrides UcpCapabilitySettings.Cart. Null = use appsettings default.</summary>

@@ -14,7 +14,7 @@ public class CountryCurrencyMappingService : ICountryCurrencyMappingService
         ["CA"] = "CAD",
         ["MX"] = "MXN",
 
-        // Europe - Eurozone
+        // Europe - Eurozone (including Croatia 2023, Bulgaria 2026, microstates & EUR territories)
         ["DE"] = "EUR",
         ["FR"] = "EUR",
         ["IT"] = "EUR",
@@ -34,24 +34,67 @@ public class CountryCurrencyMappingService : ICountryCurrencyMappingService
         ["LT"] = "EUR",
         ["CY"] = "EUR",
         ["MT"] = "EUR",
+        ["HR"] = "EUR",
+        ["BG"] = "EUR",
+        ["AD"] = "EUR",
+        ["MC"] = "EUR",
+        ["SM"] = "EUR",
+        ["VA"] = "EUR",
+        ["ME"] = "EUR",
+        ["XK"] = "EUR",
+        ["AX"] = "EUR",
+        ["BL"] = "EUR",
+        ["GF"] = "EUR",
+        ["GP"] = "EUR",
+        ["MF"] = "EUR",
+        ["MQ"] = "EUR",
+        ["PM"] = "EUR",
+        ["RE"] = "EUR",
+        ["YT"] = "EUR",
 
-        // Europe - Non-Eurozone
+        // Europe - Non-Eurozone (including UK Crown Dependencies & European territories)
         ["GB"] = "GBP",
+        ["GG"] = "GBP",
+        ["JE"] = "GBP",
+        ["IM"] = "GBP",
+        ["GI"] = "GBP",
+        ["FK"] = "GBP",
+        ["SH"] = "GBP",
         ["CH"] = "CHF",
+        ["LI"] = "CHF",
         ["SE"] = "SEK",
         ["NO"] = "NOK",
         ["DK"] = "DKK",
+        ["FO"] = "DKK",
+        ["GL"] = "DKK",
+        ["IS"] = "ISK",
         ["PL"] = "PLN",
         ["CZ"] = "CZK",
         ["HU"] = "HUF",
         ["RO"] = "RON",
-        ["BG"] = "BGN",
+        ["TR"] = "TRY",
+        ["UA"] = "UAH",
+        ["RS"] = "RSD",
+        ["BA"] = "BAM",
+        ["MK"] = "MKD",
+        ["AL"] = "ALL",
+        ["MD"] = "MDL",
+        ["GE"] = "GEL",
+        ["BY"] = "BYN",
+        ["AM"] = "AMD",
+        ["AZ"] = "AZN",
 
         // Asia Pacific
         ["JP"] = "JPY",
         ["CN"] = "CNY",
         ["AU"] = "AUD",
+        ["CC"] = "AUD",
+        ["CX"] = "AUD",
+        ["NF"] = "AUD",
         ["NZ"] = "NZD",
+        ["CK"] = "NZD",
+        ["NU"] = "NZD",
+        ["TK"] = "NZD",
         ["KR"] = "KRW",
         ["IN"] = "INR",
         ["SG"] = "SGD",
@@ -92,7 +135,7 @@ public class CountryCurrencyMappingService : ICountryCurrencyMappingService
         if (string.IsNullOrWhiteSpace(countryCode))
             return "USD";
 
-        return CountryCurrencyMap.TryGetValue(countryCode.ToUpperInvariant(), out var currency)
+        return CountryCurrencyMap.TryGetValue(countryCode.Trim().ToUpperInvariant(), out var currency)
             ? currency
             : "USD";
     }

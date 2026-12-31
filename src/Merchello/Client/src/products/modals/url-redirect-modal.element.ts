@@ -4,6 +4,7 @@ import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
@@ -49,6 +50,7 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
 
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
+  #missingChoices = new MerchelloMissingChoicesController(this);
 
   constructor() {
     super();
@@ -87,8 +89,10 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
   }
 
   private async _loadLanguages(): Promise<void> {
-    const { data } = await MerchelloApi.getConfiguredLanguages();
-    if (!this.#isConnected || !data) return;
+    const { data, error } = await MerchelloApi.getConfiguredLanguages();
+    if (!this.#isConnected) return;
+    this.#missingChoices.report("languages", error, () => this._loadLanguages());
+    if (!data) return;
     this._languages = data.languages ?? [];
   }
 
@@ -250,6 +254,7 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
             id=${REDIRECT_FORM_ID}
             class="modal-body"
             @submit=${this._handleFormSubmit}>
+            ${this.#missingChoices.render()}
             ${this._errorMessage
               ? html`
                   <div class="error-banner" role="alert">

@@ -596,6 +596,19 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       },
     });
 
+    if (summary.removedScheduleDateCount > 0) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_publishingLifecycleHeadline", "Publishing Lifecycle & Schedule"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_pastScheduleDatesRemoved",
+            "Schedule dates that had already passed were removed. Set a new date to schedule again.",
+          ),
+        },
+      });
+    }
+
     this._clearSelection();
     await Promise.all([this._loadFilterOptions(), this._loadProducts()]);
   }

@@ -50,25 +50,19 @@ public sealed class SearchInvoicesAction(
         var requested = settings.MaxResults ?? hardCap;
         var limit = Math.Clamp(requested, 1, hardCap);
 
-        InvoicePaymentStatusFilter? paymentFilter = null;
-        if (!string.IsNullOrWhiteSpace(settings.PaymentStatus) &&
-            Enum.TryParse<InvoicePaymentStatusFilter>(settings.PaymentStatus.Trim(), ignoreCase: true, out var parsedPay))
+        if (!TryParseOptionalEnum<InvoicePaymentStatusFilter>(settings.PaymentStatus, nameof(settings.PaymentStatus), out var paymentFilter, out var paymentFilterErr))
         {
-            paymentFilter = parsedPay;
+            return paymentFilterErr!;
         }
 
-        InvoiceFulfillmentStatusFilter? fulfillmentFilter = null;
-        if (!string.IsNullOrWhiteSpace(settings.FulfillmentStatus) &&
-            Enum.TryParse<InvoiceFulfillmentStatusFilter>(settings.FulfillmentStatus.Trim(), ignoreCase: true, out var parsedFul))
+        if (!TryParseOptionalEnum<InvoiceFulfillmentStatusFilter>(settings.FulfillmentStatus, nameof(settings.FulfillmentStatus), out var fulfillmentFilter, out var fulfillmentFilterErr))
         {
-            fulfillmentFilter = parsedFul;
+            return fulfillmentFilterErr!;
         }
 
-        var cancellationFilter = InvoiceCancellationStatusFilter.Active;
-        if (!string.IsNullOrWhiteSpace(settings.CancellationStatus) &&
-            Enum.TryParse<InvoiceCancellationStatusFilter>(settings.CancellationStatus.Trim(), ignoreCase: true, out var parsedCancel))
+        if (!TryParseOptionalEnum<InvoiceCancellationStatusFilter>(settings.CancellationStatus, nameof(settings.CancellationStatus), out var cancellationFilter, out var cancellationFilterErr))
         {
-            cancellationFilter = parsedCancel;
+            return cancellationFilterErr!;
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
@@ -86,7 +80,7 @@ public sealed class SearchInvoicesAction(
                     CustomerId = customerId,
                     PaymentStatusFilter = paymentFilter,
                     FulfillmentStatusFilter = fulfillmentFilter,
-                    CancellationStatusFilter = cancellationFilter,
+                    CancellationStatusFilter = cancellationFilter ?? InvoiceCancellationStatusFilter.Active,
                     SourceType = string.IsNullOrWhiteSpace(settings.SourceType) ? null : settings.SourceType.Trim(),
                     DateFrom = dateFrom,
                     DateTo = dateTo

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,6 +14,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -43,6 +45,8 @@ public class CustomersApiController(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private const string StatementOmittedInvoicesHeader = "X-Merchello-Statement-Omitted-Invoices";
+
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
         WriteIndented = true,
@@ -712,7 +716,8 @@ public class CustomersApiController(
     }
 
     /// <summary>
-    /// Generate a PDF statement for a customer
+    /// Generate a PDF statement for a customer. The header X-Merchello-Statement-Omitted-Invoices says how many invoices
+    /// are not on it because they were placed with an email address that is not the customer's.
     /// </summary>
     [HttpGet("customers/{id:guid}/statement")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
@@ -749,7 +754,11 @@ public class CustomersApiController(
             CompanyAddress = effectiveStore.Address
         };
 
-        var pdf = await statementService.GenerateStatementPdfAsync(parameters, ct);
+        var statement = await statementService.GenerateStatementAsync(parameters, ct);
+        if (statement.OmittedInvoiceCount > 0)
+        {
+            Response.Headers[StatementOmittedInvoicesHeader] = statement.OmittedInvoiceCount.ToString(CultureInfo.InvariantCulture);
+        }
 
         var nameParts = new[] { customer.FirstName?.Trim(), customer.LastName?.Trim() }
             .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -765,16 +774,18 @@ public class CustomersApiController(
         }
         var fileName = $"Statement-{safeCustomerName}-{DateTime.UtcNow:yyyy-MM-dd}.pdf";
 
-        return File(pdf, "application/pdf", fileName);
+        return File(statement.Pdf, "application/pdf", fileName);
     }
 
     /// <summary>
     /// Permanently delete a customer with zero financial or legal history.
     /// Customers with invoices, subscriptions, returns, or active-balance gift cards return 409 Conflict
     /// and must use GDPR Erasure / Anonymization instead.
+    /// Returns 204 when nothing is left to do, and 200 with warnings when staff still have to do something.
     /// </summary>
     [HttpDelete("customers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
+    [ProducesResponseType<CustomerDeleteResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -804,7 +815,12 @@ public class CustomersApiController(
             return BadRequest(message);
         }
 
-        return NoContent();
+        var warnings = result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning)
+            .Select(m => m.Message)
+            .OfType<string>()
+            .ToList();
+        return warnings.Count > 0 ? Ok(new CustomerDeleteResultDto { Warnings = warnings }) : NoContent();
     }
 
     /// <summary>

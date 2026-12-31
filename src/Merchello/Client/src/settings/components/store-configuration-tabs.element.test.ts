@@ -14,7 +14,7 @@ const navigationMocks = vi.hoisted(() => ({
 
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
-  saveStoreConfiguration: vi.fn(),
+  changeStoreConfiguration: vi.fn(),
   getDescriptionEditorSettings: vi.fn(),
   getCountries: vi.fn(),
   getCurrencies: vi.fn(),
@@ -25,6 +25,7 @@ const apiMocks = vi.hoisted(() => ({
 
 const activeStoreMocks = vi.hoisted(() => ({
   activeStoreId: "store-a" as string | undefined,
+  isLoaded: true,
   stores: [] as Array<{
     id: string;
     storeKey: string;
@@ -156,7 +157,7 @@ vi.mock("@stores/services/active-store.store.js", () => ({
     activeStore: null,
     stores: activeStoreMocks.stores,
   }),
-  areAccessibleStoresLoaded: () => true,
+  areAccessibleStoresLoaded: () => activeStoreMocks.isLoaded,
   getAccessibleStores: vi.fn(async () => ({
     loaded: true,
     isMultiStore: true,
@@ -189,7 +190,9 @@ vi.mock("@markets/types/market.types.js", () => ({
   calculateGrossVatPreview: () => ({ net: 0, tax: 0, gross: 0 }),
 }));
 
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MerchelloStoreConfigurationTabsElement } from "@settings/components/store-configuration-tabs.element.js";
+import { getAccessibleStores, getActiveStoreState } from "@stores/services/active-store.store.js";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -242,6 +245,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     activeStoreMocks.activeStoreId = "store-a";
+    activeStoreMocks.isLoaded = true;
     activeStoreMocks.stores = [];
     window.history.replaceState({}, "", "/");
     apiMocks.getDescriptionEditorSettings.mockResolvedValue({ data: null });
@@ -279,7 +283,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
       await flushMicrotasks();
 
-      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+      expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
 
       // Finish loading -> canSave becomes true
       loadDeferred.resolve({ data: createConfig("store-a", "Store A Fresh") });
@@ -323,6 +327,45 @@ describe("store-configuration-tabs element (FE-03)", () => {
     expect(element._configuration?.store.name).toBe("Store B");
   });
 
+  it("loads the settings of the right store in a new browser tab, where the store is not known yet", async () => {
+    const stores = createDeferred<void>();
+    activeStoreMocks.activeStoreId = undefined;
+    activeStoreMocks.isLoaded = false;
+    const loadStores = vi.mocked(getAccessibleStores).getMockImplementation()!;
+    vi.mocked(getAccessibleStores).mockImplementation(async () => {
+      await stores.promise;
+      activeStoreMocks.activeStoreId = "store-b";
+      return getActiveStoreState();
+    });
+    apiMocks.getStoreConfiguration.mockResolvedValue({ data: createConfig("store-b", "Store B") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+    expect(element._isLoading).toBe(true);
+    expect(apiMocks.getStoreConfiguration).not.toHaveBeenCalled();
+
+    stores.resolve();
+    vi.mocked(getAccessibleStores).mockImplementation(loadStores);
+    await vi.waitFor(() => expect(element?._isLoading).toBe(false));
+    expect(element._configuration?.storeKey).toBe("store-b");
+    expect(apiMocks.getStoreConfiguration).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads again when the store changed during the load without an event", async () => {
+    apiMocks.getStoreConfiguration.mockImplementationOnce(async () => {
+      activeStoreMocks.activeStoreId = "store-b";
+      return { data: createConfig("store-a", "Store A") };
+    });
+    apiMocks.getStoreConfiguration.mockResolvedValue({ data: createConfig("store-b", "Store B") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+
+    await vi.waitFor(() => expect(element?._isLoading).toBe(false));
+    expect(element._configuration?.storeKey).toBe("store-b");
+  });
+
   it("discards slow Store A save response after switching to Store B", async () => {
     const storeAConfig = createConfig("store-a", "Store A");
     const storeBConfig = createConfig("store-b", "Store B");
@@ -331,7 +374,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
     apiMocks.getStoreConfiguration
       .mockResolvedValueOnce({ data: storeAConfig })
       .mockResolvedValueOnce({ data: storeBConfig });
-    apiMocks.saveStoreConfiguration.mockReturnValue(saveADeferred.promise);
+    apiMocks.changeStoreConfiguration.mockReturnValue(saveADeferred.promise);
 
     element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
     document.body.appendChild(element);
@@ -339,7 +382,8 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
     expect(element._configuration?.storeKey).toBe("store-a");
 
-    // Start saving Store A (slow response)
+    // Start saving an edit in Store A (slow response)
+    element._configuration = createConfig("store-a", "Store A edited");
     const savePromise = element._handleSave();
     expect(element._isSaving).toBe(true);
 
@@ -359,6 +403,62 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
     expect(element._configuration?.storeKey).toBe("store-b");
     expect(element._configuration?.store.name).toBe("Store B");
+  });
+
+  it("sends only the edited settings, with the values they replace", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    apiMocks.changeStoreConfiguration.mockResolvedValue({ data: createConfig("store-a", "New") });
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    const config = element._configuration!;
+    element._configuration = { ...config, store: { ...config.store, name: "New" } };
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenCalledExactlyOnceWith({
+      storeKey: "store-a",
+      changes: [{ field: "store.name", value: "New", expectedValue: "Store A" }],
+    });
+
+    // Nothing was edited since: only shows what is saved now
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Newer") });
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenCalledTimes(1);
+    expect(element._configuration?.store.name).toBe("Newer");
+  });
+
+  it("keeps the edits after a conflict and confirms them with the next save", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    apiMocks.changeStoreConfiguration.mockResolvedValueOnce({
+      error: new SettingConflictError("Changed.", [
+        { field: "store.name", expectedValue: "Store A", currentValue: "Anna's name" },
+      ]),
+    });
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+    const config = element._configuration!;
+    element._configuration = {
+      ...config,
+      store: { ...config.store, name: "Ben's name", invoiceNumberPrefix: "B-" },
+    };
+    element._isDirty = true;
+
+    await element._handleSave();
+    expect(element._configuration?.store.name).toBe("Ben's name");
+    expect(element._isDirty).toBe(true);
+    expect(element._isSaving).toBe(false);
+
+    apiMocks.changeStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Ben's name") });
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenLastCalledWith({
+      storeKey: "store-a",
+      changes: [
+        { field: "store.name", value: "Ben's name", expectedValue: "Anna's name" },
+        { field: "store.invoiceNumberPrefix", value: "B-", expectedValue: "INV-" },
+      ],
+    });
+    expect(element._isDirty).toBe(false);
   });
 
   it("wires isDirty to MerchelloSaveShortcutController so store switches warn on unsaved edits", async () => {
@@ -527,7 +627,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
       await flushMicrotasks();
-      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+      expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
 
       raw._markDirty();
       expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
@@ -560,14 +660,14 @@ describe("store-configuration-tabs element (FE-03)", () => {
     await flushMicrotasks();
 
     await element._handleSave();
-    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
     expect(element._activeTab).toBe("returns");
 
     // Fix returns resolution, add invalid social link URL -> blocks save and navigates to email tab
     cfg.returns.allowRefundResolution = true;
     cfg.email.socialLinks = [{ platform: "Website", label: "Site", url: "http://insecure.example" }];
     await element._handleSave();
-    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
     expect(element._activeTab).toBe("email");
   });
 });

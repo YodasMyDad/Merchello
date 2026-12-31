@@ -339,7 +339,7 @@ public class PaymentStatusCalculationTests
         result.TotalPaid.ShouldBe(100m);
         result.TotalRefunded.ShouldBe(100m);
         result.NetPayment.ShouldBe(0m);
-        result.BalanceDue.ShouldBe(100m); // Full amount now due again
+        (result.BalanceDue, result.RefundedNotOwed).ShouldBe((0m, 100m)); // It was paid, so nobody asks for it again
     }
 
     [Fact]
@@ -366,7 +366,7 @@ public class PaymentStatusCalculationTests
         result.TotalPaid.ShouldBe(100m);
         result.TotalRefunded.ShouldBe(30m);
         result.NetPayment.ShouldBe(70m);
-        result.BalanceDue.ShouldBe(30m);
+        (result.BalanceDue, result.RefundedNotOwed).ShouldBe((0m, 30m));
     }
 
     [Fact]
@@ -394,7 +394,7 @@ public class PaymentStatusCalculationTests
         result.TotalPaid.ShouldBe(100m);
         result.TotalRefunded.ShouldBe(35m);
         result.NetPayment.ShouldBe(65m);
-        result.BalanceDue.ShouldBe(35m);
+        (result.BalanceDue, result.RefundedNotOwed).ShouldBe((0m, 35m));
     }
 
     #endregion

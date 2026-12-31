@@ -387,6 +387,8 @@ public class AuditBatchB35RefundCapsConfigSyncAndProvidersTests : IClassFixture<
         });
         okResult.Success.ShouldBeTrue();
         storeSettings.TryGetCachedRuntimeSettings().ShouldBeNull();
+        (await storeSettings.GetRuntimeSettingsAsync()).Merchello.StoreCurrencyCode.ShouldBe(targetCurrency);
+        storeSettings.TryGetCachedRuntimeSettings()!.Merchello.StoreCurrencyCode.ShouldBe(targetCurrency);
         cacheMock.Verify(x => x.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, It.IsAny<CancellationToken>()), Times.Once);
         cacheMock.Verify(x => x.RemoveByTagAsync("protocols", It.IsAny<CancellationToken>()), Times.Once);
 

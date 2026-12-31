@@ -27,6 +27,16 @@ public class ShopifyAdminApiSourceAdapter(
         WriteIndented = false
     };
 
+    // Records are matched on these columns
+    private static readonly HashSet<string> IdentityHeaders = ["Handle", "Variant SKU", "SKU", "Location", "Customer ID", "Email"];
+
+    // Nullable fields that Shopify can refuse without the pull losing its meaning
+    private static readonly HashSet<string> OptionalFields =
+    [
+        "unitCost", "inventoryQuantity", "harmonizedSystemCode", "countryCodeOfOrigin",
+        "firstName", "lastName", "phone", "note", "defaultAddress", "emailMarketingConsent", "smsMarketingConsent"
+    ];
+
     public override string Alias => AdapterAlias;
     public override string DisplayName => "Shopify Admin GraphQL API";
     public override string Description => "Connect directly to a Shopify store using a read-only Admin API token to pull Products, Inventory, Customers (all addresses), Orders (including tracking numbers & carriers), and Shipping Profiles/Zones/Rates into the staged workbench.";
@@ -132,6 +142,35 @@ public class ShopifyAdminApiSourceAdapter(
         return uri;
     }
 
+    /// <summary>
+    /// Returns the denied fields when Shopify refused only fields that an import can do without, or null for any other error.
+    /// </summary>
+    private static string? GetDeniedOptionalFields(JsonElement root, JsonElement errors)
+    {
+        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var error in errors.EnumerateArray())
+        {
+            if (error.ValueKind != JsonValueKind.Object ||
+                !error.TryGetProperty("extensions", out var extensions) ||
+                GetStr(extensions, "code") != "ACCESS_DENIED" ||
+                !HasArray(error, "path") ||
+                error.GetProperty("path").EnumerateArray().LastOrDefault() is not { ValueKind: JsonValueKind.String } field ||
+                !OptionalFields.Contains(field.GetString()!))
+            {
+                return null;
+            }
+
+            fields.Add(field.GetString()!);
+        }
+
+        return string.Join(", ", fields);
+    }
+
     private async Task<JsonDocument> ExecuteGraphQlAsync(
         Uri endpoint,
         string accessToken,
@@ -217,6 +256,12 @@ public class ShopifyAdminApiSourceAdapter(
                     doc.Dispose();
                     await Task.Delay(throttleWait, cancellationToken);
                     continue;
+                }
+
+                if (GetDeniedOptionalFields(doc.RootElement, errorsEl) is { } deniedFields)
+                {
+                    logger.LogWarning("The Shopify token has no permission for {Fields}. These columns are left out of the import", deniedFields);
+                    return doc;
                 }
 
                 doc.Dispose();
@@ -358,7 +403,7 @@ public class ShopifyAdminApiSourceAdapter(
                 var statusRaw = GetStr(product, "status") ?? "ACTIVE";
                 var status = statusRaw.ToLowerInvariant();
                 var published = status == "active" ? "true" : "false";
-                var tags = JoinStringArray(product, "tags");
+                var tags = HasArray(product, "tags") ? JoinStringArray(product, "tags") : null;
                 var seoTitle = product.TryGetProperty("seo", out var seoEl) && seoEl.ValueKind == JsonValueKind.Object ? GetStr(seoEl, "title") : null;
                 var seoDesc = seoEl.ValueKind == JsonValueKind.Object ? GetStr(seoEl, "description") : null;
 
@@ -484,7 +529,7 @@ public class ShopifyAdminApiSourceAdapter(
             }
         }
 
-        return BuildApiDocument(headers, rows);
+        return BuildApiDocumentWithoutUnknownColumns(headers, rows);
     }
 
     private async Task FetchRemainingProductCollectionsAsync(
@@ -719,11 +764,8 @@ public class ShopifyAdminApiSourceAdapter(
 
             if (hasInv)
             {
-                var tracked = invEl.TryGetProperty("tracked", out var trEl) && trEl.ValueKind == JsonValueKind.True;
-                inventoryTracker = tracked ? "shopify" : string.Empty;
-                requiresShipping = invEl.TryGetProperty("requiresShipping", out var rsEl) && rsEl.ValueKind == JsonValueKind.False
-                    ? "false"
-                    : "true";
+                inventoryTracker = GetFlag(invEl, "tracked", "shopify", string.Empty);
+                requiresShipping = GetFlag(invEl, "requiresShipping");
                 hsCode = GetStr(invEl, "harmonizedSystemCode");
 
                 if (invEl.TryGetProperty("unitCost", out var ucEl) && ucEl.ValueKind == JsonValueKind.Object)
@@ -748,12 +790,10 @@ public class ShopifyAdminApiSourceAdapter(
                 Barcode: GetStr(v, "barcode"),
                 Price: GetStr(v, "price"),
                 CompareAtPrice: GetStr(v, "compareAtPrice"),
-                Taxable: v.TryGetProperty("taxable", out var taxEl) && taxEl.ValueKind is JsonValueKind.True or JsonValueKind.False
-                    ? (taxEl.GetBoolean() ? "true" : "false")
-                    : "true",
+                Taxable: GetFlag(v, "taxable"),
                 InventoryQty: TryGetJsonInt32(v, "inventoryQuantity", out var qty)
                     ? qty.ToString(CultureInfo.InvariantCulture)
-                    : "0",
+                    : null,
                 VariantImage: variantImage,
                 HasInventoryItem: hasInv,
                 InventoryTracker: inventoryTracker,
@@ -863,9 +903,9 @@ public class ShopifyAdminApiSourceAdapter(
                         ["HS Code"] = hsCode,
                         ["COO"] = coo,
                         ["Location"] = level.LocationName,
-                        ["Available (not editable)"] = level.Available.ToString(CultureInfo.InvariantCulture),
-                        ["On hand (current)"] = level.OnHand.ToString(CultureInfo.InvariantCulture),
-                        ["Committed (not editable)"] = level.Committed.ToString(CultureInfo.InvariantCulture)
+                        ["Available (not editable)"] = level.Available?.ToString(CultureInfo.InvariantCulture),
+                        ["On hand (current)"] = level.OnHand?.ToString(CultureInfo.InvariantCulture),
+                        ["Committed (not editable)"] = level.Committed?.ToString(CultureInfo.InvariantCulture)
                     };
 
                     rows.Add(new DataSyncTableRow(rowNum++, values));
@@ -878,7 +918,7 @@ public class ShopifyAdminApiSourceAdapter(
             }
         }
 
-        return BuildApiDocument(headers, rows);
+        return BuildApiDocumentWithoutUnknownColumns(headers, rows);
     }
 
     private async Task FetchRemainingInventoryLevelsAsync(
@@ -941,7 +981,7 @@ public class ShopifyAdminApiSourceAdapter(
             var location = level.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.Object
                 ? GetStr(locEl, "name")
                 : null;
-            var qtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var qtyMap = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
             if (level.TryGetProperty("quantities", out var qArr) && qArr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var q in qArr.EnumerateArray())
@@ -1042,12 +1082,6 @@ public class ShopifyAdminApiSourceAdapter(
                 }
 
                 fetched++;
-                var emailMarketing = c.TryGetProperty("emailMarketingConsent", out var emEl) && emEl.ValueKind == JsonValueKind.Object
-                    ? string.Equals(GetStr(emEl, "marketingState"), "SUBSCRIBED", StringComparison.OrdinalIgnoreCase)
-                    : false;
-                var smsMarketing = c.TryGetProperty("smsMarketingConsent", out var smEl) && smEl.ValueKind == JsonValueKind.Object
-                    ? string.Equals(GetStr(smEl, "marketingState"), "SUBSCRIBED", StringComparison.OrdinalIgnoreCase)
-                    : false;
 
                 var hasDefAddr = c.TryGetProperty("defaultAddress", out var defAddr) && defAddr.ValueKind == JsonValueKind.Object;
 
@@ -1064,10 +1098,10 @@ public class ShopifyAdminApiSourceAdapter(
                     ["Last Name"] = GetStr(c, "lastName"),
                     ["Email"] = GetStr(c, "email"),
                     ["Phone"] = GetStr(c, "phone"),
-                    ["Accepts Email Marketing"] = emailMarketing ? "yes" : "no",
-                    ["Accepts SMS Marketing"] = smsMarketing ? "yes" : "no",
-                    ["Tax Exempt"] = c.TryGetProperty("taxExempt", out var teEl) && teEl.ValueKind == JsonValueKind.True ? "yes" : "no",
-                    ["Tags"] = JoinStringArray(c, "tags"),
+                    ["Accepts Email Marketing"] = GetConsent(c, "emailMarketingConsent"),
+                    ["Accepts SMS Marketing"] = GetConsent(c, "smsMarketingConsent"),
+                    ["Tax Exempt"] = GetFlag(c, "taxExempt", "yes", "no"),
+                    ["Tags"] = HasArray(c, "tags") ? JoinStringArray(c, "tags") : null,
                     ["Note"] = GetStr(c, "note"),
                     ["Default Address Company"] = hasDefAddr ? GetStr(defAddr, "company") : null,
                     ["Default Address Address1"] = hasDefAddr ? GetStr(defAddr, "address1") : null,
@@ -1089,7 +1123,7 @@ public class ShopifyAdminApiSourceAdapter(
             }
         }
 
-        return BuildApiDocument(headers, rows);
+        return BuildApiDocumentWithoutUnknownColumns(headers, rows);
     }
 
     private async Task<DataSyncTableDocument> PullOrdersAsync(
@@ -1117,6 +1151,7 @@ public class ShopifyAdminApiSourceAdapter(
                   tags
                   sourceName
                   discountCodes
+                  taxesIncluded
                   subtotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                   totalShippingPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                   totalTaxSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
@@ -1183,7 +1218,7 @@ public class ShopifyAdminApiSourceAdapter(
             "Name", "Id", "Email", "Phone", "Created at", "Financial Status", "Paid at",
             "Fulfillment Status", "Fulfilled at", "Cancelled at", "Source", "Currency",
             "Exchange Rate", "Shop Currency", "Shop Total",
-            "Subtotal", "Shipping", "Taxes", "Total", "Discount Code", "Discount Amount",
+            "Subtotal", "Shipping", "Taxes", "Taxes included", "Total", "Discount Code", "Discount Amount",
             "Refunded Amount", "Outstanding Balance", "Payment Method", "Payment Reference",
             "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL", "Merchello:FulfillmentsJson",
             "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
@@ -1373,6 +1408,7 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet", usePresentmentMoney);
                         values["Shipping"] = GetMoneyAmount(o, "totalShippingPriceSet", usePresentmentMoney);
                         values["Taxes"] = GetMoneyAmount(o, "totalTaxSet", usePresentmentMoney);
+                        values["Taxes included"] = GetFlag(o, "taxesIncluded");
                         values["Total"] = GetMoneyAmount(o, "totalPriceSet", usePresentmentMoney);
                         values["Discount Code"] = JoinStringArray(o, "discountCodes");
                         values["Discount Amount"] = GetMoneyAmount(o, "totalDiscountsSet", usePresentmentMoney);
@@ -2140,6 +2176,13 @@ public class ShopifyAdminApiSourceAdapter(
         return (3, 5, false);
     }
 
+    /// <summary>
+    /// Shopify returns null for a field that the token has no permission for, for example the unit cost. A column that has
+    /// no value in any row is left out, because blank cells could clear the values of the store.
+    /// </summary>
+    private static DataSyncTableDocument BuildApiDocumentWithoutUnknownColumns(string[] headers, List<DataSyncTableRow> rows) =>
+        BuildApiDocument([.. headers.Where(h => IdentityHeaders.Contains(h) || rows.Any(r => r[h] != null))], rows);
+
     private static DataSyncTableDocument BuildApiDocument(string[] headers, List<DataSyncTableRow> rows) =>
         new()
         {
@@ -2433,6 +2476,19 @@ public class ShopifyAdminApiSourceAdapter(
             ? parsed.UtcDateTime
             : null;
 
+    private static bool HasArray(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Array;
+
+    private static string? GetFlag(JsonElement element, string property, string whenTrue = "true", string whenFalse = "false") =>
+        element.TryGetProperty(property, out var value)
+            ? value.ValueKind switch { JsonValueKind.True => whenTrue, JsonValueKind.False => whenFalse, _ => null }
+            : null;
+
+    private static string? GetConsent(JsonElement customer, string property) =>
+        customer.TryGetProperty(property, out var consent) && GetStr(consent, "marketingState") is { } state
+            ? string.Equals(state, "SUBSCRIBED", StringComparison.OrdinalIgnoreCase) ? "yes" : "no"
+            : null;
+
     private static string JoinStringArray(JsonElement element, string property)
     {
         if (!element.TryGetProperty(property, out var arr) || arr.ValueKind != JsonValueKind.Array)
@@ -2472,8 +2528,8 @@ public class ShopifyAdminApiSourceAdapter(
         string? Barcode,
         string? Price,
         string? CompareAtPrice,
-        string Taxable,
-        string InventoryQty,
+        string? Taxable,
+        string? InventoryQty,
         string? VariantImage,
         bool HasInventoryItem,
         string? InventoryTracker,
@@ -2484,9 +2540,9 @@ public class ShopifyAdminApiSourceAdapter(
 
     private sealed record ShopifyInventoryLevelSnapshot(
         string? LocationName,
-        int Available,
-        int OnHand,
-        int Committed);
+        int? Available,
+        int? OnHand,
+        int? Committed);
 
     private sealed record ShopifyOrderLineItemSnapshot(
         string Quantity,

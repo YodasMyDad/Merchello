@@ -176,7 +176,7 @@ public class AuditBatchB28PathPrefixMultiStoreUrlTests
 
         capturedRequest.ShouldNotBeNull();
         capturedRequest!.WebhookUrl.ShouldBe("https://shop.example.com/umbraco/merchello/webhooks/payments/stripe/eu");
-        capturedRequest.ReturnUrl.ShouldBe($"https://shop.example.com/eu/checkout/return?invoiceId={invoice.Id}&provider=stripe");
+        capturedRequest.ReturnUrl.ShouldBe($"https://shop.example.com/eu/checkout/return?invoiceId={invoice.Id}&provider=stripe&source=link");
     }
 
     [Fact]

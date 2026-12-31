@@ -93,6 +93,13 @@ public class PaymentMethodDto
     public bool SupportsVaulting { get; set; }
 
     /// <summary>
+    /// Whether this payment method supports recurring subscriptions.
+    /// Defaults to <c>true</c> for backward compatibility; single-use methods (e.g., Pay by Bank) return <c>false</c>.
+    /// </summary>
+    [JsonPropertyName("supportsSubscriptions")]
+    public bool SupportsSubscriptions { get; set; } = true;
+
+    /// <summary>
     /// Whether this is an express checkout method (Apple Pay, Google Pay, PayPal).
     /// Express methods appear at the start of checkout and collect customer data from the provider.
     /// </summary>

@@ -36,7 +36,9 @@ public partial class WellKnownController(
     IOptions<ProtocolSettings> settings,
     IHostEnvironment? hostEnvironment = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
+#pragma warning disable CS9113 // Not read any more. Kept so that the constructor does not change.
     ILogger<WellKnownController>? logger = null) : ControllerBase
+#pragma warning restore CS9113
 {
     private const int MinManifestCacheSeconds = 60;
 
@@ -190,110 +192,31 @@ public partial class WellKnownController(
     }
 
     /// <summary>
-    /// OAuth 2.0 Authorization Server Metadata (RFC 8414) for UCP v2026-08-25 Identity Linking capability.
+    /// Where agents would find the sign-in for shoppers (RFC 8414). Merchello has none, so agents are told that there is
+    /// nothing here. The sign-in of AI assistants for staff has its own address.
     /// </summary>
     [HttpGet("oauth-authorization-server")]
     [Produces("application/json")]
-    [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetOAuthMetadata(CancellationToken ct)
-    {
-        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
-        var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings);
-        if (!effectiveUcp.Capabilities.IdentityLinking)
-        {
-            return NotFound(new
-            {
-                code = ProtocolErrorCodes.NotFound,
-                content = "Identity linking is not enabled."
-            });
-        }
-
-        var baseUrl = ResolveCanonicalBaseUrl(runtimeSettings);
-        var scopes = BuildOAuthScopes(effectiveUcp);
-
-        Response.Headers.CacheControl = $"public, max-age={Math.Max(MinManifestCacheSeconds, settings.Value.ManifestCacheDurationMinutes * 60)}";
-        return Ok(new
-        {
-            issuer = baseUrl,
-            authorization_endpoint = $"{baseUrl}/oauth/authorize",
-            token_endpoint = $"{baseUrl}/oauth/token",
-            revocation_endpoint = $"{baseUrl}/oauth/revoke",
-            scopes_supported = scopes,
-            response_types_supported = new[] { "code" },
-            grant_types_supported = new[] { "authorization_code", "refresh_token" },
-            token_endpoint_auth_methods_supported = new[] { "client_secret_basic", "client_secret_post" },
-            code_challenge_methods_supported = new[] { "S256" }
-        });
-    }
+    public Task<IActionResult> GetOAuthMetadata(CancellationToken ct) => Task.FromResult<IActionResult>(NoIdentityLinking());
 
     /// <summary>
-    /// OAuth 2.0 Protected Resource Metadata (RFC 9728) recommended by UCP v2026-08-25 Identity Linking.
+    /// As <see cref="GetOAuthMetadata"/>, for the address of RFC 9728.
     /// </summary>
     [HttpGet("oauth-protected-resource")]
     [Produces("application/json")]
-    [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetOAuthProtectedResourceMetadata(CancellationToken ct)
+    public Task<IActionResult> GetOAuthProtectedResourceMetadata(CancellationToken ct) => Task.FromResult<IActionResult>(NoIdentityLinking());
+
+    private NotFoundObjectResult NoIdentityLinking() => NotFound(new
     {
-        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
-        var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings);
-        if (!effectiveUcp.Capabilities.IdentityLinking)
-        {
-            return NotFound(new
-            {
-                code = ProtocolErrorCodes.NotFound,
-                content = "Identity linking is not enabled."
-            });
-        }
-
-        var baseUrl = ResolveCanonicalBaseUrl(runtimeSettings);
-        var scopes = BuildOAuthScopes(effectiveUcp);
-
-        Response.Headers.CacheControl = $"public, max-age={Math.Max(MinManifestCacheSeconds, settings.Value.ManifestCacheDurationMinutes * 60)}";
-        return Ok(new
-        {
-            resource = $"{baseUrl}/api/v1",
-            authorization_servers = new[] { baseUrl },
-            scopes_supported = scopes,
-            bearer_methods_supported = new[] { "header" }
-        });
-    }
-
-    private static List<string> BuildOAuthScopes(UcpSettings ucp)
-    {
-        var scopes = new List<string>();
-        if (ucp.Capabilities.Checkout)
-        {
-            scopes.Add($"{UcpCapabilityNames.Checkout}:manage");
-        }
-        if (ucp.Capabilities.Cart)
-        {
-            scopes.Add($"{UcpCapabilityNames.Cart}:manage");
-        }
-        if (ucp.Capabilities.Order)
-        {
-            scopes.Add($"{UcpCapabilityNames.Order}:read");
-        }
-        return scopes;
-    }
+        code = ProtocolErrorCodes.NotFound,
+        content = "Identity linking is not available."
+    });
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger?.LogWarning(ex, "Failed to load runtime store settings in WellKnownController; falling back to appsettings.");
-            return null;
-        }
+        return storeSettingsService == null ? null : await storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
     private UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
@@ -311,7 +234,6 @@ public partial class WellKnownController(
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
@@ -324,28 +246,6 @@ public partial class WellKnownController(
                 Ap2Mandates = db?.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
             }
         };
-    }
-
-    private string ResolveCanonicalBaseUrl(MerchelloStoreRuntimeSettings? runtimeSettings)
-    {
-        var configuredBaseUrl = runtimeSettings?.Ucp.PublicBaseUrl;
-        if (string.IsNullOrWhiteSpace(configuredBaseUrl))
-        {
-            configuredBaseUrl = settings.Value.PublicBaseUrl;
-        }
-
-        if (string.IsNullOrWhiteSpace(configuredBaseUrl))
-        {
-            configuredBaseUrl = runtimeSettings?.Merchello.Store.WebsiteUrl;
-        }
-
-        if (StoreUrlHelper.NormalizeOriginRoot(configuredBaseUrl, settings.Value.RequireHttps) is { } originRoot)
-        {
-            return originRoot;
-        }
-
-        var scheme = settings.Value.RequireHttps ? Uri.UriSchemeHttps : Request.Scheme;
-        return $"{scheme}://{Request.Host}".TrimEnd('/');
     }
 
     private static Dictionary<string, List<UcpAgentCapability>> BuildSimulatedAgentCapabilities(UcpSettings ucp)
@@ -473,19 +373,6 @@ public partial class WellKnownController(
                     Version = v,
                     Spec = $"https://ucp.dev/{v}/specification/order/",
                     Schema = $"https://ucp.dev/{v}/schemas/shopping/order.json"
-                }
-            ];
-        }
-
-        if (ucp.Capabilities.IdentityLinking)
-        {
-            capabilities[UcpCapabilityNames.IdentityLinking] =
-            [
-                new UcpAgentCapability
-                {
-                    Version = v,
-                    Spec = $"https://ucp.dev/{v}/specification/identity-linking/",
-                    Schema = $"https://ucp.dev/{v}/schemas/common/identity_linking.json"
                 }
             ];
         }

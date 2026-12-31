@@ -3,6 +3,7 @@ using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -51,6 +52,7 @@ public class AuditTrailHandler(
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentVoidedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<PaymentRefundFailedNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
@@ -259,9 +261,26 @@ public class AuditTrailHandler(
                 ? "Payment authorization voided."
                 : $"Payment authorization voided: {notification.Reason}",
             FieldName = "CaptureStatus",
-            OldValue = "Authorized",
+            OldValue = notification.WasCaptured ? "Captured" : "Authorized",
             NewValue = "Voided",
-            Changes = [new FieldChange("CaptureStatus", "Authorized", "Voided")]
+            Changes = [new FieldChange("CaptureStatus", notification.WasCaptured ? "Captured" : "Authorized", "Voided")]
+        }, ct);
+
+    public Task HandleAsync(PaymentRefundFailedNotification notification, CancellationToken ct)
+        => LogSafelyAsync(notification, new LogAuditEntryParameters
+        {
+            StoreId = notification.RefundPayment.Invoice?.StoreId,
+            EntityType = "Payment",
+            EntityId = notification.RefundPayment.Id,
+            EntityReference = notification.RefundPayment.PaymentProviderAlias ?? notification.RefundPayment.TransactionId,
+            ParentEntityType = "Invoice",
+            ParentEntityId = notification.RefundPayment.InvoiceId,
+            Action = AuditAction.Custom,
+            ActionDescription = $"Refund of {notification.RefundAmount.ToString("F2", CultureInfo.InvariantCulture)} {notification.RefundPayment.CurrencyCode} failed: {notification.Reason ?? "no reason given"}.",
+            FieldName = "PaymentSuccess",
+            OldValue = "True",
+            NewValue = "False",
+            Changes = [new FieldChange("PaymentSuccess", "True", "False")]
         }, ct);
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
@@ -319,7 +338,10 @@ public class AuditTrailHandler(
         }, ct);
 
     public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
+    {
+        var oldStatus = string.IsNullOrWhiteSpace(notification.PreviousStatus) ? "open" : notification.PreviousStatus;
+        var newStatus = notification.Outcome ?? "closed";
+        return LogSafelyAsync(notification, new LogAuditEntryParameters
         {
             StoreId = notification.Payment.Invoice?.StoreId,
             EntityType = "Payment",
@@ -328,12 +350,13 @@ public class AuditTrailHandler(
             ParentEntityType = "Invoice",
             ParentEntityId = notification.Payment.InvoiceId,
             Action = AuditAction.StatusChanged,
-            ActionDescription = $"Payment dispute {notification.DisputeId} resolved ({notification.Outcome ?? "closed"}).",
+            ActionDescription = $"Payment dispute {notification.DisputeId} resolved ({newStatus}).",
             FieldName = "DisputeStatus",
-            OldValue = "open",
-            NewValue = notification.Outcome ?? "closed",
-            Changes = [new FieldChange("DisputeStatus", "open", notification.Outcome ?? "closed")]
+            OldValue = oldStatus,
+            NewValue = newStatus,
+            Changes = [new FieldChange("DisputeStatus", oldStatus, newStatus)]
         }, ct);
+    }
 
     #endregion
 
@@ -854,6 +877,25 @@ public class AuditTrailHandler(
                 return;
             }
 
+            if (RepeatedNotifications.IsRunning &&
+                efCoreScopeProvider != null &&
+                parameters.EntityId != Guid.Empty)
+            {
+                using var dedupScope = efCoreScopeProvider.CreateScope();
+                var alreadyLogged = await dedupScope.ExecuteWithContextAsync(async db =>
+                    await db.AuditTrailEntries
+                        .AsNoTracking()
+                        .AnyAsync(e => e.EntityType == parameters.EntityType &&
+                                       e.EntityId == parameters.EntityId &&
+                                       e.Action == parameters.Action &&
+                                       e.ActionDescription == parameters.ActionDescription, ct));
+                dedupScope.Complete();
+                if (alreadyLogged)
+                {
+                    return;
+                }
+            }
+
             var effectiveParameters = parameters;
             if (!effectiveParameters.StoreId.HasValue)
             {
@@ -943,5 +985,5 @@ public class AuditTrailHandler(
     private static string ShortId(Guid id) => id.ToString("N")[..8];
 
     private static string MaskCode(string? code) =>
-        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+        GiftCardCodeMask.Mask(code);
 }

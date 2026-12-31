@@ -141,11 +141,16 @@ public class ProviderCloningAndScopeIsolationTests : IClassFixture<ServiceTestFi
     {
         var (_, storeB, _) = await CreateThreeStoresAsync(Guid.NewGuid(), Guid.NewGuid());
         var storeContext = _fixture.GetService<IStoreContext>();
-        var extensionManager = _fixture.GetService<ExtensionManager>();
-        var scopeFactory = _fixture.ServiceProvider.GetRequiredService<IServiceScopeFactory>();
+        // A change in a store reads the providers' fields, so every provider must be able to start.
+        var scopeFactory = new StoreProviderHarness(_fixture, StoreProviderHarness.Shipping).ScopeFactory;
+        var extensionManager = new ExtensionManager(scopeFactory);
         var efScopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var protector = _fixture.ServiceProvider.GetService<IProviderSettingsProtector>()
             ?? new PassthroughProviderSettingsProtector();
+
+        bool OnlySaysThatItUsesTheGlobalSettings(string? settingsJson) =>
+            settingsJson != null &&
+            protector.Unprotect(settingsJson) is """{"$use":"global"}""" or """{"$use":"global","$on":"store"}""";
 
         // 1. TaxProviderManager.SetActiveProviderAsync (shadow + newly activated target)
         using var taxManager = new TaxProviderManager(
@@ -174,7 +179,7 @@ public class ProviderCloningAndScopeIsolationTests : IClassFixture<ServiceTestFi
             .Where(s => s.StoreId == storeB.Id)
             .ToListAsync();
         storeBTaxRows.Count.ShouldBe(2);
-        storeBTaxRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBTaxRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
         storeBTaxRows.Single(r => r.ProviderKey == taxAliasA).IsEnabled.ShouldBeFalse();
         storeBTaxRows.Single(r => r.ProviderKey == taxAliasB).IsEnabled.ShouldBeTrue();
 
@@ -218,7 +223,7 @@ public class ProviderCloningAndScopeIsolationTests : IClassFixture<ServiceTestFi
             .Where(s => s.StoreId == storeB.Id)
             .ToListAsync();
         storeBAddrRows.Count.ShouldBe(2);
-        storeBAddrRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBAddrRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
 
         // 3. ExchangeRateProviderManager.SetActiveProviderAsync (shadow + target)
         using var fxManager = new ExchangeRateProviderManager(
@@ -254,7 +259,7 @@ public class ProviderCloningAndScopeIsolationTests : IClassFixture<ServiceTestFi
             .Where(s => s.StoreId == storeB.Id)
             .ToListAsync();
         storeBFxRows.Count.ShouldBe(2);
-        storeBFxRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBFxRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
 
         // 4. ShippingProviderManager.SetProviderEnabledAsync(true) and UpdateSortOrderAsync
         var shipGlobal1 = new ShippingProviderConfiguration
@@ -369,27 +374,27 @@ public class ProviderCloningAndScopeIsolationTests : IClassFixture<ServiceTestFi
 
         _fixture.DbContext.ChangeTracker.Clear();
 
-        // Verify all cloned Store B rows have SettingsJson == null and Global rows are untouched
+        // Store B rows hold no global credentials, and Global rows are untouched.
         var storeBShipRows = await _fixture.DbContext.ProviderConfigurations
             .OfType<ShippingProviderConfiguration>()
             .Where(c => c.StoreId == storeB.Id)
             .ToListAsync();
         storeBShipRows.Count.ShouldBe(2);
-        storeBShipRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBShipRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
 
         var storeBFulfRows = await _fixture.DbContext.ProviderConfigurations
             .OfType<FulfilmentProviderConfiguration>()
             .Where(c => c.StoreId == storeB.Id)
             .ToListAsync();
         storeBFulfRows.Count.ShouldBe(2);
-        storeBFulfRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBFulfRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
 
         var storeBPayRows = await _fixture.DbContext.ProviderConfigurations
             .OfType<PaymentProviderSetting>()
             .Where(c => c.StoreId == storeB.Id)
             .ToListAsync();
         storeBPayRows.Count.ShouldBe(2);
-        storeBPayRows.ShouldAllBe(r => r.SettingsJson == null);
+        storeBPayRows.Select(r => r.SettingsJson).Where(s => !OnlySaysThatItUsesTheGlobalSettings(s)).ShouldBeEmpty();
 
         // PaymentProviderManager.UpdateProviderSortOrderAsync reorders Store B rows while leaving Global untouched
         var storeBPay1 = storeBPayRows.Single(r => r.ProviderKey == "stripe");

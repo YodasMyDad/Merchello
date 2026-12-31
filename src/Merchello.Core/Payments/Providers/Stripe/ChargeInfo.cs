@@ -1,7 +1,9 @@
+using global::Stripe;
+
 namespace Merchello.Core.Payments.Providers.Stripe;
 
 /// <summary>
-/// Settlement, risk, and PaymentIntent status data returned from charge lookup.
+/// Settlement and risk data of a payment, and its current state in Stripe when that could be read.
 /// </summary>
 internal sealed record ChargeInfo(
     string? SettlementCurrency,
@@ -9,4 +11,4 @@ internal sealed record ChargeInfo(
     decimal? SettlementAmount,
     decimal? RiskScore,
     string? RiskScoreSource,
-    string? PaymentIntentStatus = null);
+    PaymentIntent? PaymentIntent = null);

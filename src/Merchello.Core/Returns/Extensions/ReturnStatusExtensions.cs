@@ -29,6 +29,21 @@ public static class ReturnStatusExtensions
         return currencyService.Round(payment.Amount - refunded, payment.CurrencyCode);
     }
 
+    public static string GetStatusLabel(this ReturnRefundPartStatus status) => status switch
+    {
+        ReturnRefundPartStatus.Refunded => "Refunded",
+        ReturnRefundPartStatus.Failed => "Failed",
+        ReturnRefundPartStatus.AwaitingManualPayment => "To pay by hand",
+        _ => "Not confirmed"
+    };
+
+    public static string GetStatusCssClass(this ReturnRefundPartStatus status) => status switch
+    {
+        ReturnRefundPartStatus.Refunded => "positive",
+        ReturnRefundPartStatus.Failed => "danger",
+        _ => "warning"
+    };
+
     public static string GetStatusLabel(this ReturnStatus status) => status switch
     {
         ReturnStatus.Requested => "Requested",

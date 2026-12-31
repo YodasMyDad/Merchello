@@ -27,13 +27,13 @@ public sealed class SetOrderCustomStatusActionSettings
 
     [Field(
         Label = "Sync Core Order Status",
-        Description = "When checked, also transitions the order's core lifecycle status to match the custom status's mapped status.",
+        Description = "When checked, also transitions the order's core lifecycle status to match the custom status's mapped status. An order on hold keeps its hold unless the custom status stands for Cancelled.",
         SortOrder = 3)]
     public bool SyncMappedOrderStatus { get; set; }
 
     [Field(
         Label = "Reason",
-        Description = "Optional reason recorded on the invoice timeline (supports ${...} bindings).",
+        Description = "Optional reason recorded on the invoice timeline, for your staff only. It is not sent to webhooks. Supports ${...} bindings.",
         SupportsBindings = true,
         SortOrder = 4)]
     public string? Reason { get; set; }

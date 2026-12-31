@@ -1,6 +1,6 @@
 ---
 title: Solution & Repository Layout
-description: Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 42 parity EF Core migrations, and Merchello web/client build outputs.
+description: Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 45 parity EF Core migrations, and Merchello web/client build outputs.
 ---
 
 # Solution & Repository Layout
@@ -14,14 +14,14 @@ description: Contributor and architect map of the 15 Merchello solution projects
 | Project | Role |
 | --- | --- |
 | [Merchello.Core](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core) | Domain models, `MerchelloDbContext` (**99** `DbSet<T>`s / **101** database tables), services, **58** singleton domain entity factories (**60** singleton factories incl. 2 helpers), providers, notifications, and hosted jobs. Zero web/UI coupling. |
-| [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite) & [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) | Dual-provider EF Core migrations (**42 parity migrations** each) and auto-composers. |
+| [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite) & [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) | Dual-provider EF Core migrations (**45 parity migrations** each) and auto-composers. |
 | [Merchello](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello) | Web RCL: `Startup.AddMerchello()`, modular DI extensions, controllers, virtual routing, Razor checkout/email/widget views, SignalR hubs, Backoffice + Checkout + Storefront Widgets UI. |
 | [Merchello.AI](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.AI) | Optional `Umbraco.Community.Merchello.AI`: **8** entity adapters, **28** RBAC Copilot tools, **7** scopes, `MerchelloKnowledgeSet`, 28-language localization. |
 | [Merchello.Automate](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Automate) | Optional `Umbraco.Community.Merchello.Automate`: **45** store-aware triggers, **32** actions, notification bridge, RBAC authorizer. |
 | [Merchello.Search](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Search) | Optional `Umbraco.Community.Merchello.Search` (11th NuGet package): Umbraco Examine/Search index provider (`UmbracoSearchProvider`), product index document builder, and incremental change strategy. |
 | [Merchello.uSync](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.uSync) / [Merchello.Deploy](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Deploy) / [Merchello.Testing](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Testing) | Optional agency DevOps & testing packages: zero-PII uSync config sync, Umbraco Deploy UDI connector, fluent test builders + SQLite `InMemoryMerchelloTestHost`. |
 | [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) & `StarterSite.Template` | Reference storefront and `dotnet new` Starter Site package (`prepare-starter-template.ps1`). |
-| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **47** Roslyn architecture analyzers (`MERCH001`–`MERCH047`), xUnit/Moq/Shouldly test suite. |
+| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **48** Roslyn architecture analyzers (`MERCH001`–`MERCH048`), xUnit/Moq/Shouldly test suite. |
 
 ## `Merchello.Core/` Feature Folders (49)
 
@@ -32,7 +32,7 @@ Merchello.Core/
   AddressLookup/    Address autocomplete providers (getAddress.io, Google Places)
   ApiKeys/          Scoped M2M Admin API keys (mk_live_*), salted HMAC hashing, IP CIDR allowlists
   Auditing/         Compliance Audit Trail (AuditTrailEntry, 55 domain notifications, CSV/JSON/PDF export, retention cleanup)
-  Authorization/    20 Merchello.* permissions, refund caps, RBAC policies
+  Authorization/    22 Merchello.* permissions, refund caps, RBAC policies
   BackInStock/      Back-in-Stock Waitlist subscriptions, FIFO restock alerts, RFC 8058 unsubscribe
   Caching/          ICacheService, MerchelloCacheRefresher, StoreCacheKeyHelper
   Checkout/         Basket, checkout session, price freezer, order grouping, Click & Collect, abandoned cart, custom uploads
@@ -54,7 +54,7 @@ Merchello.Core/
   Markets/          Regional markets & fixed per-currency price lists
   Mcp/              Built-in OAuth 2.1 + PKCE MCP server (2025-11-25, 91 tools), scoped API keys, guarded proposals
   Notifications/    Cancelable & post-event notification pipeline
-  Payments/         Payment lifecycle, 17 built-in providers, method fees, vaulting, links, idempotency
+  Payments/         Payment lifecycle, 18 built-in providers, method fees, vaulting, links, idempotency
   ProductFeeds/     Google Shopping XML + Promotions, OpenAI, Social feeds (Meta, TikTok, Pinterest), Google Auto Discount PV2
   ProductSync/      Legacy Shopify CSV import/export (superseded by DataSync)
   Products/         ProductRoots, variants, bundles, options, collections (manual & Smart), tags, filters, publishing/sale schedules, inventory ledger

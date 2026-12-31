@@ -36,11 +36,14 @@ public class McpOAuthService(
     IMcpAuditService auditService,
     IOptionsMonitor<McpOptions> mcpOptions,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpOAuthService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMcpIpHasher? ipHasher = null) : IMcpOAuthService
 {
     private const int MaxClientNameLength = 200;
     private const int MaxRedirectUrisPerClient = 10;
     private const int DcrMaxRegistrationsPerHourPerIp = 20;
+
+    private readonly IMcpIpHasher _ipHasher = ipHasher ?? new McpIpHasher();
 
     public async Task<bool> IsMcpEnabledAsync(CancellationToken ct = default)
     {
@@ -70,7 +73,7 @@ public class McpOAuthService(
             return result;
         }
 
-        var ipHash = McpCryptoHelper.HashIpAddress(parameters.ClientIpAddress);
+        var ipHash = _ipHasher.Hash(parameters.ClientIpAddress);
         var rateKey = $"mcp-dcr:{ipHash ?? "unknown"}";
         var rateResult = rateLimiter.TryAcquire(rateKey, DcrMaxRegistrationsPerHourPerIp, TimeSpan.FromHours(1));
         if (!rateResult.IsAllowed)
@@ -1135,7 +1138,7 @@ public class McpOAuthService(
                 ActionDescription = "mcp.oauth.grant_issued",
                 UserId = grant.UserKey,
                 UserName = grant.UserName,
-                IpHash = McpCryptoHelper.HashIpAddress(request.ClientIpAddress),
+                IpHash = _ipHasher.Hash(request.ClientIpAddress),
                 ExtendedData = new Dictionary<string, object>
                 {
                     ["clientName"] = grant.ClientName,
@@ -1165,7 +1168,7 @@ public class McpOAuthService(
 
         var refreshHash = McpCryptoHelper.ComputeSha256Hex(request.RefreshToken.Trim());
         var now = DateTime.UtcNow;
-        var ipHash = McpCryptoHelper.HashIpAddress(request.ClientIpAddress);
+        var ipHash = _ipHasher.Hash(request.ClientIpAddress);
 
         // Phase 1: Read-only lookup for active grant OR replayed rotated token (zero SQLite write locks for invalid tokens)
         McpOAuthGrant? activeGrant;

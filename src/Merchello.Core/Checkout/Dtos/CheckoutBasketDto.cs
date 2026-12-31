@@ -22,16 +22,31 @@ public class CheckoutBasketDto
     public decimal AdjustedSubTotal { get; set; }
     public decimal Tax { get; set; }
     public decimal Shipping { get; set; }
+    public bool IsShippingPending { get; set; }
     public decimal PaymentFee { get; set; }
+    public decimal AdjustmentsAfterTax { get; set; }
     public decimal Total { get; set; }
     public bool IsTaxEstimated { get; set; }
     public string? TaxEstimationReason { get; set; }
+
+    /// <summary>
+    /// The new tax of a quote that is delivered to another country or region than it was made for, or null.
+    /// </summary>
+    public string? FormattedChangedQuoteTax { get; set; }
+
+    /// <summary>
+    /// What the buyer of a quote pays, in the currency of the quote, or null for another basket. Send it back as
+    /// <c>quoteTotalShown</c> with the payment.
+    /// </summary>
+    public decimal? QuoteTotal { get; set; }
+
     public string FormattedSubTotal { get; set; } = "";
     public string FormattedDiscount { get; set; } = "";
     public string FormattedAdjustedSubTotal { get; set; } = "";
     public string FormattedTax { get; set; } = "";
     public string FormattedShipping { get; set; } = "";
     public string FormattedPaymentFee { get; set; } = "";
+    public string FormattedAdjustmentsAfterTax { get; set; } = "";
     public string FormattedTotal { get; set; } = "";
     public string Currency { get; set; } = "";
     public string CurrencySymbol { get; set; } = "";
@@ -42,12 +57,14 @@ public class CheckoutBasketDto
     public decimal DisplayTax { get; set; }
     public decimal DisplayShipping { get; set; }
     public decimal DisplayPaymentFee { get; set; }
+    public decimal DisplayAdjustmentsAfterTax { get; set; }
     public decimal DisplayTotal { get; set; }
     public string FormattedDisplaySubTotal { get; set; } = "";
     public string FormattedDisplayDiscount { get; set; } = "";
     public string FormattedDisplayTax { get; set; } = "";
     public string FormattedDisplayShipping { get; set; } = "";
     public string FormattedDisplayPaymentFee { get; set; } = "";
+    public string FormattedDisplayAdjustmentsAfterTax { get; set; } = "";
     public string FormattedDisplayTotal { get; set; } = "";
     public string DisplayCurrencyCode { get; set; } = "";
     public string DisplayCurrencySymbol { get; set; } = "";

@@ -156,5 +156,24 @@ describe("merchello-upgrade-assistant", () => {
     expect(root.textContent).toContain("Safety Guard Active");
     expect(root.textContent).toContain("Editors");
     expect(root.querySelectorAll(".step-item").length).toBe(4);
+    expect(root.textContent).not.toContain("Upgrade Status Cannot Be Read");
+  });
+
+  it("says that the upgrade status cannot be read and what to do, without mentioning v1 invoices to review", async () => {
+    const audit = createMockAudit();
+    audit.status.isV1UpgradeDetected = false;
+    audit.status.isUpgradeStateUnreadable = true;
+    vi.spyOn(MerchelloApi, "runUpgradeAudit").mockResolvedValue({ data: audit, error: undefined });
+
+    const el = document.createElement("merchello-upgrade-assistant") as MerchelloUpgradeAssistantElement;
+    document.body.appendChild(el);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await el.updateComplete;
+
+    const callout = el.shadowRoot!.querySelector(".pause-callout")!;
+    expect(callout.textContent).toContain("Upgrade Status Cannot Be Read:");
+    expect(callout.textContent).toContain("Nothing was changed or cancelled.");
+    expect(callout.textContent).toContain("Check the database, restart the site, and look at the log");
+    expect(callout.textContent).not.toContain("Safety Guard Active");
   });
 });

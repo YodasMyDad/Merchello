@@ -1,7 +1,7 @@
 @model MerchelloAccountPortalViewModel
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-account-portal class="@Model.CssClass"
                           api-base="@Model.ApiBase"

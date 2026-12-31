@@ -56,7 +56,17 @@ Sources: [`ProductOption.cs`](https://github.com/YodasMyDad/Merchello/blob/main/
 
 ## Variant Generation & View Rendering
 
-`IProductService.SaveProductOptions()` computes the Cartesian product of all `IsVariant = true` options (ordered by `SortOrder`, then `Id` — e.g., 3 Colours × 4 Sizes = 12 `Product` variants), assigning each variant a comma-separated `VariantOptionsKey` of option value GUIDs, `" - "`-joined `Name` (`"Red - S"`), and slugified `Url` (`"red-s"`). Adding/removing values on existing options updates variants surgically (preserving surviving variants); adding/removing entire variant options regenerates the set.
+`IProductService.SaveProductOptions()` computes the Cartesian product of all `IsVariant = true` options (ordered by `SortOrder`, then `Id` — e.g., 3 Colours × 4 Sizes = 12 `Product` variants), assigning each variant a comma-separated `VariantOptionsKey` of option value GUIDs, `" - "`-joined `Name` (`"Red - S"`), and slugified `Url` (`"red-s"`).
+
+**Changing options keeps your variants.** Existing variants keep their ID, SKU, GTIN, price, stock, images and other settings:
+
+- **Add a value** (a new size): only the missing variants are created. **Remove a value:** only the variants with that value are deleted.
+- **Rename a value:** its variants get the new name. A name that you typed yourself, the SKU and the URL stay.
+- **Add an option:** each existing variant becomes the variant with the first value of the new option. The other combinations are created beside it.
+- **Remove an option:** several variants become the same. The default variant stays, or else the first by name. The others are deleted, together with their stock.
+- **New variants** take price, cost, availability and stock settings from the variant they come from. They start with no stock and get a SKU and URL of their own.
+
+The Backoffice tells you how many variants stay, are added and are removed before it saves.
 
 `MerchelloProductViewModel` exposes `VariantOptions` (`IsVariant == true`) and `AddOnOptions` (`IsVariant == false`). Serialize both to JSON (reference: [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml), resolving `MediaKey` via `MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 900)`). To pre-select the active variant from `SelectedVariant.VariantOptionsKey` (e.g. on `/mesh-office-chair/blue-large` vs default `/mesh-office-chair`):
 

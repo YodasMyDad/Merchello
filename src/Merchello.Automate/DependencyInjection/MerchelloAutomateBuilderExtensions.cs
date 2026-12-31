@@ -1,6 +1,8 @@
 using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
+using Merchello.Automate.Execution;
 using Merchello.Automate.Security;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.ExchangeRates.Notifications;
 using Merchello.Core.Fulfilment.Notifications;
@@ -46,9 +48,12 @@ public static class MerchelloAutomateBuilderExtensions
             .BindConfiguration(MerchelloAutomateOptions.SectionName);
 
         builder.Services.TryAddSingleton<IMerchelloAutomateAuthorizer, MerchelloAutomateAuthorizer>();
+        builder.Services.AddSingleton<IExternalCustomerDataStore, AutomationRunHistoryDataStore>();
 
         builder.AutomateActionMiddleware()
             .Append<MerchelloAutomateAuthorizationMiddleware>();
+
+        builder.Services.AddWorkflowStepMiddleware<AutomationLoopRoundStepMiddleware>();
 
         builder.AutomateTriggerDispatchAuthorizers()
             .Add<MerchelloTriggerDispatchAuthorizer>();
@@ -72,6 +77,7 @@ public static class MerchelloAutomateBuilderExtensions
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<InvoicePaidByEditNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentFailedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, MerchelloAutomateNotificationBridgeHandler>();

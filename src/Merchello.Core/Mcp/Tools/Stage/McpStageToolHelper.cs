@@ -10,6 +10,14 @@ namespace Merchello.Core.Mcp.Tools.Stage;
 
 public static class McpStageToolHelper
 {
+    /// <summary>
+    /// Parts of a staged result that can hold text from the store or from earlier arguments.
+    /// </summary>
+    public static readonly IReadOnlySet<string> UntrustedOutputKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "summary", "entity", "field", "oldValue", "newValue", "note", "detail", "warnings", "skipped", "displayName"
+    };
+
     public static async Task<McpToolResult> StageAsync(
         IMcpProposalService proposalService,
         McpActionKind actionKind,
