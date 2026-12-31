@@ -140,6 +140,11 @@ internal sealed class SoldGiftCards
         _lines.TryGetValue(invoiceId, out var lines) ? lines.Sum(l => l.Paid) : 0m;
 
     /// <summary>
+    /// Whether an invoice has gift cards that cost something.
+    /// </summary>
+    public bool HasCards(Guid invoiceId) => _lines.ContainsKey(invoiceId);
+
+    /// <summary>
     /// Whether an invoice has nothing but gift cards.
     /// </summary>
     public bool IsOnlyCards(Guid invoiceId, decimal subTotal) =>

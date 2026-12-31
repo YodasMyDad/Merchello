@@ -2,6 +2,9 @@ using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Services.Interfaces;
@@ -462,6 +465,92 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
             Check($"sales by {dimension}, {period}", (report.TotalNetSales, report.TotalTaxes, report.TotalSales), (expected.NetSales, expected.Tax, expected.Total));
             Check($"rows by {dimension}, {period}", report.Items.Sum(i => i.TotalSales), expected.Total);
         }
+
+        if (to <= January.AddDays(30))
+        {
+            // This report has no refunds without a return, and those are all in February
+            var products = await reports.GetProductPerformanceReportAsync(new ProductPerformanceReportParameters { StartDate = from, EndDate = to });
+            var orders = expected.NetSales == 0m ? 0 : 1;
+            Check($"sales by product, {period}", (products.TotalNetRevenue, products.TotalOrderCount, products.TotalItems), (expected.NetSales, orders, orders));
+        }
+        else if (from == January)
+        {
+            await CheckCustomersAsync(from, to, expected.Total);
+        }
+    }
+
+    /// <summary>
+    /// What the customers spent, in the customer report, the customer list, their account, the statistics of a segment and
+    /// its rules. All orders are in this period.
+    /// </summary>
+    private async Task CheckCustomersAsync(DateTime from, DateTime to, decimal spend)
+    {
+        var cohorts = await _fixture.GetService<IFinancialReportingService>().GetCustomerCohortReportAsync(
+            new CustomerCohortReportParameters { StartDate = from, EndDate = to });
+        Check("customer report", (cohorts.NewCustomerRevenue, cohorts.Cohorts.Sum(c => c.CohortTotalRevenue)), (spend, spend));
+
+        var customers = (await _fixture.GetService<ICustomerService>().GetPagedAsync(new CustomerQueryParameters())).Items;
+        Check("customer list", customers.Sum(c => c.TotalSpend), spend);
+
+        var averages = 0m;
+        foreach (var customer in customers)
+        {
+            var account = await _fixture.GetService<ICustomerAccountService>().GetProfileAsync(customer.Id);
+            Check("account of the customer", account.ShouldNotBeNull().TotalSpent, customer.TotalSpend);
+            foreach (var (field, value) in new[]
+                     {
+                         (nameof(SegmentCriteriaField.TotalSpend), customer.TotalSpend),
+                         (nameof(SegmentCriteriaField.AverageOrderValue), customer.AverageOrderValue)
+                     })
+            {
+                var rule = new SegmentCriteriaSet
+                {
+                    Criteria = [new SegmentCriteria { Field = field, Operator = SegmentCriteriaOperator.Equals, Value = value }]
+                };
+                Check($"rule for {field}", await _fixture.GetService<ISegmentCriteriaEvaluator>().EvaluateAsync(customer.Id, rule), true);
+                var members = await _fixture.GetService<ICustomerSegmentService>().GetStatisticsForCriteriaAsync(rule);
+                Check($"members of a segment for {field}", members.TotalMembers, customers.Count(c => (field == nameof(SegmentCriteriaField.TotalSpend) ? c.TotalSpend : c.AverageOrderValue) == value));
+            }
+
+            averages += customer.AverageOrderValue;
+        }
+
+        // Every customer has one order
+        Check("average order in the customer list", averages, spend);
+        var everybody = await _fixture.GetService<ICustomerSegmentService>().GetStatisticsForCriteriaAsync(new SegmentCriteriaSet
+        {
+            Criteria = [new SegmentCriteria { Field = nameof(SegmentCriteriaField.OrderCount), Operator = SegmentCriteriaOperator.Equals, Value = 1 }]
+        });
+        Check("segment statistics", (everybody.TotalMembers, everybody.TotalRevenue), (customers.Count, spend));
+        Check("average order of the segment", everybody.AverageOrderValue, cohorts.NewCustomerAverageOrderValue);
+    }
+
+    /// <summary>
+    /// A customer buys a card of 50, and later a scarf of 50 + 10 tax in an order of its own.
+    /// </summary>
+    [Fact]
+    public async Task CustomerWithACardAndAScarf_TheOrderWithTheCardDoesNotLowerTheAverageOrder()
+    {
+        await CreateOrderAsync(January, goods: 0m, cards: [50m], "manual 50 1");
+        await CreateOrderAsync(January, goods: 50m, cards: [], "manual 60 1");
+        var owner = _fixture.DbContext.Customers.OrderBy(c => c.Id).First().Id;
+        foreach (var invoice in _fixture.DbContext.Invoices)
+        {
+            invoice.CustomerId = owner;
+        }
+
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var customer = (await _fixture.GetService<ICustomerService>().GetPagedAsync(new CustomerQueryParameters())).Items.Single(c => c.Id == owner);
+        (customer.OrderCount, customer.TotalSpend, customer.AverageOrderValue).ShouldBe((2, 60m, 60m));
+        var rule = new SegmentCriteriaSet
+        {
+            Criteria = [new SegmentCriteria { Field = nameof(SegmentCriteriaField.AverageOrderValue), Operator = SegmentCriteriaOperator.Equals, Value = 60m }]
+        };
+        (await _fixture.GetService<ISegmentCriteriaEvaluator>().EvaluateAsync(owner, rule)).ShouldBeTrue();
+        var statistics = await _fixture.GetService<ICustomerSegmentService>().GetStatisticsForCriteriaAsync(rule);
+        (statistics.TotalMembers, statistics.TotalRevenue, statistics.AverageOrderValue).ShouldBe((1, 60m, 60m));
     }
 
     private void Check<T>(string what, T actual, T expected)

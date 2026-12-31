@@ -1,3 +1,8 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Services;
@@ -79,6 +84,44 @@ public class AvailabilityWithoutStockRecordTests : IClassFixture<ServiceTestFixt
         finally
         {
             settings.LowStockThreshold = before;
+        }
+    }
+
+    /// <summary>
+    /// A shopper asks for 9 of a product that has 8. A store that hides its stock levels does not say how many there are.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "Only 8 available", "Insufficient stock (9 required, 8 available) for shipping to US", "Insufficient stock. Available: 8, Requested: 9")]
+    [InlineData(false, "Not enough in stock", "Not enough in stock (9 required) for shipping to US", "There is not enough left in stock.")]
+    public async Task TooMany_TheMessageHasTheStockCount_OnlyWithStockLevels(bool showStockLevels, string page, string checkout, string order)
+    {
+        var variant = await CreateVariantAsync(hasWarehouse: true, stock: 8);
+        var settings = (await _fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync()).Merchello;
+        var before = settings.ShowStockLevels;
+        settings.ShowStockLevels = showStockLevels;
+        try
+        {
+            var question = new ProductAvailabilityParameters { Product = variant, CountryCode = "US", Quantity = 9 };
+            (await CreateStorefront().GetProductAvailabilityForLocationAsync(question)).StatusMessage.ShouldBe(page);
+            var line = new LineItem { Id = Guid.NewGuid(), ProductId = variant.Id, Quantity = 9, LineItemType = LineItemType.Product, Name = "Kettle" };
+            (await CreateStorefront().GetBasketAvailabilityAsync([line], "US")).Items.Single().StatusMessage.ShouldBe(page);
+
+            var basket = new Basket { LineItems = [line], ShippingAddress = new Address { CountryCode = "US" }, BillingAddress = new Address { CountryCode = "US" } };
+            var groups = await _fixture.GetService<ICheckoutService>().GetOrderGroupsAsync(new GetOrderGroupsParameters
+            {
+                Basket = basket,
+                Session = new CheckoutSession { ShippingAddress = basket.ShippingAddress, BillingAddress = basket.BillingAddress }
+            });
+            groups.StockErrors.Single().ShouldEndWith(": " + checkout);
+
+            var reservation = await _fixture.GetService<IInventoryService>().ReserveStockDetailedAsync(
+                variant.Id, variant.ProductWarehouses.Single().WarehouseId, 9);
+            reservation.ResultObject!.IsStockShort.ShouldBeTrue();
+            InvoiceService.DescribeReservationFailure(reservation, showStockLevels).ShouldBe(order);
+        }
+        finally
+        {
+            settings.ShowStockLevels = before;
         }
     }
 

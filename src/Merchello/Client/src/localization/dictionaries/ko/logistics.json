@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%1% %0%개를 이동했습니다.",
     "stockTransferredPlural": "%1% %0%개를 이동했습니다.",
     "movementLedgerCountHeadline": "재고 이동 원장 (%0%)",
-    "dateUtc": "날짜 (UTC)",
     "productSku": "상품 / SKU",
     "movement": "이동 유형",
     "stockChange": "재고 변동",

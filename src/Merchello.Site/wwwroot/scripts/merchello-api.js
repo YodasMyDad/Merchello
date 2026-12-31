@@ -213,7 +213,7 @@
  * @typedef {Object} ProductAvailabilityDto
  * @property {boolean} canShipToLocation
  * @property {boolean} hasStock
- * @property {number} availableStock
+ * @property {number | null} availableStock - null when the store does not show its stock levels
  * @property {string} [message]
  * @property {boolean} showStockLevels
  */

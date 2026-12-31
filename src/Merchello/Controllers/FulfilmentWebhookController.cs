@@ -5,6 +5,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +19,7 @@ namespace Merchello.Controllers;
 [ApiController]
 [Route("umbraco/merchello/webhooks/fulfilment")]
 [AllowAnonymous]
+[ReadsOwnBody]
 public class FulfilmentWebhookController(
     IFulfilmentProviderManager providerManager,
     IFulfilmentService fulfilmentService,

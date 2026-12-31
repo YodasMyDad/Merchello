@@ -15,7 +15,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Cookie / Header | Purpose |
 | --- | --- |
-| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) in every store whose key is not `default`. When such a store is the default store, a cart in the cookie without a suffix, from before 2.17.0, moves to the new cookie. |
 | `MerchOwnBasketId` | `HttpOnly`, 30 days. Remembers a guest's own basket while a [draft order](../orders/draft-orders-and-quotes.md) or the [checkout of an AI agent](../ucp/ucp-overview.md#steps-for-the-buyer-requires_escalation) takes its place, and is removed when the basket comes back. Same store suffix. |
 | `MerchAgentCheckout` | `HttpOnly`. Marks that `MerchBasketId` holds the checkout of an AI agent. The checkout then uses the currency and country of that checkout, and the rest of the shop keeps the visitor's own. Same store suffix. |
 | `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
@@ -62,7 +62,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2; rate-limited to **120 req/min/IP**) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
 | `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
 | `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
-| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `lowStockThreshold` is `null` unless the store shows its stock levels |
+| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `availableStock`, `lowStockThreshold` and `maxOrderableQuantity` are `null` when the store hides its stock levels; `maxOrderableQuantity` is then only sent as `0`, when there is nothing to buy. To know whether an amount can be bought, send it as `quantity` and look at `hasStock` |
 
 ### JavaScript Basket Recipes
 

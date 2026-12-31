@@ -921,6 +921,7 @@
   "widget.inStock": "I lager",
   "widget.notAvailableInCountry": "Inte tillgänglig i {0}",
   "widget.onlyAvailable": "Endast {0} tillgängliga",
+  "widget.notEnoughStock": "Inte tillräckligt i lager",
   "widget.preOrderCta": "Förbeställ",
   "checkout.accountRequiredStorePolicy": "Konto krävs för att slutföra köpet.",
   "checkout.accountRequiredStorePolicySuffix": "för att följa dina ordrar och slutföra köpet.",

@@ -638,7 +638,7 @@ public class ProductCatalogOpsService(
                 using var writeScope = efCoreScopeProvider.CreateScope();
                 var isSaved = await writeScope.ExecuteWriteWithContextAsync<bool?>(async db =>
             {
-                if (await db.RootProducts.AnyAsync(r => r.RootUrl == uniqueRootSlug, cancellationToken) ||
+                if (await ProductPageUrl.IsTakenAsync(db, uniqueRootSlug, Guid.Empty, cancellationToken) ||
                     await db.Products.AnyAsync(p => p.Sku != null && uniqueSkus.Contains(p.Sku), cancellationToken))
                 {
                     return null;

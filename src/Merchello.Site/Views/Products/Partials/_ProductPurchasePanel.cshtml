@@ -249,7 +249,7 @@
                                         @@click="selectPriceTier(tier.minQuantity)"
                                         x-text="formatTierRange(tier)"></button>
                                 <span class="volume-tier-stock-note"
-                                      x-show="trackStock && !allowBackorder && tier.minQuantity > stockCount"
+                                      x-show="exceedsStock(tier.minQuantity)"
                                       x-cloak>Exceeds available stock</span>
                             </td>
                             <td class="fw-semibold" x-text="tier.formattedUnitPrice"></td>

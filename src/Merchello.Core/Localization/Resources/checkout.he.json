@@ -921,6 +921,7 @@
   "widget.inStock": "במלאי",
   "widget.notAvailableInCountry": "לא זמין ב-{0}",
   "widget.onlyAvailable": "רק {0} זמינים",
+  "widget.notEnoughStock": "אין מספיק במלאי",
   "widget.preOrderCta": "הזמנה מוקדמת",
   "checkout.accountRequiredStorePolicy": "נדרש חשבון כדי להשלים את הרכישה.",
   "checkout.accountRequiredStorePolicySuffix": "כדי לעקוב אחר ההזמנות שלך ולהשלים את התשלום.",

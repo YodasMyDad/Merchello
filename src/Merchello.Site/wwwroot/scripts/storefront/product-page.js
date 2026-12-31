@@ -438,8 +438,13 @@ export function registerProductPage(Alpine) {
             return this.currentVariant?.trackStock || false;
         },
 
+        // null when the store does not show its stock levels
         get stockCount() {
-            return this.currentVariant?.totalStock || 0;
+            return this.currentVariant?.totalStock ?? null;
+        },
+
+        exceedsStock(quantity) {
+            return this.trackStock && !this.allowBackorder && this.stockCount !== null && quantity > this.stockCount;
         },
 
         get showStockLevels() {
@@ -468,7 +473,7 @@ export function registerProductPage(Alpine) {
         get isEffectiveBackorder() {
             if (this.isBackorder) return true;
             const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
-            return this.trackStock && this.allowBackorder && qty > this.stockCount;
+            return this.trackStock && this.allowBackorder && this.stockCount !== null && qty > this.stockCount;
         },
 
         get isPreOrder() {
@@ -580,7 +585,7 @@ export function registerProductPage(Alpine) {
 
         isTierAvailable(tier) {
             if (!tier || !this.inStock) return false;
-            if (this.trackStock && !this.allowBackorder && tier.minQuantity > this.stockCount) {
+            if (this.exceedsStock(tier.minQuantity)) {
                 return false;
             }
             return tier.minQuantity <= this.maxQuantity;
@@ -607,7 +612,7 @@ export function registerProductPage(Alpine) {
                 if (this.maxOrderableQuantity == null) return ceiling;
                 return Math.max(1, Math.min(this.maxOrderableQuantity, ceiling));
             }
-            return Math.max(1, Math.min(this.stockCount, ceiling));
+            return Math.max(1, Math.min(this.stockCount ?? ceiling, ceiling));
         },
 
         init() {
@@ -1242,6 +1247,15 @@ export function registerProductPage(Alpine) {
             this.isLoading = true;
 
             try {
+                // Without a stock count the quantity has no maximum, so ask before it goes into the basket
+                if (this.trackStock && this.stockCount === null && this.quantity > 1) {
+                    const availability = await api.products.checkAvailability(this.selectedVariantId, { quantity: this.quantity });
+                    if (availability.success && !availability.data.hasStock) {
+                        Alpine.store("toast").show(availability.data.message || this.localizedStrings.outOfStock, "danger");
+                        return;
+                    }
+                }
+
                 const submittedCustomProperties = {};
                 for (const [key, rawVal] of Object.entries(this.customProperties || {})) {
                     const trimmedVal = String(rawVal ?? "").trim();

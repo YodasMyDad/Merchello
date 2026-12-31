@@ -921,6 +921,7 @@
   "widget.inStock": "有貨",
   "widget.notAvailableInCountry": "不支援配送至 {0}",
   "widget.onlyAvailable": "僅剩 {0} 件可用",
+  "widget.notEnoughStock": "庫存不足",
   "widget.preOrderCta": "立即預購",
   "checkout.accountRequiredStorePolicy": "結帳需要客戶帳號。",
   "checkout.accountRequiredStorePolicySuffix": "以追蹤訂單並完成結帳。",

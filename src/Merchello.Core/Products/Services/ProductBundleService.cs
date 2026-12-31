@@ -1,4 +1,6 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
@@ -217,6 +219,12 @@ public class ProductBundleService(
             return result;
         }
 
+        if (!Enum.IsDefined(dto.FulfilmentMode))
+        {
+            result.AddErrorMessage("Unsupported bundle fulfilment mode.");
+            return result;
+        }
+
         List<ProductBundleComponentInputDto> normalizedInputs;
         try
         {
@@ -331,6 +339,16 @@ public class ProductBundleService(
                     }
                 }
 
+                if (dto is { IsBundle: true, FulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    product is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    await FindUseOfOwnStockAsync(db, productId, ct) is { } use)
+                {
+                    result.AddErrorMessage(
+                        $"This product cannot become a bundle with separate parts yet, because {use}. That holds stock of the product itself, " +
+                        "which such a bundle does not use. Finish or cancel it first, or make a new product for the bundle.");
+                    return false;
+                }
+
                 product.IsBundle = dto.IsBundle;
                 product.BundleFulfilmentMode = dto.FulfilmentMode;
 
@@ -392,6 +410,36 @@ public class ProductBundleService(
                 savedProductRoot = productRoot;
             }
         }
+    }
+
+    /// <summary>
+    /// What still counts on the stock of the product itself, or null. The orders of an exploded bundle remember its parts,
+    /// but an order of any other product does not say that it was no such bundle.
+    /// </summary>
+    private static async Task<string?> FindUseOfOwnStockAsync(MerchelloDbContext db, Guid productId, CancellationToken ct)
+    {
+        var openOrders = (await db.Orders
+                .AsNoTracking()
+                .Where(order => order.Status != OrderStatus.Shipped &&
+                                order.Status != OrderStatus.Completed &&
+                                order.Status != OrderStatus.Cancelled &&
+                                !order.Invoice!.IsDeleted &&
+                                order.LineItems!.Any(line =>
+                                    line.ProductId == productId &&
+                                    line.Quantity > 0 &&
+                                    line.LineItemType != LineItemType.Custom &&
+                                    line.LineItemType != LineItemType.GiftCard))
+                .Select(order => order.ExtendedData)
+                .ToListAsync(ct))
+            .Count(data => !OrderBundles.Read(data).ContainsKey(productId));
+        if (openOrders > 0)
+        {
+            return openOrders == 1 ? "it is on 1 open order" : $"it is on {openOrders} open orders";
+        }
+
+        return await db.ProductWarehouses.AnyAsync(stock => stock.ProductId == productId && stock.ReservedStock > 0, ct)
+            ? "some of it is reserved, for example for a draft order"
+            : null;
     }
 
     private static async Task<HashSet<Guid>> FindPartsOutsideStoreAsync(

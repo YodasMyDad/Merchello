@@ -14,7 +14,8 @@ namespace Merchello.Core.Reviews.Services;
 
 /// <summary>
 /// Periodic background job that deletes unreferenced storefront review photo uploads
-/// older than 24 hours from <c>App_Data/Merchello/ReviewPhotos</c> to prevent unbounded disk growth.
+/// older than 24 hours from <c>App_Data/Merchello/ReviewPhotos</c> to prevent unbounded disk growth. Once, it also takes
+/// the hidden data out of photos that an earlier version imported.
 /// </summary>
 public class ReviewPhotoCleanupJob(
     IServiceScopeFactory serviceScopeFactory,
@@ -96,6 +97,12 @@ public class ReviewPhotoCleanupJob(
         if (photoService == null || efScopeProvider == null)
         {
             return 0;
+        }
+
+        if (scope.ServiceProvider.GetService<IImportedReviewPhotoService>() is { } importedPhotos &&
+            await importedPhotos.RemoveHiddenDataOnceAsync(ct) is > 0 and var cleaned)
+        {
+            logger.LogInformation("ReviewPhotoCleanupJob took the hidden data out of {CleanedCount} imported review photos.", cleaned);
         }
 
         var minAge = minAgeOverride ?? OrphanMinAge;

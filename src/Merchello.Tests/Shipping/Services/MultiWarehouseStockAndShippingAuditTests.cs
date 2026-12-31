@@ -13,6 +13,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
@@ -45,7 +46,7 @@ namespace Merchello.Tests.Shipping.Services;
 /// partially-shipped cancellation reservation math, and storefront/product availability parity.
 /// </summary>
 [Collection("Integration Tests")]
-public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTestFixture>
+public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTestFixture>, IDisposable
 {
     private readonly ServiceTestFixture _fixture;
     private readonly IShippingService _shippingService;
@@ -57,6 +58,8 @@ public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTes
     private readonly IProductService _productService;
     private readonly IStorefrontContextService _storefrontContextService;
     private readonly AddressFactory _addressFactory = new();
+    private readonly MerchelloSettings _settings;
+    private readonly bool _showedStockLevels;
 
     public MultiWarehouseStockAndShippingAuditTests(ServiceTestFixture fixture)
     {
@@ -84,7 +87,14 @@ public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTes
             fixture.GetService<ITaxProviderManager>(),
             fixture.GetService<IShippingOptionEligibilityService>(),
             shippingProviderManager: fixture.GetService<IShippingProviderManager>());
+
+        // So that the messages say how many there are
+        _settings = fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync().GetAwaiter().GetResult().Merchello;
+        _showedStockLevels = _settings.ShowStockLevels;
+        _settings.ShowStockLevels = true;
     }
+
+    public void Dispose() => _settings.ShowStockLevels = _showedStockLevels;
 
     [Fact]
     public async Task MultiWarehouseSplit_WithDestinationRestrictions_SplitsOnlyEligibleWarehousesAndExcludesNonServingStock()

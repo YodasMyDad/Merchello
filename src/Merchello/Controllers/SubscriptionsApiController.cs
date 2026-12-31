@@ -67,6 +67,7 @@ public class SubscriptionsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<SubscriptionCancelRefusedDto>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CancelSubscription(
         Guid id,
         [FromBody] CancelSubscriptionDto? dto = null,
@@ -77,6 +78,35 @@ public class SubscriptionsApiController(
             dto?.CancelAtPeriodEnd ?? true,
             dto?.Reason,
             ct);
+        if (result is SubscriptionCancelResult { IsProviderUnable: true })
+        {
+            return Conflict(new SubscriptionCancelRefusedDto
+            {
+                Message = result.Messages.FirstOrDefault()?.Message ?? "The payment provider did not cancel the subscription.",
+                CanCancelInShop = true
+            });
+        }
+
+        if (CrudError(result) is { } err) return err;
+
+        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
+        return Ok(detail);
+    }
+
+    /// <summary>
+    /// Cancels a subscription that the payment provider cannot cancel, after staff stopped it there themselves.
+    /// </summary>
+    [HttpPost("subscriptions/{id:guid}/cancel-stopped")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelStoppedSubscription(
+        Guid id,
+        [FromBody] CancelStoppedSubscriptionDto? dto = null,
+        CancellationToken ct = default)
+    {
+        var result = await subscriptionService.CancelStoppedAtProviderAsync(id, dto?.Reason, ct);
         if (CrudError(result) is { } err) return err;
 
         var detail = await subscriptionService.GetDetailByIdAsync(id, ct);

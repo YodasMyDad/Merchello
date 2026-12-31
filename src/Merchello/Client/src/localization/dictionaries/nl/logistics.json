@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%0% eenheid van %1% overgeboekt.",
     "stockTransferredPlural": "%0% eenheden van %1% overgeboekt.",
     "movementLedgerCountHeadline": "Voorraadmutaties (%0%)",
-    "dateUtc": "Datum (UTC)",
     "productSku": "Product / SKU",
     "movement": "Mutatie",
     "stockChange": "Voorraadwijziging",

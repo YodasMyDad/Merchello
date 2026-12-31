@@ -1,4 +1,5 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Tests.TestInfrastructure;
@@ -55,6 +56,8 @@ public class BundleSubscriptionDownloadTests : IClassFixture<ServiceTestFixture>
             .Where(r => r.Id == book.ProductRootId)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsDigitalProduct, true));
         var box = await _fixture.DbContext.Products.AsNoTracking().SingleAsync(p => p.Id == subscription.ProductId);
+        // The first box is sent before it becomes a bundle
+        await _fixture.DbContext.Orders.ExecuteUpdateAsync(set => set.SetProperty(order => order.Status, OrderStatus.Completed));
         await catalog.SaveBundleAsync(box, (book, 1));
 
         var renewal = await site.RenewAsync(subscription, amount: 14m, isRegularRenewal: true);

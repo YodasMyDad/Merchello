@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Đã chuyển %0% đơn vị của %1%.",
     "stockTransferredPlural": "Đã chuyển %0% đơn vị của %1%.",
     "movementLedgerCountHeadline": "Sổ nhật ký biến động tồn kho (%0%)",
-    "dateUtc": "Ngày (UTC)",
     "productSku": "Sản phẩm / SKU",
     "movement": "Biến động",
     "stockChange": "Thay đổi tồn kho",

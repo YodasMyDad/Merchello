@@ -921,6 +921,7 @@
   "widget.inStock": "Mewn stoc",
   "widget.notAvailableInCountry": "Ddim ar gael yn {0}",
   "widget.onlyAvailable": "Dim ond {0} ar gael",
+  "widget.notEnoughStock": "Dim digon mewn stoc",
   "widget.preOrderCta": "Rhag-archebu",
   "checkout.accountRequiredStorePolicy": "Mae angen cyfrif i gwblhau'r ddesg dalu.",
   "checkout.accountRequiredStorePolicySuffix": "i olrhain eich archebion a chwblhau'r taliad.",

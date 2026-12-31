@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
@@ -13,10 +14,12 @@ namespace Merchello.Tests.Payments.Services;
 [Collection("Integration Tests")]
 public class PaymentLinkHoldTests : IClassFixture<ServiceTestFixture>
 {
+    private readonly ServiceTestFixture _fixture;
     private readonly PaymentLinkTestDriver _driver;
 
     public PaymentLinkHoldTests(ServiceTestFixture fixture)
     {
+        _fixture = fixture;
         fixture.ResetDatabase();
         _driver = new PaymentLinkTestDriver(fixture);
     }
@@ -47,6 +50,38 @@ public class PaymentLinkHoldTests : IClassFixture<ServiceTestFixture>
         var second = await _driver.CreateInvoiceAsync(basketId: invoice.BasketId);
 
         (await _driver.CreateLinkAsync(second)).Success.ShouldBeFalse();
+    }
+
+    /// <summary>Nothing is on its way for a purchase order: the customer pays later, for example with a link.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOrderOnAPurchaseOrder_CanBePaidWithALink(bool isPartlyPaid)
+    {
+        var invoice = await _driver.CreateInvoiceAsync();
+        await _driver.PlacePurchaseOrderAsync(invoice);
+        if (isPartlyPaid)
+        {
+            Ok(await _driver.Payments.RecordManualPaymentAsync(new RecordManualPaymentParameters { InvoiceId = invoice.Id, Amount = 40m, PaymentMethod = "Bank" }));
+        }
+
+        var link = await _driver.Links.GetPaymentLinkForInvoiceAsync(invoice.Id);
+        (link?.PaymentHold).ShouldBeNull();
+        Ok(await _driver.CreateLinkAsync(invoice)).Amount.ShouldBe(isPartlyPaid ? 60m : 100m);
+        _driver.Live.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AnUnclearCardPaymentForAPurchaseOrder_StillStopsALink()
+    {
+        var invoice = await _driver.CreateInvoiceAsync();
+        await _driver.PlacePurchaseOrderAsync(invoice);
+        await _driver.LetTimePassAsync(invoice, TimeSpan.FromMinutes(20));
+        (await ((ICheckoutInvoiceService)_fixture.GetService<IInvoiceService>()).ReleaseInvoicePaymentHoldAsync(invoice.Id)).ShouldBeNull();
+        await _driver.PayAsync(invoice, PaymentResult.TransientFailure("No answer."));
+
+        (await _driver.CreateLinkAsync(invoice)).Success.ShouldBeFalse();
+        (await ReadHoldAsync(invoice)).ProviderAlias.ShouldBe(Alias);
     }
 
     [Fact]

@@ -8,6 +8,7 @@ using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -315,6 +316,13 @@ public class CatalogLocalizationService(
                     .FirstOrDefaultAsync(t => t.ProductRootId == dto.ProductRootId && t.Culture == culture, ct);
 
                 previousLocalizedRootUrl = existing?.RootUrl;
+                (currentLocalizedRootUrl, var urlProblem) = await ProductPageUrl.ResolveTranslatedAsync(
+                    db, dto.RootUrl, culture, dto.ProductRootId, previousLocalizedRootUrl, ct);
+                if (urlProblem.Length > 0)
+                {
+                    result.AddErrorMessage(urlProblem);
+                    return false;
+                }
 
                 if (existing == null)
                 {
@@ -323,8 +331,7 @@ public class CatalogLocalizationService(
                 }
 
                 existing.RootName = NullIfWhiteSpace(dto.RootName);
-                existing.RootUrl = NormalizeSlug(dto.RootUrl);
-                currentLocalizedRootUrl = existing.RootUrl;
+                existing.RootUrl = currentLocalizedRootUrl;
                 existing.PageTitle = NullIfWhiteSpace(dto.PageTitle);
                 existing.MetaDescription = NullIfWhiteSpace(dto.MetaDescription);
                 existing.Description = dto.Description;

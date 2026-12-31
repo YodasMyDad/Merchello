@@ -16,6 +16,12 @@ public class RecordPaymentDisputeParameters
     public required string DisputeId { get; init; }
 
     /// <summary>
+    /// True when the gateway does not say which dispute of the payment this is about, see
+    /// <see cref="Models.WebhookProcessingResult.IsUnnamedDispute"/>. The payment then has one dispute at a time.
+    /// </summary>
+    public bool IsUnnamedDispute { get; init; }
+
+    /// <summary>
     /// Original payment transaction ID (e.g., PaymentIntent ID, Braintree Transaction ID).
     /// </summary>
     public string? OriginalTransactionId { get; init; }

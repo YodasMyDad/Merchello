@@ -2086,7 +2086,9 @@ public class PostPurchaseUpsellService(
             var available = await inventoryService.GetAvailableStockAsync(productId, warehouseId, ct);
             if (available < quantity)
             {
-                return (null, product, $"Only {available} left in stock.");
+                return (null, product, (await GetEffectiveStoreSettingsAsync(ct)).ShowStockLevels
+                    ? $"Only {available} left in stock."
+                    : "There is not enough left in stock.");
             }
         }
 

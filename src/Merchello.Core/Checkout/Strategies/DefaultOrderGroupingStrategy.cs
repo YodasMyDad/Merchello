@@ -172,7 +172,11 @@ public class DefaultOrderGroupingStrategy(
                 var displayName = selectedOptions.Count > 0
                     ? $"{productRootName} ({selectedOptions.FormatOptionsCommaSeparated()})"
                     : productRootName;
-                var errorMessage = $"{displayName}: {selectionResult.FailureReason}";
+                var showsStockLevels = (runtimeSettings?.Merchello ?? _settings).ShowStockLevels;
+                var reason = showsStockLevels
+                    ? selectionResult.FailureReason
+                    : selectionResult.FailureReasonWithoutStockCount ?? selectionResult.FailureReason;
+                var errorMessage = $"{displayName}: {reason}";
                 errors.Add(errorMessage);
 
                 if (selectionResult.IsStockFailure)

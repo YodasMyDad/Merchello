@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Transferred %0% unit of %1%.",
     "stockTransferredPlural": "Transferred %0% units of %1%.",
     "movementLedgerCountHeadline": "Inventory Movement Ledger (%0%)",
-    "dateUtc": "Date (UTC)",
     "productSku": "Product / SKU",
     "movement": "Movement",
     "stockChange": "Stock Change",

@@ -921,6 +921,7 @@
   "widget.inStock": "W magazynie",
   "widget.notAvailableInCountry": "Niedostępne w {0}",
   "widget.onlyAvailable": "Dostępne tylko {0}",
+  "widget.notEnoughStock": "Za mało sztuk w magazynie",
   "widget.preOrderCta": "Zamów w przedsprzedaży",
   "checkout.accountRequiredStorePolicy": "Do sfinalizowania zakupu wymagane jest konto.",
   "checkout.accountRequiredStorePolicySuffix": "aby śledzić zamówienia i dokończyć zakup.",

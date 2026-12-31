@@ -33,7 +33,7 @@ public static class StorefrontCookieHelper
     internal static string ResolveProtectorPurpose(string basePurpose, IStoreContext? storeContext) =>
         HasOwnCookies(storeContext) ? $"{basePurpose}:{storeContext.CurrentStoreId:N}" : basePurpose;
 
-    private static bool HasOwnCookies([NotNullWhen(true)] IStoreContext? storeContext) =>
+    internal static bool HasOwnCookies([NotNullWhen(true)] IStoreContext? storeContext) =>
         storeContext != null &&
         storeContext.CurrentStoreId != Guid.Empty &&
         !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) &&
