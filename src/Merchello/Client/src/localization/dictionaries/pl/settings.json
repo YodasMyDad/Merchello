@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Odbudowano indeks wyszukiwania",
     "indexRebuiltMessage": "Zaindeksowano %0% dokumentów produktów.",
     "invalidTemplate": "Nieprawidłowy szablon",
-    "invoiceNumberTemplateDescription": "Opcjonalny wzorzec dynamiczny obsługujący {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} oraz {RAND:4}. Pozostaw puste, aby używać standardowego prefiksu faktury i kolejnego numeru.",
+    "invoiceNumberTemplateDescription": "Opcjonalny wzorzec dynamiczny obsługujący {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} oraz {StoreKey}. Pozostaw puste, aby używać standardowego prefiksu faktury i kolejnego numeru.",
     "invoiceNumberTemplateExample": "Przykład: %0%",
     "invoiceNumberTemplateLabel": "Szablon numeru faktury",
     "invoicePrefixDescription": "Prefiks używany podczas generowania numerów faktur.",

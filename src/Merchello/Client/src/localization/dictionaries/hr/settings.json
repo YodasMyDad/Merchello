@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Indeks pretraživanja je ponovno izgrađen",
     "indexRebuiltMessage": "Indeksirano dokumenata proizvoda: %0%.",
     "invalidTemplate": "Nevažeći predložak",
-    "invoiceNumberTemplateDescription": "Neobavezni dinamički uzorak koji podržava {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} i {RAND:4}. Ostavite prazno za korištenje standardnog prefiksa računa + slijeda.",
+    "invoiceNumberTemplateDescription": "Neobavezni dinamički uzorak koji podržava {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} i {StoreKey}. Ostavite prazno za korištenje standardnog prefiksa računa + slijeda.",
     "invoiceNumberTemplateExample": "Primjer: %0%",
     "invoiceNumberTemplateLabel": "Predložak broja računa",
     "invoicePrefixDescription": "Prefiks koji se koristi prilikom generiranja brojeva računa.",

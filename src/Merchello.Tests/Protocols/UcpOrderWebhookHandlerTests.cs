@@ -552,7 +552,7 @@ public class UcpOrderWebhookHandlerTests : IDisposable
             email: "test@example.com");
 
         var invoice = _invoiceFactory.CreateManual(
-            invoiceNumber: $"INV-{Guid.NewGuid():N}"[..6],
+            invoiceNumber: $"INV-{Guid.NewGuid():N}",
             customerId: Guid.NewGuid(),
             billingAddress: address,
             shippingAddress: address,

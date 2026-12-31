@@ -377,7 +377,7 @@ public class TestDataBuilder
         var tax = total - subTotal;
 
         var invoice = _invoiceFactory.CreateManual(
-            invoiceNumber: $"INV-{Guid.NewGuid():N}"[..12],
+            invoiceNumber: $"INV-{Guid.NewGuid():N}",
             customerId: customer.Id,
             billingAddress: billingAddress,
             shippingAddress: shippingAddress,

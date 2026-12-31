@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Пошуковий індекс перебудовано",
     "indexRebuiltMessage": "Проіндексовано документів товарів: %0%.",
     "invalidTemplate": "Недійсний шаблон",
-    "invoiceNumberTemplateDescription": "Необов'язковий динамічний шаблон із підтримкою {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} та {RAND:4}. Залиште порожнім, щоб використовувати стандартний префікс рахунку-фактури та порядковий номер.",
+    "invoiceNumberTemplateDescription": "Необов'язковий динамічний шаблон із підтримкою {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} та {StoreKey}. Залиште порожнім, щоб використовувати стандартний префікс рахунку-фактури та порядковий номер.",
     "invoiceNumberTemplateExample": "Приклад: %0%",
     "invoiceNumberTemplateLabel": "Шаблон номера рахунку-фактури",
     "invoicePrefixDescription": "Префікс, що використовується під час генерації номерів рахунків-фактур.",

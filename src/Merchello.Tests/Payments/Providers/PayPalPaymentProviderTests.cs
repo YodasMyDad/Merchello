@@ -1468,6 +1468,69 @@ public class PayPalPaymentProviderTests
         result.TransactionId.ShouldBe(isUnclear ? "CAP-1" : null);
     }
 
+    /// <summary>
+    /// PayPal's answer when the shopper's card or bank refuses. Nothing was charged, and another way to pay in PayPal helps.
+    /// </summary>
+    [Fact]
+    public async Task DeclinedFundingSource_AsksTheShopperToChooseAnotherOne()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => CreateRefusal("INSTRUMENT_DECLINED", "The instrument presented  was either declined by the processor or bank, or it can't be used for this payment."));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        result.ErrorMessage.ShouldBe("PayPal could not charge the chosen card or account. Please choose another one in PayPal or pay another way.");
+        result.IsDefinitive.ShouldBeTrue();
+        result.IsTransientFailure.ShouldBeFalse();
+
+        var expressResult = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        expressResult.ErrorMessage.ShouldBe(result.ErrorMessage);
+        expressResult.IsDefinitive.ShouldBeTrue();
+        expressResult.IsTransientFailure.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefusedPayment_GivesTheReasonOfPayPal_AndIsNotDefinitive()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => CreateRefusal("ORDER_NOT_APPROVED", "Payer has not yet approved the Order for payment."));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+
+        result.ErrorMessage.ShouldBe("Payer has not yet approved the Order for payment.");
+        result.ErrorCode.ShouldBe("422");
+        result.IsDefinitive.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefusedRefundCaptureAndVoid_GiveStaffTheReasonOfPayPal()
+    {
+        const string reason = "The refund amount must be less than or equal to the capture amount that has not yet been refunded.";
+        using var handler = new StubHttpMessageHandler((req, _) =>
+            req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)
+                ? JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_sdk","token_type":"Bearer","expires_in":3600}""")
+                : CreateRefusal("REFUND_AMOUNT_EXCEEDED", reason));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var refund = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "CAP-1",
+            Amount = 31m,
+            CurrencyCode = "GBP"
+        });
+        refund.ErrorMessage.ShouldBe(reason);
+        refund.IsRefused.ShouldBeTrue();
+
+        (await provider.CapturePaymentAsync(new PaymentCaptureRequest { TransactionId = "AUTH-1" })).ErrorMessage.ShouldBe(reason);
+        (await provider.VoidPaymentAsync("AUTH-1")).ErrorMessage.ShouldBe(reason);
+    }
+
     private static ExpressCheckoutRequest CreateExpressRequest(Guid invoiceId) => new()
     {
         BasketId = Guid.NewGuid(),
@@ -1517,6 +1580,17 @@ public class PayPalPaymentProviderTests
         "unparseable" => JsonResponse(HttpStatusCode.Created, "<html>gateway</html>"),
         _ => JsonResponse((HttpStatusCode)int.Parse(failure), """{"name":"ERROR","message":"Request failed","debug_id":"d1"}""")
     };
+
+    private static HttpResponseMessage CreateRefusal(string issue, string description) => JsonResponse(
+        HttpStatusCode.UnprocessableEntity,
+        $$"""
+        {
+          "name": "UNPROCESSABLE_ENTITY",
+          "details": [ { "issue": "{{issue}}", "description": "{{description}}" } ],
+          "message": "The requested action could not be performed, semantically incorrect, or failed business validation.",
+          "debug_id": "3fc230ceac4f5"
+        }
+        """);
 
     private static StubHttpMessageHandler CreateOrderHandler(
         string existingOrderJson,

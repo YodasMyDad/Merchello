@@ -48,6 +48,46 @@ public class BraintreeVaultTests
 
     #endregion
 
+    #region Card names
+
+    [Theory]
+    [InlineData(CreditCardCardType.MASTER_CARD, "Mastercard ending in 4444")]
+    [InlineData(CreditCardCardType.DINERS_CLUB_INTERNATIONAL, "Diners Club ending in 4444")]
+    public async Task SavedCard_IsShownWithTheNameThatShoppersKnow(CreditCardCardType cardType, string expected)
+    {
+        var card = new Mock<CreditCard>();
+        card.SetupGet(c => c.Token).Returns("card-token");
+        card.SetupGet(c => c.CardType).Returns(cardType);
+        card.SetupGet(c => c.LastFour).Returns("4444");
+        var customer = new Mock<Customer>();
+        customer.SetupGet(c => c.Id).Returns("merch_1");
+        var customers = new Mock<ICustomerGateway>();
+        customers.Setup(c => c.FindAsync(It.IsAny<string>())).ReturnsAsync(customer.Object);
+        var methods = new Mock<IPaymentMethodGateway>();
+        methods.Setup(m => m.CreateAsync(It.IsAny<PaymentMethodRequest>())).ReturnsAsync(new ResultImpl<PaymentMethod>(card.Object));
+        var gateway = new Mock<IBraintreeGateway>();
+        gateway.SetupGet(g => g.Customer).Returns(customers.Object);
+        gateway.SetupGet(g => g.PaymentMethod).Returns(methods.Object);
+        _provider.SetGatewayForTesting(gateway.Object);
+
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            MethodAlias = "cards",
+            PaymentMethodToken = "nonce",
+            Amount = 0m,
+            CurrencyCode = "GBP",
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com",
+            SavePaymentMethod = true
+        });
+
+        result.VaultedMethodDetails.ShouldNotBeNull(result.ErrorMessage).DisplayLabel.ShouldBe(expected);
+    }
+
+    #endregion
+
     #region CreateVaultSetupSessionAsync Tests
 
     [Fact]

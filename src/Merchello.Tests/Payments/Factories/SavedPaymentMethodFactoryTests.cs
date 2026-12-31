@@ -268,6 +268,11 @@ public class SavedPaymentMethodFactoryTests
     [InlineData("diners_club", "Diners Club")]
     [InlineData("jcb", "JCB")]
     [InlineData("unionpay", "UnionPay")]
+    [InlineData("MASTER_CARD", "Mastercard")]
+    [InlineData("DINERS_CLUB_INTERNATIONAL", "Diners Club")]
+    [InlineData("CHINA_UNION_PAY", "UnionPay")]
+    [InlineData("MAESTRO", "Maestro")]
+    [InlineData("UK_MAESTRO", "Maestro")]
     [InlineData("unknown_brand", "unknown_brand")]
     [InlineData(null, "Card")]
     public void CreateFromVaultConfirmation_FormatsCardBrandCorrectly(string? brand, string expected)

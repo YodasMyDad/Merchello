@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Indeks pretrage je ponovo izgrađen",
     "indexRebuiltMessage": "Indeksirano dokumenata proizvoda: %0%.",
     "invalidTemplate": "Nevažeći šablon",
-    "invoiceNumberTemplateDescription": "Opcioni dinamički obrazac koji podržava {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} i {RAND:4}. Ostavite prazno da biste koristili standardni prefiks fakture + redni broj.",
+    "invoiceNumberTemplateDescription": "Opcioni dinamički obrazac koji podržava {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} i {StoreKey}. Ostavite prazno da biste koristili standardni prefiks fakture + redni broj.",
     "invoiceNumberTemplateExample": "Primjer: %0%",
     "invoiceNumberTemplateLabel": "Šablon broja fakture",
     "invoicePrefixDescription": "Prefiks koji se koristi prilikom generisanja brojeva faktura.",
