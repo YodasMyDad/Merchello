@@ -21,24 +21,47 @@ public class GatewayCallBudgetTests
     [Fact]
     public async Task ProviderThatRetriesForTooLong_IsStoppedAndTheOutcomeIsUnknown()
     {
-        var tries = 0;
+        var given = CancellationToken.None;
 
         // Like an HTTP client: nothing is sent when the token has ended
         var result = await RunAsync(async token =>
         {
+            given = token;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                tries++;
                 await Task.Delay(20, token);
             }
         });
 
         result.IsTransientFailure.ShouldBeTrue();
         result.IsDefinitive.ShouldBeFalse();
-        var triesAtTheEnd = tries;
-        await Task.Delay(100);
-        tries.ShouldBe(triesAtTheEnd, "nothing more is sent once the answer is given");
+        given.IsCancellationRequested.ShouldBeTrue("nothing more is sent once the answer is given");
+    }
+
+    /// <summary>
+    /// The timer of the token and the timer of the answer are two timers, and on a busy server the second one can come
+    /// first. With this short limit that happens all the time.
+    /// </summary>
+    [Fact]
+    public async Task ProviderThatDoesNotStop_IsToldToStopBeforeTheAnswerIsGiven()
+    {
+        for (var i = 0; i < 300; i++)
+        {
+            var given = CancellationToken.None;
+            var gateway = new TaskCompletionSource<PaymentResult>();
+
+            await RunAsync(
+                token =>
+                {
+                    given = token;
+                    return gateway.Task;
+                },
+                TimeSpan.FromMilliseconds(1));
+
+            given.IsCancellationRequested.ShouldBeTrue($"payment {i}");
+            gateway.SetResult(PaymentResult.Completed("late", 10m));
+        }
     }
 
     [Fact]
@@ -58,11 +81,11 @@ public class GatewayCallBudgetTests
     public async Task Control_AnswerInTime_IsPassedOn() =>
         (await RunAsync(_ => Task.FromResult(PaymentResult.Completed("txn", 10m)))).TransactionId.ShouldBe("txn");
 
-    private static Task<PaymentResult> RunAsync(Func<CancellationToken, Task<PaymentResult>> send) =>
+    private static Task<PaymentResult> RunAsync(Func<CancellationToken, Task<PaymentResult>> send, TimeSpan? limit = null) =>
         GatewayCallBudget.RunAsync(
             send,
             message => PaymentResult.TransientFailure(message),
             NullLogger.Instance,
             "Test payment",
-            Short);
+            limit ?? Short);
 }
