@@ -19,6 +19,11 @@ Vaulting is opt-in per provider (**Merchello → Configuration → Providers →
 | **Braintree** | Yes | Yes (creates Braintree Customer) |
 | **All other 15 providers** *(WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero-Value, Manual)* | **No** | N/A |
 
+!!! note "PayPal: switch on Vault in your PayPal app"
+    In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/applications) open the app whose client ID you use, and select **Accept payments > Advanced options > Vault**. Sandbox and live are separate. Without it the payment works, but PayPal does not save the account, and a customer who adds a PayPal account in the account portal gets an error (`403` in the log).
+
+    PayPal can also take a payment and confirm the saved account only later. Merchello does not add such an account to the customer; the customer can add it in the account portal.
+
 !!! note "Member authentication & CSRF protection required"
     Only signed-in Umbraco members can save or reuse methods. At checkout the order must also belong to the member's own customer: an order gets its customer from the email address when the member has none, so it can be somebody else's. Guest checkouts ignore `savePaymentMethod: true` and receive `401` from `/api/merchello/storefront/payment-methods/*`. Every mutating request (`POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}`) also requires `X-Requested-With: fetch` (or `XMLHttpRequest`) or `X-Merchello-Csrf: 1` from a trusted same-origin, Store Website URL, or credentialed CORS origin (`403` otherwise); `<merchello-account-portal>` sends this header automatically.
 
