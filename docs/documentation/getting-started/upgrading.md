@@ -185,6 +185,7 @@ If your default store has a key other than `default`, its guests lose an open ca
 - **Signed-in shoppers who pay with a wallet** get the order under the address of their account, not of the wallet.
 - **An edit of an order uses the tax rate of the day of the sale.** TaxJar can only give today's rate. Stripe Tax does the same for a sale of more than 30 days ago.
 - **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
+- **Order numbers go on** when a shop has many older or imported numbers in another form, such as `INV-000123` next to `INV-0124`. Before, such a shop could take one new order and then no more.
 - **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
 - **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
 

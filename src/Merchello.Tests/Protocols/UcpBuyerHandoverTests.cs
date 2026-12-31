@@ -259,6 +259,7 @@ public class UcpBuyerHandoverTests : UcpAgentTestBase
             var agent = Task.Run(async () =>
             {
                 await start.Task;
+                Fixture.MockHttpContext.StartOwnRequest();
                 await using var scope = Fixture.ServiceProvider.CreateAsyncScope();
                 return await scope.ServiceProvider.GetRequiredService<ICommerceProtocolAdapter>()
                     .CompleteSessionAsync(id, new UcpCompleteSessionRequestDto { Payment = Payment("plain") }, Agent);
@@ -267,6 +268,7 @@ public class UcpBuyerHandoverTests : UcpAgentTestBase
             {
                 await start.Task;
                 await Task.Delay(run * 8);
+                Fixture.MockHttpContext.StartOwnRequest();
                 await using var scope = Fixture.ServiceProvider.CreateAsyncScope();
                 return await BuyerStartsToPayAsync(basketId, scope.ServiceProvider);
             });

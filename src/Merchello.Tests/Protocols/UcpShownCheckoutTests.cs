@@ -177,6 +177,7 @@ public class UcpShownCheckoutTests(ServiceTestFixture fixture) : UcpAgentTestBas
         JsonNode? update = null;
         GatewayAnswer = async request =>
         {
+            Fixture.MockHttpContext.StartOwnRequest();
             await using var otherServer = Fixture.ServiceProvider.CreateAsyncScope();
             update = Json(await otherServer.ServiceProvider.GetRequiredService<ICommerceProtocolAdapter>()
                 .UpdateSessionAsync(id, new UcpUpdateSessionRequestDto { LineItems = [Line(product, 3)] }, Agent));
@@ -239,6 +240,7 @@ public class UcpShownCheckoutTests(ServiceTestFixture fixture) : UcpAgentTestBas
             async Task OnItsOwnAsync(Func<ICommerceProtocolAdapter, Task> call, int delay)
             {
                 await Task.Delay(delay);
+                Fixture.MockHttpContext.StartOwnRequest();
                 await using var server = Fixture.ServiceProvider.CreateAsyncScope();
                 await call(server.ServiceProvider.GetRequiredService<ICommerceProtocolAdapter>());
             }
