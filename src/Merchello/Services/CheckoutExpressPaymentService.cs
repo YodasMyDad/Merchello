@@ -2931,6 +2931,7 @@ public partial class CheckoutExpressPaymentService(
                     ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{baseUrl}{defaultReturnPath}", cancellationToken),
                     CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{baseUrl}{defaultCancelPath}", cancellationToken),
                     SavePaymentMethod = shouldSavePaymentMethod,
+                    IsSavingOptional = !isWidgetSubscription,
                     SignedInCustomerId = ownCustomerId,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,
