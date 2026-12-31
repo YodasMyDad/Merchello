@@ -436,10 +436,8 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
         }
         finally
         {
-            if (System.IO.File.Exists(corruptDbPath))
-            {
-                try { System.IO.File.Delete(corruptDbPath); } catch { /* ignore temp cleanup */ }
-            }
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); // A pooled connection keeps the file open
+            System.IO.File.Delete(corruptDbPath);
         }
 
         // 4. RunMerchMigration catches the inspection error, does not migrate (that would remove the proof of a v1 site), and NEVER calls RecordFreshV2Install()

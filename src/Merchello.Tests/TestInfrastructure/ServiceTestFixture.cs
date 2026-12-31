@@ -221,6 +221,7 @@ public class ServiceTestFixture : IDisposable
     public const string DatabaseVariable = "MERCHELLO_TEST_DATABASE";
 
     private readonly TestDatabase _database;
+    private readonly string _dataSyncFolder = Path.Combine(Path.GetTempPath(), $"merchello-datasync-tests-{Guid.NewGuid():N}");
 
     private readonly ServiceProvider _serviceProvider;
     private readonly IServiceScope _rootTestScope;
@@ -614,7 +615,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton(storeSettingsMock.Object);
         services.AddSingleton(Options.Create(new DataSyncSettings
         {
-            ArtifactStoragePath = Path.Combine(Path.GetTempPath(), $"merchello-datasync-tests-{Guid.NewGuid():N}")
+            ArtifactStoragePath = _dataSyncFolder
         }));
         services.AddSingleton<DataSyncSessionFactory>();
         services.AddSingleton<DataSyncRunFactory>();
@@ -1404,6 +1405,10 @@ public class ServiceTestFixture : IDisposable
         _serviceProvider?.Dispose();
 
         _database.Dispose();
+        if (Directory.Exists(_dataSyncFolder))
+        {
+            Directory.Delete(_dataSyncFolder, recursive: true);
+        }
 
         GC.SuppressFinalize(this);
     }
