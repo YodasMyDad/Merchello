@@ -666,6 +666,25 @@ export class CheckoutEngine extends EventTarget {
     return !this._state.basket.errors.some((e) => e.isShippingError);
   }
 
+  /** Why this order cannot be placed as it is, or empty. The one text for the payment box and for Pay. */
+  public get availabilityProblem(): string {
+    if (this.allItemsShippable) {
+      return "";
+    }
+    if (this.isLocalPickup) {
+      return this.t(
+        "checkout.pickupNotPossibleSubmitError",
+        "Your order cannot be picked up at this location. Choose another pickup location or delivery.",
+      );
+    }
+    return this.hasStockErrors
+      ? this.t(
+          "checkout.outOfStockSubmitError",
+          "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
+        )
+      : this.t("checkout.unshippableSubmitError", "One or more items cannot be shipped to your selected address.");
+  }
+
   public get allShippingSelected(): boolean {
     if (!this._state.requiresShipping) {
       return true;
@@ -2420,11 +2439,14 @@ export class CheckoutEngine extends EventTarget {
       const currentBasket = this._state.basket;
       const nextCurrency = currentBasket.displayCurrencyCode || currentBasket.currency;
       if (
+        this._isFormReloadDue ||
         (wasZeroTotal && !this.isZeroTotalOrder) ||
         currentBasket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency
       ) {
         this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
+      } else {
+        this._renewPaymentSessionIfDetailsChanged();
       }
 
       this.announce(
@@ -4203,23 +4225,13 @@ export class CheckoutEngine extends EventTarget {
 
     let generalError = "";
     let generalErrorScope: "shipping" | "payment" | "" = "";
-    if (this.hasStockErrors) {
-      generalError = this.t(
-        "checkout.outOfStockSubmitError",
-        "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
-      );
-      generalErrorScope = "shipping";
-    } else if (!this.allItemsShippable) {
-      generalError = this.t(
-        "checkout.unshippableSubmitError",
-        "One or more items cannot be shipped to your selected address.",
-      );
+    if (this.availabilityProblem) {
+      generalError = this.availabilityProblem;
       generalErrorScope = "shipping";
     } else if (!this.allShippingSelected) {
-      generalError = this.t(
-        "checkout.selectShippingEveryShipment",
-        "Please select a shipping method for every shipment.",
-      );
+      generalError = this.isLocalPickup
+        ? this.t("checkout.selectPickupLocation", "Select pickup location")
+        : this.t("checkout.selectShippingEveryShipment", "Please select a shipping method for every shipment.");
       generalErrorScope = "shipping";
     } else if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
       // With nothing to choose from, "please select" would be a dead end: say what is actually wrong.
@@ -5352,6 +5364,7 @@ export class CheckoutEngine extends EventTarget {
     const hadBillingBox = previousRequiresShipping && !this.isLocalPickup;
     const previousIsDigitalOnly = this._state.isDigitalOnly;
     const previousHasDigitalProducts = this._state.hasDigitalProducts;
+    const wasAvailable = this.allItemsShippable;
     const orderNotesEdits = this._orderNotesDirty ? -1 : this._orderNotesEdits;
 
     try {
@@ -5494,6 +5507,7 @@ export class CheckoutEngine extends EventTarget {
       }
       if (
         isReplaced ||
+        (!wasAvailable && this.allItemsShippable) ||
         this._state.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
         requiresShipping !== previousRequiresShipping ||
@@ -6341,7 +6355,11 @@ export class CheckoutEngine extends EventTarget {
 
   private _patch(partial: Partial<CheckoutEngineState>): void {
     const isOtherBasket = partial.basket !== undefined && partial.basket.id !== this._state.basket.id;
+    const wasAvailable = this.allItemsShippable;
     this._state = { ...this._state, ...partial };
+    if (!wasAvailable && this.allItemsShippable) {
+      this._isFormReloadDue = true; // It could not load until now, not even when the page opened
+    }
     if (isOtherBasket && partial.customerNote === undefined && !this._isReadingBasketOfMember && this._hasOrderNotes()) {
       this._markOrderNotesChanged(); // The page shows them, so they belong to this order too
     }

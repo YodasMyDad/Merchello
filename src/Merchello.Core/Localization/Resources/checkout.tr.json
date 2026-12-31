@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Bu siparişi vermek için yinelenen abonelik tahsilatına yetki vermelisiniz.",
   "checkout.outOfStockSubmitError": "Siparişinizdeki bir veya daha fazla ürün stokta yok veya kullanılamıyor. Devam etmek için lütfen bunları kaldırın.",
   "checkout.unshippableSubmitError": "Bir veya daha fazla ürün seçtiğiniz adrese gönderilemiyor.",
+  "checkout.pickupNotPossibleSubmitError": "Siparişiniz bu noktadan teslim alınamaz. Başka bir teslim alma noktası veya teslimat seçin.",
   "checkout.selectShippingEveryShipment": "Lütfen her gönderi için bir kargo yöntemi seçin.",
   "checkout.selectPaymentMethod": "Lütfen bir ödeme yöntemi seçin.",
   "checkout.initializePaymentError": "Ödeme formu başlatılamadı.",

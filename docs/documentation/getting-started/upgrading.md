@@ -239,6 +239,8 @@ There is no database migration. One thing to check afterwards: [lost subscriptio
 - **Pickup and delivery can no longer be mixed up between two browsers.** Before, a customer who chose pickup on their phone and went on at their computer could get an order that was to be delivered to the address of the shop, or pay for delivery of an order they collect.
 - **Choosing delivery again after pickup brings back the address and the delivery instructions.** This also works when the pickup location was closed in the meantime.
 - **A checkout page that is still open saves its address again when the customer starts another basket in a second browser.** Before, the card form said that the billing name was missing, although the form was filled in.
+- **The card form opens by itself once the order can be placed.** This is about a page that opened with a problem, for example a pickup location that was closed or had no stock. Before, when the shopper chose another location or delivery and the total stayed the same, the place of the card form stayed empty until they pressed **Pay**.
+- **With pickup, the page says that an order cannot be picked up at that location.** Before, it talked about the delivery address, or said nothing after **Pay**.
 - **A basket link shows two different addresses as two.** This is about reminder emails and links from AI assistants.
 - **Pressing the button of a reminder link several times at once always works.**
 

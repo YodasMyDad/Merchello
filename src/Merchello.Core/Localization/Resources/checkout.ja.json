@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "この注文を確定するには定期購入の自動課金を承認する必要があります。",
   "checkout.outOfStockSubmitError": "ご注文内に在庫切れまたは利用できない商品が含まれています。続行するには削除してください。",
   "checkout.unshippableSubmitError": "選択した住所へ配送できない商品が含まれています。",
+  "checkout.pickupNotPossibleSubmitError": "この場所ではご注文の商品をお受け取りいただけません。別の受取場所または配送を選択してください。",
   "checkout.selectShippingEveryShipment": "すべての配送に対して配送方法を選択してください。",
   "checkout.selectPaymentMethod": "お支払い方法を選択してください。",
   "checkout.initializePaymentError": "支払いフォームを初期化できませんでした。",

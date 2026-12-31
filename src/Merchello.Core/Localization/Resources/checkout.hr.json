@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Morate odobriti ponavljajuću naplatu pretplate kako biste dovršili narudžbu.",
   "checkout.outOfStockSubmitError": "Jedan ili više proizvoda u vašoj narudžbi nije na zalihi ili nije dostupno. Uklonite ih kako biste nastavili.",
   "checkout.unshippableSubmitError": "Jedan ili više proizvoda ne može se dostaviti na odabranu adresu.",
+  "checkout.pickupNotPossibleSubmitError": "Vašu narudžbu nije moguće preuzeti na ovoj lokaciji. Odaberite drugu lokaciju za preuzimanje ili dostavu.",
   "checkout.selectShippingEveryShipment": "Odaberite način dostave za svaku pošiljku.",
   "checkout.selectPaymentMethod": "Odaberite način plaćanja.",
   "checkout.initializePaymentError": "Nije moguće pokrenuti obrazac za plaćanje.",
