@@ -13,12 +13,13 @@ public class CustomerMetrics
     public int OrderCount { get; set; }
 
     /// <summary>
-    /// Total lifetime spend amount.
+    /// Total lifetime spend amount, without what was paid for gift cards.
     /// </summary>
     public decimal TotalSpend { get; set; }
 
     /// <summary>
-    /// Number of orders whose spend could be converted to the target reporting currency.
+    /// Number of orders whose spend could be converted to the target reporting currency. Orders with only gift cards have no
+    /// spend and are left out.
     /// When null, <see cref="OrderCount"/> is used as the <see cref="AverageOrderValue"/> denominator.
     /// </summary>
     public int? ConvertibleOrderCount { get; set; }

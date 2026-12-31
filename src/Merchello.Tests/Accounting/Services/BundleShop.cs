@@ -3,11 +3,13 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Xunit;
 
@@ -22,6 +24,7 @@ internal sealed class BundleShop(ServiceTestFixture fixture)
     private Product _mug = null!;
     private Product _plate = null!;
     private Product _bowl = null!;
+    private bool _isOwnStock;
 
     public Product Set { get; private set; } = null!;
 
@@ -59,6 +62,38 @@ internal sealed class BundleShop(ServiceTestFixture fixture)
             builder.CreateProductWarehouse(product, warehouse, stock: 10, reservedStock: reserved, trackStock: true).AllowBackorder = allowBackorder;
             return product;
         }
+    }
+
+    /// <summary>A shop whose set is packed already and has stock of its own.</summary>
+    public async Task<BundleShop> OpenWithPackedSetAsync(bool trackStock)
+    {
+        await OpenAsync();
+        _isOwnStock = true;
+        await ChangeSetAsync("packed set");
+        var set = await fixture.DbContext.Products.SingleAsync(p => p.Id == Set.Id);
+        var warehouse = await fixture.DbContext.Warehouses.SingleAsync(w => w.Id == WarehouseId);
+        var builder = fixture.CreateDataBuilder();
+        builder.CreateProductWarehouse(set, warehouse, stock: 10, reservedStock: 0, trackStock: trackStock);
+        await builder.SaveChangesAsync();
+        fixture.DbContext.ChangeTracker.Clear();
+        return this;
+    }
+
+    /// <summary>What the shop says when the set becomes one that is sent as separate parts, or null.</summary>
+    public Task<string?> SendAsPartsAsync() => SetModeAsync(BundleFulfilmentMode.ExplodeComponents);
+
+    /// <summary>What the shop says when the set is sent in this way from now on, or null.</summary>
+    public async Task<string?> SetModeAsync(BundleFulfilmentMode mode)
+    {
+        using var scope = fixture.CreateScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<IProductBundleService>().SaveBundleConfigAsync(Set.Id, new SaveProductBundleConfigDto
+        {
+            IsBundle = true,
+            FulfilmentMode = mode,
+            Components = [new ProductBundleComponentInputDto { ComponentProductId = _mug.Id, Quantity = 2 }]
+        });
+        fixture.DbContext.ChangeTracker.Clear();
+        return saved.Success ? null : saved.Messages.Single().Message;
     }
 
     /// <summary>A shopper orders this many sets.</summary>
@@ -121,7 +156,7 @@ internal sealed class BundleShop(ServiceTestFixture fixture)
         fixture.DbContext.ChangeTracker.Clear();
         await using var db = fixture.CreateDbContext();
         var rows = await db.ProductWarehouses.AsNoTracking().ToDictionaryAsync(row => row.ProductId);
-        return string.Join(", ", new[] { _mug, _plate, _bowl }.Select(p => $"{p.Sku} {rows[p.Id].Stock}/{rows[p.Id].ReservedStock}"));
+        return string.Join(", ", new[] { _mug, _plate, _bowl }.Concat(_isOwnStock ? [Set] : []).Select(p => $"{p.Sku} {rows[p.Id].Stock}/{rows[p.Id].ReservedStock}"));
     }
 
     public async Task SetStockAsync(string sku, int stock)

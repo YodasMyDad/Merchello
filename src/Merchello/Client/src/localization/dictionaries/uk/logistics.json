@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Переміщено %0% одиницю товару %1%.",
     "stockTransferredPlural": "Переміщено %0% одиниць товару %1%.",
     "movementLedgerCountHeadline": "Журнал руху запасів (%0%)",
-    "dateUtc": "Дата (UTC)",
     "productSku": "Товар / SKU",
     "movement": "Рух",
     "stockChange": "Зміна запасів",

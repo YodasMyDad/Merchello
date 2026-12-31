@@ -154,7 +154,7 @@
 
     var selectedAvailability = variantAvailability.GetValueOrDefault(viewModel.SelectedVariant.Id);
     var ssrTrackStock = viewModel.SelectedVariant.ProductWarehouses.Any(pw => pw.TrackStock);
-    var ssrTotalStock = selectedAvailability?.AvailableStock ?? 0;
+    var ssrTotalStock = selectedAvailability is { ShowStockLevels: true } ? selectedAvailability.AvailableStock : 0;
     var ssrCanShipToLocation = selectedAvailability?.CanShipToLocation ?? false;
     var ssrIsBackorder = selectedAvailability?.IsBackorder ?? false;
     var ssrIsPreOrder = selectedAvailability?.IsPreOrder ?? viewModel.SelectedVariant.IsPreOrder;
@@ -402,11 +402,12 @@
                 availableForPurchase = avail?.CanShipToLocation == true && avail?.HasStock == true,
                 canShipToLocation = avail?.CanShipToLocation ?? false,
                 trackStock = v.ProductWarehouses.Any(pw => pw.TrackStock),
-                totalStock = avail?.AvailableStock ?? 0,
+                // The stock count is only in the page when the store shows it
+                totalStock = avail is { ShowStockLevels: true } ? avail.AvailableStock : (int?)null,
                 showStockLevels = avail?.ShowStockLevels ?? false,
                 isBackorder = avail?.IsBackorder ?? false,
                 allowBackorder = avail?.AllowBackorder ?? false,
-                maxOrderableQuantity = avail?.MaxOrderableQuantity,
+                maxOrderableQuantity = avail is { ShowStockLevels: true } ? avail.MaxOrderableQuantity : null,
                 isPreOrder = avail?.IsPreOrder ?? v.IsPreOrder,
                 expectedReleaseDateUtc = (avail?.ExpectedReleaseDateUtc ?? v.ExpectedReleaseDateUtc)?.ToString("o"),
                 availabilityMessage = avail?.StatusMessage ?? "",

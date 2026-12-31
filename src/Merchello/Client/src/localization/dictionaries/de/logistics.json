@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%0% Einheit von %1% umgelagert.",
     "stockTransferredPlural": "%0% Einheiten von %1% umgelagert.",
     "movementLedgerCountHeadline": "Bestandsbewegungsjournal (%0%)",
-    "dateUtc": "Datum (UTC)",
     "productSku": "Produkt / SKU",
     "movement": "Bewegung",
     "stockChange": "Bestandsänderung",

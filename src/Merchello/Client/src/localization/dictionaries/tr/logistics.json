@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%0% adet %1% transfer edildi.",
     "stockTransferredPlural": "%0% adet %1% transfer edildi.",
     "movementLedgerCountHeadline": "Stok Hareket Defteri (%0%)",
-    "dateUtc": "Tarih (UTC)",
     "productSku": "Ürün / SKU",
     "movement": "Hareket",
     "stockChange": "Stok Değişimi",

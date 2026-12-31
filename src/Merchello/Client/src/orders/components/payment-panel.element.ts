@@ -236,26 +236,32 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     );
     if (!this.dialogs.isPageOpen || !followed?.response) return;
 
-    const { error, outcome } = followed.response;
+    const { data, error, outcome } = followed.response;
     await this._loadPayments();
     if (error) {
       if (followed.isAnswerUnseen) this._notifyError(error.message);
     } else {
+      const message =
+        outcome === "lost"
+          ? localizeTerm(
+              this,
+              "merchelloOrders_disputeResolvedLostMessage",
+              "The dispute has been marked as lost and the chargeback has been recorded.",
+            )
+          : localizeTerm(
+              this,
+              "merchelloOrders_disputeResolvedWonMessage",
+              "The dispute has been marked as won.",
+            );
+      const stillOpen = localizeTerm(
+        this,
+        "merchelloOrders_disputeAnotherOpen",
+        "Another dispute of this payment is still open.",
+      );
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_disputeResolvedHeadline", "Dispute Updated"),
-          message:
-            outcome === "lost"
-              ? localizeTerm(
-                  this,
-                  "merchelloOrders_disputeResolvedLostMessage",
-                  "The dispute has been marked as lost and the chargeback has been recorded.",
-                )
-              : localizeTerm(
-                  this,
-                  "merchelloOrders_disputeResolvedWonMessage",
-                  "The dispute has been marked as won.",
-                ),
+          message: data?.isDisputed ? `${message} ${stillOpen}` : message,
         },
       });
     }

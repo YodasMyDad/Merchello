@@ -1980,6 +1980,8 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 CurrencyCode = webhookCurrency,
                 OriginalTransactionId = originalTransactionId,
                 DisputeOutcome = eventType == WebhookEventType.DisputeResolved ? "lost" : null,
+                // The events have no ID for the dispute, and a request for information can come before the chargeback
+                IsUnnamedDispute = isDispute,
                 OccurredAtUtc = isDispute &&
                     DateTime.TryParse(webhookEvent.EventTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var occurredAtUtc)
                         ? occurredAtUtc

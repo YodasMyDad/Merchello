@@ -1623,7 +1623,8 @@ public partial class ShopPayPaymentProvider(
             Amount = amount,
             CurrencyCode = currency,
             Reason = dispute.Reason,
-            DisputeOutcome = disputeOutcome
+            DisputeOutcome = disputeOutcome,
+            IsUnnamedDispute = string.IsNullOrWhiteSpace(rawDisputeId)
         };
     }
 

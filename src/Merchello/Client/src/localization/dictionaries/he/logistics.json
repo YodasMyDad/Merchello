@@ -547,7 +547,6 @@
     "stockTransferredSingular": "הועברה יחידה %0% של %1%.",
     "stockTransferredPlural": "הועברו %0% יחידות של %1%.",
     "movementLedgerCountHeadline": "יומן תנועות מלאי (%0%)",
-    "dateUtc": "תאריך (UTC)",
     "productSku": "מוצר / SKU",
     "movement": "תנועה",
     "stockChange": "שינוי במלאי",

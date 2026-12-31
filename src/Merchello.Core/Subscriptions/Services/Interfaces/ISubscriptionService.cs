@@ -24,7 +24,18 @@ public interface ISubscriptionService
 
     Task<CrudResult<Subscription>> CreateSubscriptionAsync(CreateSubscriptionParameters parameters, CancellationToken ct = default);
 
+    /// <summary>
+    /// Cancels a subscription at its payment provider and in the shop. When the provider cannot do it, nothing changes: see
+    /// <see cref="SubscriptionCancelResult.IsProviderUnable"/>.
+    /// </summary>
     Task<CrudResult<Subscription>> CancelAsync(Guid subscriptionId, bool cancelAtPeriodEnd = true, string? reason = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Cancels a subscription at once, also when its payment provider is not installed any more or does not cancel it. Only
+    /// for staff who say that they stopped it at the provider themselves: otherwise the provider goes on charging the customer.
+    /// </summary>
+    Task<CrudResult<Subscription>> CancelStoppedAtProviderAsync(Guid subscriptionId, string? reason = null, CancellationToken ct = default)
+        => CancelAsync(subscriptionId, cancelAtPeriodEnd: false, reason, ct);
 
     Task<CrudResult<Subscription>> PauseAsync(Guid subscriptionId, DateTime? resumeAtUtc = null, CancellationToken ct = default);
 

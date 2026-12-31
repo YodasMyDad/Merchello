@@ -547,7 +547,6 @@
     "stockTransferredSingular": "S-a transferat %0% unitate din %1%.",
     "stockTransferredPlural": "S-au transferat %0% unități din %1%.",
     "movementLedgerCountHeadline": "Registru mișcări de stoc (%0%)",
-    "dateUtc": "Dată (UTC)",
     "productSku": "Produs / SKU",
     "movement": "Mișcare",
     "stockChange": "Modificare stoc",

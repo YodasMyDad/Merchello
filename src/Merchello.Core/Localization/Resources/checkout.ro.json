@@ -921,6 +921,7 @@
   "widget.inStock": "În stoc",
   "widget.notAvailableInCountry": "Indisponibil în {0}",
   "widget.onlyAvailable": "Doar {0} disponibile",
+  "widget.notEnoughStock": "Stoc insuficient",
   "widget.preOrderCta": "Precomandă",
   "checkout.accountRequiredStorePolicy": "Este necesar un cont pentru finalizarea comenzii.",
   "checkout.accountRequiredStorePolicySuffix": "pentru a urmări comenzile și a finaliza plata.",

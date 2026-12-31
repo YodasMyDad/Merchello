@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%0% unité de %1% transférée.",
     "stockTransferredPlural": "%0% unités de %1% transférées.",
     "movementLedgerCountHeadline": "Journal des mouvements de stock (%0%)",
-    "dateUtc": "Date (UTC)",
     "productSku": "Produit / SKU",
     "movement": "Mouvement",
     "stockChange": "Variation du stock",

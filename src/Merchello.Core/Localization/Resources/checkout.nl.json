@@ -921,6 +921,7 @@
   "widget.inStock": "Op voorraad",
   "widget.notAvailableInCountry": "Niet beschikbaar in {0}",
   "widget.onlyAvailable": "Nog maar {0} beschikbaar",
+  "widget.notEnoughStock": "Niet genoeg op voorraad",
   "widget.preOrderCta": "Pre-order plaatsen",
   "checkout.accountRequiredStorePolicy": "Een account is vereist om af te rekenen.",
   "checkout.accountRequiredStorePolicySuffix": "om je bestellingen te volgen en af te rekenen.",

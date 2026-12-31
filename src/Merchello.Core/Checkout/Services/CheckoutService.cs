@@ -514,6 +514,52 @@ public partial class CheckoutService(
         }
     }
 
+    /// <summary>
+    /// Until 2.17, 3.17 and 4.17 the default store kept its carts in the cookie without a store key, whatever its own key is.
+    /// The first store of the shop still uses that cookie, so only a cart of this store is taken over.
+    /// </summary>
+    private async Task<Guid?> TakeOverOldBasketCookieAsync(HttpContext? httpContext, string basketCookieName, CancellationToken cancellationToken)
+    {
+        if (httpContext == null ||
+            !StorefrontCookieHelper.HasOwnCookies(storeContext) ||
+            !storeContext.IsDefaultStore ||
+            !Guid.TryParse(httpContext.Request.Cookies[Constants.Cookies.BasketId], out var basketId))
+        {
+            return null;
+        }
+
+        bool isOfThisStore;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            isOfThisStore = await scope.ExecuteWithContextAsync(db =>
+                db.Baskets.AnyAsync(b => b.Id == basketId && b.StoreId == storeContext.CurrentStoreId, cancellationToken));
+            scope.Complete();
+        }
+
+        if (!isOfThisStore)
+        {
+            return null;
+        }
+
+        if (!httpContext.Response.HasStarted)
+        {
+            httpContext.Response.Cookies.Append(
+                basketCookieName,
+                basketId.ToString(),
+                StorefrontCookieHelper.BuildAppendOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    expires: DateTimeOffset.UtcNow.AddDays(30),
+                    httpOnly: true));
+            // Otherwise the cart would come back after this browser gave it up, for example by signing out
+            httpContext.Response.Cookies.Delete(
+                Constants.Cookies.BasketId,
+                StorefrontCookieHelper.BuildDeleteOptions(_settings.Cookies, httpContext, httpOnly: true));
+        }
+
+        return basketId;
+    }
+
     private async Task<Basket?> FindOrMergeBasketAsync(GetBasketParameters parameters, CancellationToken cancellationToken)
     {
         Basket? basket;
@@ -537,6 +583,7 @@ public partial class CheckoutService(
         Guid? parsedCookieBasketId = !string.IsNullOrEmpty(basketIdCookie) && Guid.TryParse(basketIdCookie, out var parsedId)
             ? parsedId
             : null;
+        parsedCookieBasketId ??= await TakeOverOldBasketCookieAsync(httpContext, basketCookieName, cancellationToken);
         if (SetAsideBasketCookie.Read(httpContext, storeContext) is { Count: > 0 } setAsideBasketIds)
         {
             parsedCookieBasketId = await ReturnToSetAsideBasketAsync(parsedCookieBasketId, setAsideBasketIds, cancellationToken);

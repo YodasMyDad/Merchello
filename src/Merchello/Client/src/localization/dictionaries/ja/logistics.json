@@ -547,7 +547,6 @@
     "stockTransferredSingular": "%1%を%0%点移動しました。",
     "stockTransferredPlural": "%1%を%0%点移動しました。",
     "movementLedgerCountHeadline": "在庫移動台帳（%0%）",
-    "dateUtc": "日時 (UTC)",
     "productSku": "商品 / SKU",
     "movement": "移動種別",
     "stockChange": "在庫変動",

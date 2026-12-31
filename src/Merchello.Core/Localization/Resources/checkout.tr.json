@@ -921,6 +921,7 @@
   "widget.inStock": "Stokta",
   "widget.notAvailableInCountry": "{0} için mevcut değil",
   "widget.onlyAvailable": "Yalnızca {0} adet mevcut",
+  "widget.notEnoughStock": "Yeterli stok yok",
   "widget.preOrderCta": "Ön Sipariş Ver",
   "checkout.accountRequiredStorePolicy": "Ödeme yapmak için hesap gereklidir.",
   "checkout.accountRequiredStorePolicySuffix": "siparişlerinizi takip etmek ve ödemeyi tamamlamak için.",

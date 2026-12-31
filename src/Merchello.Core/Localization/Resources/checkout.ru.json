@@ -921,6 +921,7 @@
   "widget.inStock": "В наличии",
   "widget.notAvailableInCountry": "Недоступно в {0}",
   "widget.onlyAvailable": "Доступно только {0}",
+  "widget.notEnoughStock": "Недостаточно в наличии",
   "widget.preOrderCta": "Предзаказать",
   "checkout.accountRequiredStorePolicy": "Для оформления заказа требуется аккаунт.",
   "checkout.accountRequiredStorePolicySuffix": "чтобы отслеживать заказы и завершить оформление.",
