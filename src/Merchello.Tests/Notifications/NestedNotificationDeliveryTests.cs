@@ -33,7 +33,8 @@ public class NestedNotificationDeliveryTests
         var watch = Stopwatch.StartNew();
         await provider.GetRequiredService<MerchelloNotificationPublisher>().PublishAsync(new Outer());
 
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(6.5));
+        // Two limits after each other would need twice the time. The rest is for the start on a busy build server.
+        watch.Elapsed.ShouldBeLessThan(InlineDeliveryBudget.DefaultLimit * 1.9);
         log.IndexOf("late handler").ShouldBeLessThan(log.IndexOf("send"));
         log.Count(l => l == "send").ShouldBe(1);
     }

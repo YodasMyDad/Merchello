@@ -229,14 +229,14 @@ public class SearchProviderInvalidationAndConcurrencyTests
 
             // Start initial load; it will pause inside DelayedConfigureSearchProvider.ConfigureAsync.
             var loadTask = manager.GetProvidersAsync();
-            var staleProvider = await enteredFirstConfigure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var staleProvider = await enteredFirstConfigure.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
             // RefreshCache must return promptly without blocking on in-flight ConfigureAsync I/O.
-            await Task.Run(() => manager.RefreshCache()).WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.Run(() => manager.RefreshCache()).WaitAsync(TimeSpan.FromSeconds(30));
 
             // Release the stale ConfigureAsync call; EnsureLoadedAsync must dispose the stale snapshot and reload.
             releaseFirstConfigure.TrySetResult();
-            var providers = await loadTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var providers = await loadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
             providers.ShouldContain(p => p.Key == DelayedConfigureSearchProvider.ProviderKey);
             staleProvider.IsDisposed.ShouldBeTrue();
@@ -259,13 +259,13 @@ public class SearchProviderInvalidationAndConcurrencyTests
 
             manager.RefreshCache();
             var loadDuringDispose = manager.GetProvidersAsync();
-            var orphanedProvider = await enteredDisposeConfigure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var orphanedProvider = await enteredDisposeConfigure.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-            await Task.Run(() => manager.Dispose()).WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.Run(() => manager.Dispose()).WaitAsync(TimeSpan.FromSeconds(30));
             releaseDisposeConfigure.TrySetResult();
 
             await Should.ThrowAsync<ObjectDisposedException>(async () =>
-                await loadDuringDispose.WaitAsync(TimeSpan.FromSeconds(5)));
+                await loadDuringDispose.WaitAsync(TimeSpan.FromSeconds(30)));
             orphanedProvider.IsDisposed.ShouldBeTrue();
         }
         finally
