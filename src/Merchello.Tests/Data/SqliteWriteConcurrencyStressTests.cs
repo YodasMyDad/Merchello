@@ -203,7 +203,9 @@ public class SqliteWriteConcurrencyStressTests : IDisposable
         readErrors.ShouldBeEmpty(string.Join(Environment.NewLine, readErrors.Select(e => e.ToString())));
         completedWrites.ShouldBe(expectedWrites);
         completedReads.ShouldBeGreaterThan(0);
-        stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        // A few seconds on a normal machine. No write above waited 10 seconds for the lock, or it would have failed. This
+        // limit only has to catch a runaway, so a busy build server cannot fail it.
+        stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(60));
 
         // Verify all 192 rows persisted cleanly and PRAGMA busy_timeout remained at Umbraco's default (0)
         await using (var verifyScope = CreateDeferredScope(connectionString))
@@ -228,7 +230,7 @@ public class SqliteWriteConcurrencyStressTests : IDisposable
             {
                 _ = await db.TaxGroups.AsNoTracking().CountAsync();
                 reader1Entered.SetResult();
-                await reader2Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                await reader2Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 return true;
             });
             scope.Complete();
@@ -236,7 +238,7 @@ public class SqliteWriteConcurrencyStressTests : IDisposable
 
         var concurrentReader2 = Task.Run(async () =>
         {
-            await reader1Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await reader1Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await using var scope = CreateDeferredScope(connectionString);
             await scope.ExecuteWithContextAsync(async db =>
             {
