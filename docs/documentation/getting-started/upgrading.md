@@ -58,7 +58,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.1, 3.17.1 or 4.17.1](#new-in-2171) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -202,6 +202,14 @@ If your default store has a key other than `default`, its guests lose an open ca
 - **UCP:** a request can have 50 lines and 256 KB. `Identity Linking` is gone, because it never worked.
 - **Packages that keep customer data elsewhere** can add themselves to the erasure checklist with `IExternalCustomerDataStore` ([GDPR](../customers/gdpr-and-privacy.md)).
 - **The product availability widget** uses the low stock threshold of the store. A `low-stock-threshold` on your page still wins.
+
+### New in 2.17.1, 3.17.1 and 4.17.1 { #new-in-2171 }
+
+There is nothing to do first, and no database migration.
+
+- **Check your invoice number template** in **Store Settings > General & Policies**. The help text named placeholders that do not exist: `{YYYY}`, `{YY}`, `{MM}`, `{DD}` and `{RAND:4}`. They are printed as they are, so an order is called `{YYYY}-00042`. Use `{Prefix}`, `{Year}`, `{Month}`, `{Day}`, `{Seq}`, `{Seq:00000}` and `{StoreKey}`, and press **Preview**. Numbers that were already given do not change.
+- **Refused PayPal and Braintree payments** now tell the shopper what to do, for example to choose another card. Before, they saw a technical text.
+- **Saved cards show the name of the card brand** as people know it, such as *Mastercard*, for cards saved from now on.
 
 ---
 
