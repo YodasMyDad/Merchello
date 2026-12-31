@@ -212,7 +212,8 @@ public class GiftCardHttpTests(MerchelloHttpFixture site)
     [Fact]
     public async Task ShortCode_IsHiddenCompletelyInTheAuditTrail()
     {
-        var code = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        // Letters that no ID or time in the audit trail has, so they are only found when the code is really there
+        const string code = "QZXWVK";
         var (id, _) = await IssueAsync(new { initialBalance = 10, currencyCode = "GBP", customCode = code });
 
         var entries = await ReadAsync(db => db.AuditTrailEntries.AsNoTracking().Where(a => a.EntityId == id).ToListAsync());

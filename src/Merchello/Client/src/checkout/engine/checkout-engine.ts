@@ -1431,10 +1431,16 @@ export class CheckoutEngine extends EventTarget {
       // selected method and the totals shown can never disagree.
       // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
       this._hasBuyerStarted = false;
-      if (!this.isWaitingForBuyer && this._state.requiresShipping && this._state.shippingAddress.countryCode) {
-        await this.recalculateShipping();
+      if (!this.isWaitingForBuyer) {
+        await this._showAddressesOfMember();
+        if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
+          await this.recalculateShipping();
+        }
       }
       await this.refreshStateFromServer(true);
+      if (!this.isWaitingForBuyer) {
+        void this.captureCurrentAddresses(); // Also opens the payment form, which waits for a complete address
+      }
       void this.loadSavedAddresses();
       if (this.selectedPaymentMethod?.methodAlias?.toLowerCase() === "purchaseorder") {
         await this._checkPurchaseOrderCreditStatus();
@@ -1445,6 +1451,55 @@ export class CheckoutEngine extends EventTarget {
         isSigningIn: false,
         signInError: this.t("checkout.signInError", "Unable to sign in right now. Please try again."),
       });
+    }
+  }
+
+  /**
+   * Signing in can bring back the basket the member left. Shows the addresses in it, before a quote puts the country of
+   * this page in them. A delivery address that the shopper typed here is newer, so that one goes in the basket instead.
+   */
+  private async _showAddressesOfMember(): Promise<void> {
+    this._lastCapturedAddressHash = ""; // It was saved in the guest's basket
+    try {
+      if (this._state.requiresShipping && this._state.shippingAddress.addressOne.trim()) {
+        await this._enqueueBasketWrite(async () => {
+          const hash = this._buildAddressHash();
+          const res = await this._api.captureAddress(this._buildSaveAddressesPayload(null));
+          if (res.success) {
+            this._lastCapturedAddressHash = hash;
+          }
+        });
+        return;
+      }
+
+      const dto = await this._api.getState({ includePaymentOptions: false, includeUpsells: false });
+      // With pickup the delivery address is the one of the pickup location
+      const isDelivered = !dto.isDigitalOnly && dto.requiresShipping !== false && dto.fulfillmentMode !== "pickup";
+      const shippingAddress = isDelivered ? dto.shippingAddress : null;
+      const billingAddress = this._state.billingAddress.addressOne.trim() ? null : dto.billingAddress;
+      if (this._isDisposed || !(isDelivered ? shippingAddress : billingAddress)?.addressOne?.trim()) {
+        return;
+      }
+
+      this._clearAddressErrors("shipping");
+      this._clearAddressErrors("billing");
+      this._patch({
+        ...(shippingAddress
+          ? {
+              shippingAddress: mergeAddressDto(shippingAddress, this._defaultCountry),
+              billingSameAsShipping: dto.shippingSameAsBilling !== false,
+            }
+          : {}),
+        ...(billingAddress ? { billingAddress: mergeAddressDto(billingAddress, this._defaultCountry) } : {}),
+      });
+      if (shippingAddress) {
+        void this.loadRegions("shipping", this._state.shippingAddress.countryCode);
+      }
+      if (billingAddress) {
+        void this.loadRegions("billing", this._state.billingAddress.countryCode);
+      }
+    } catch {
+      // The shopper can still type the address, and Pay saves it
     }
   }
 
@@ -5232,6 +5287,7 @@ export class CheckoutEngine extends EventTarget {
     const previousTotal = this._state.basket.displayTotal;
     const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
     const previousRequiresShipping = this._state.requiresShipping;
+    const hadBillingBox = previousRequiresShipping && !this.isLocalPickup;
     const previousIsDigitalOnly = this._state.isDigitalOnly;
     const previousHasDigitalProducts = this._state.hasDigitalProducts;
 
@@ -5294,8 +5350,13 @@ export class CheckoutEngine extends EventTarget {
         selectedPickupWarehouseId:
           nextFulfillmentMode === "pickup" ? (dto.selectedPickupWarehouseId ?? null) : null,
         pickupLocations: nextPickupLocations,
+        // Without a delivery address there is no box to tick, so false says nothing about what the shopper wants
         billingSameAsShipping:
-          !requiresShipping || nextFulfillmentMode === "pickup" ? false : this._state.billingSameAsShipping,
+          !requiresShipping || nextFulfillmentMode === "pickup"
+            ? false
+            : hadBillingBox
+              ? this._state.billingSameAsShipping
+              : dto.shippingSameAsBilling !== false,
         email: nextMemberEmail || this._state.email || dto.email || "",
         isLoggedIn: nextIsLoggedIn,
         memberEmail: nextMemberEmail,
