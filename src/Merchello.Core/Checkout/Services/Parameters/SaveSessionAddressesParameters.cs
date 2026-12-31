@@ -55,4 +55,10 @@ public class SaveSessionAddressesParameters
     /// pickup warehouse shipping address and pickup selection while syncing customer contact fields.
     /// </summary>
     public bool PreservePickupShippingAddress { get; init; }
+
+    /// <summary>
+    /// The email address that the details came with. Empty when the addresses have it. Without a value the session keeps what
+    /// it knows.
+    /// </summary>
+    public string? DetailsEmail { get; init; }
 }

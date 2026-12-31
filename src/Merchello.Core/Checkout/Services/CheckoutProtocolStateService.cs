@@ -150,7 +150,7 @@ public class CheckoutProtocolStateService(
             LineItems = lineItems,
             BillingAddress = MapAddress(basket.BillingAddress),
             ShippingAddress = MapAddress(basket.ShippingAddress),
-            ShippingSameAsBilling = session.ShippingSameAsBilling,
+            ShippingSameAsBilling = BillingAddressBox.IsTicked(session, basket.BillingAddress, basket.ShippingAddress),
             Discounts = discounts,
             Fulfillment = await MapFulfillmentAsync(
                 basket,

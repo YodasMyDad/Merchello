@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
@@ -114,18 +115,7 @@ internal static class RecoveryLinkRestorer
         // Sync restored addresses to the checkout session so the checkout shows them immediately
         if (!opened.IsVisitorsBasket)
         {
-            var billing = basket.BillingAddress ?? new Address();
-            var shipping = basket.ShippingAddress ?? new Address();
-            await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
-            {
-                BasketId = basket.Id,
-                Billing = billing,
-                Shipping = shipping,
-                SameAsBilling = string.IsNullOrWhiteSpace(shipping.AddressOne) ||
-                                string.Equals(billing.AddressOne, shipping.AddressOne, StringComparison.OrdinalIgnoreCase),
-                PreserveExistingMarketingPreference = true,
-                HasExplicitMarketingPreference = false
-            }, ct);
+            await BillingAddressBox.OpenAsync(checkoutSessionService, basket, ct);
         }
 
         return new RestoredRecoveryBasket { Basket = basket, Warnings = warnings, HasSetAsideBasket = opened.HasSetAsideBasket };

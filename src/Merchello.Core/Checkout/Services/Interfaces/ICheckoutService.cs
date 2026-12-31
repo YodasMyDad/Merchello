@@ -262,6 +262,16 @@ public interface ICheckoutService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Somebody else can have used this browser as a guest. Takes what they typed out of the basket and the checkout session
+    /// when a customer signs in, and ends their reminder emails. The items stay. Details that came with the customer's own
+    /// email address stay too.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    /// <returns>Whether something was taken out.</returns>
+    Task<bool> RemoveDetailsOfSomeoneElseAsync(RemoveDetailsOfSomeoneElseParameters parameters, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
     /// Gets a basket by its ID directly from the database.
     /// Used by protocol adapters (UCP, etc.) to load baskets for external agent sessions.
     /// </summary>

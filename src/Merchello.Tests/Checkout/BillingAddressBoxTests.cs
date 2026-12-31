@@ -62,6 +62,36 @@ public class BillingAddressBoxTests
         basket.BillingAddress.CountyState.ShouldNotBeSameAs(basket.ShippingAddress.CountyState);
     }
 
+    [Fact]
+    public void BuyerWithoutAnEmail_GetsTheOneOfTheDeliveryAddress()
+    {
+        var basket = new Basket { BillingAddress = new Address { CountryCode = "GB" }, ShippingAddress = CreateAddress() };
+        basket.ShippingAddress.Email = "ann@example.com";
+
+        BillingAddressBox.UseDeliveryAddress(basket);
+
+        basket.BillingAddress.Email.ShouldBe("ann@example.com");
+    }
+
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("only a country", false)]
+    [InlineData("only a name", true)]
+    [InlineData("the same", true)]
+    public void AnEstimate_IsNoAddress(string kind, bool expected) =>
+        BillingAddressBox.HasAddress(CreateBilling(kind)).ShouldBe(expected);
+
+    [Fact]
+    public void AnEmail_DoesNotMakeAnotherAddress()
+    {
+        var billing = CreateAddress();
+        billing.Email = "ann@example.com";
+        var delivery = CreateAddress();
+        delivery.Email = "bob@example.com";
+
+        BillingAddressBox.IsAnotherAddress(billing, delivery).ShouldBeFalse();
+    }
+
     private static Address? CreateBilling(string kind)
     {
         var address = CreateAddress();

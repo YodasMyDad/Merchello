@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { afterAll, vi } from "vitest";
 
 // Mock the store-settings module for tests that import formatting.ts
 vi.mock("@api/store-settings.js", () => ({
@@ -52,3 +52,17 @@ global.fetch = vi.fn();
 const waitFor = vi.waitFor.bind(vi);
 vi.waitFor = (callback, options) =>
   waitFor(callback, typeof options === "number" ? options : { timeout: 20_000, ...options });
+
+// A timer that a dialog leaves behind would run after the page of the test is gone, and then "document is not defined" fails
+// the whole run. The one that sets the focus in Umbraco's dialogs goes on for as long as the dialog cannot have the focus.
+const startTimer = globalThis.setTimeout;
+const timers = new Set<ReturnType<typeof setTimeout>>();
+globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+  const timer = startTimer(() => {
+    timers.delete(timer);
+    callback(...args);
+  }, delay);
+  timers.add(timer);
+  return timer;
+}) as typeof setTimeout;
+afterAll(() => timers.forEach((timer) => clearTimeout(timer)));
