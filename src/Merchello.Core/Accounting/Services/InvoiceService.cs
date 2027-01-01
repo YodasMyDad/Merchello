@@ -376,6 +376,7 @@ public class InvoiceService(
     {
         var result = new CrudResult<Invoice>();
         var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
+        var showsStockLevels = (runtimeSettings?.Merchello ?? _settings).ShowStockLevels;
         var invoiceNumberPrefix = runtimeSettings?.Merchello.InvoiceNumberPrefix ?? _settings.InvoiceNumberPrefix;
         var invoiceNumberTemplate = runtimeSettings?.Merchello.InvoiceNumberTemplate ?? _settings.InvoiceNumberTemplate;
 
@@ -787,7 +788,7 @@ public class InvoiceService(
                 if (!stockValidation.IsValid)
                 {
                     var errorMessages = stockValidation.UnavailableItems
-                        .Select(i => $"{i.ProductName}: requested {i.Requested}, available {i.Available}");
+                        .Select(i => $"{i.ProductName}: requested {i.Requested}{(showsStockLevels ? $", available {i.Available}" : string.Empty)}");
                     result.AddErrorMessage("Stock unavailable: " + string.Join("; ", errorMessages));
                     return result;
                 }
@@ -1042,8 +1043,8 @@ public class InvoiceService(
             if (reservationResult.ResultObject?.Reserved != true)
             {
                 await ReleaseReservedStockCompensatingAsync(reservedStockItems, "checkout stock reservation rollback");
-                var errorMessage = reservationResult.Messages.FirstOrDefault()?.Message ?? "Unknown error";
-                result.AddErrorMessage($"Failed to reserve stock for order: Item '{req.Name}' - {errorMessage}");
+                result.AddErrorMessage(
+                    $"Failed to reserve stock for order: Item '{req.Name}' - {DescribeReservationFailure(reservationResult, showsStockLevels)}");
                 return result;
             }
 
@@ -5688,6 +5689,15 @@ public class InvoiceService(
             }
         }
     }
+
+    /// <summary>
+    /// Why stock could not be reserved, as a shopper may read it. A store that does not show its stock levels does not say
+    /// how many there are.
+    /// </summary>
+    internal static string DescribeReservationFailure(CrudResult<StockReservationResult> reservation, bool showsStockLevels) =>
+        reservation.ResultObject?.IsStockShort == true && !showsStockLevels
+            ? "There is not enough left in stock."
+            : reservation.Messages.FirstOrDefault()?.Message ?? "Unknown error";
 
     private async Task ReleaseReservedStockCompensatingAsync(
         IReadOnlyCollection<(Guid ProductId, Guid WarehouseId, int Quantity)> reservedItems,

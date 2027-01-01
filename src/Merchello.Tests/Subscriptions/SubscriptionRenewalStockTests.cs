@@ -124,6 +124,8 @@ public class SubscriptionRenewalStockTests : IClassFixture<ServiceTestFixture>
         var mug = await catalog.CreateProductAsync("Mug");
         var plate = await catalog.CreateProductAsync("Plate");
         var box = await _fixture.DbContext.Products.AsNoTracking().SingleAsync(p => p.Id == subscription.ProductId);
+        // The first box is sent before it becomes a bundle
+        await _fixture.DbContext.Orders.ExecuteUpdateAsync(set => set.SetProperty(order => order.Status, OrderStatus.Completed));
         await catalog.SaveBundleAsync(box, (mug, 3));
         var warehouseId = await _fixture.DbContext.ProductWarehouses.Select(row => row.WarehouseId).SingleAsync();
         await using (var db = _fixture.CreateDbContext())

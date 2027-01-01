@@ -482,6 +482,7 @@ public class StorefrontContextService(
                 isBackorder,
                 isPreOrder,
                 expectedReleaseUtc,
+                showStockLevels,
                 culture,
                 localizedStrings);
 
@@ -585,6 +586,7 @@ public class StorefrontContextService(
             isBackorder,
             isPreOrder,
             expectedReleaseUtc,
+            showStockLevels,
             culture,
             localizedStrings);
 
@@ -926,6 +928,7 @@ public class StorefrontContextService(
         bool isBackorder,
         bool isPreOrder,
         DateTime? expectedReleaseUtc,
+        bool showStockLevels,
         CultureInfo culture,
         IReadOnlyDictionary<string, string> strings)
     {
@@ -959,7 +962,9 @@ public class StorefrontContextService(
 
         if (availableStock < requestedQuantity)
         {
-            return FormatLocalized(strings, culture, "widget.onlyAvailable", "Only {0} available", availableStock);
+            return showStockLevels
+                ? FormatLocalized(strings, culture, "widget.onlyAvailable", "Only {0} available", availableStock)
+                : FormatLocalized(strings, culture, "widget.notEnoughStock", "Not enough in stock");
         }
 
         return FormatLocalized(strings, culture, "widget.inStock", "In Stock");
@@ -1424,6 +1429,7 @@ public class StorefrontContextService(
 
         var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
         var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
+        var (showStockLevels, _) = await GetStockLevelSettingsAsync(ct);
         var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
         string? resolvedCountryName = null;
 
@@ -1528,6 +1534,7 @@ public class StorefrontContextService(
                 isBackorder,
                 isPreOrder,
                 expectedReleaseUtc,
+                showStockLevels,
                 culture,
                 localizedStrings);
 

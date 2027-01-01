@@ -508,6 +508,12 @@ public class GiftCardRefundClawbackHandler(
         List<string> notes = [];
         foreach (var card in await GetOpenCardsAsync(payment.InvoiceId, cancellationToken))
         {
+            // Another open dispute of the same payment suspended it, and staff have read about that.
+            if (!isRepeat && card.Status == GiftCardStatus.Suspended && GiftCardDisputeSuspension.Read(card).Contains(payment.Id))
+            {
+                continue;
+            }
+
             // Another dispute that suspended the card gets this one next to it.
             if (card.Status != GiftCardStatus.Suspended || GiftCardDisputeSuspension.IsSuspendedByDispute(card))
             {

@@ -72,7 +72,8 @@ public class CustomerPrivacyService(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IEnumerable<IExternalCustomerDataStore>? externalDataStores = null) : ICustomerPrivacyService
+    IEnumerable<IExternalCustomerDataStore>? externalDataStores = null,
+    IImportedReviewPhotoService? importedReviewPhotoService = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -1459,6 +1460,7 @@ public class CustomerPrivacyService(
         List<Guid> deliveryIdsForAttachmentCleanup = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> reviewPhotoTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<Guid> importedReviewPhotosToDelete = [];
         List<Guid> draftIdsToReleaseInventoryHolds = [];
         DataSyncCustomerDataEraser? dataSyncEraser = null;
         CustomerErasureResultDto? erasureResult = null;
@@ -1478,6 +1480,7 @@ public class CustomerPrivacyService(
             deliveryIdsForAttachmentCleanup.Clear();
             customUploadTokensToDelete.Clear();
             reviewPhotoTokensToDelete.Clear();
+            importedReviewPhotosToDelete.Clear();
             draftIdsToReleaseInventoryHolds.Clear();
 
             using var scope = efCoreScopeProvider.CreateScope();
@@ -2651,6 +2654,11 @@ public class CustomerPrivacyService(
                         {
                             reviewPhotoTokensToDelete.Add(photo.StorageToken.Trim());
                         }
+
+                        if (photo.MediaKey is { } mediaKey && mediaKey != Guid.Empty)
+                        {
+                            importedReviewPhotosToDelete.Add(mediaKey);
+                        }
                     }
 
                     review.PhotosJson = null;
@@ -2842,6 +2850,24 @@ public class CustomerPrivacyService(
                         photoToken,
                         "Delete uploaded product review photo associated with the erased customer.");
                 }
+            }
+        }
+
+        // 3e. The photos of a review import are in the media library, with the name of the customer in their alt text
+        if (importedReviewPhotosToDelete.Count > 0)
+        {
+            var remaining = importedReviewPhotoService == null
+                ? importedReviewPhotosToDelete
+                : await importedReviewPhotoService.DeleteAsync(importedReviewPhotosToDelete, CancellationToken.None);
+            foreach (var mediaKey in remaining)
+            {
+                AddExternalRef(
+                    externalChecklist,
+                    seenExternalRefs,
+                    "Review Photo",
+                    "MediaLibrary",
+                    mediaKey.ToString(),
+                    "Delete this review photo of the erased customer from the media library.");
             }
         }
 
@@ -3065,7 +3091,7 @@ public class CustomerPrivacyService(
     {
         try
         {
-            return JsonSerializer.Deserialize<List<ReviewPhotoDescriptor>>(photosJson) ?? [];
+            return JsonSerializer.Deserialize<List<ReviewPhotoDescriptor>>(photosJson, JsonSerializerOptions.Web) ?? [];
         }
         catch (JsonException)
         {

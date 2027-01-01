@@ -921,6 +921,7 @@
   "widget.inStock": "У наявності",
   "widget.notAvailableInCountry": "Недоступно в {0}",
   "widget.onlyAvailable": "Доступно лише {0}",
+  "widget.notEnoughStock": "Недостатньо в наявності",
   "widget.preOrderCta": "Передзамовити",
   "checkout.accountRequiredStorePolicy": "Для оформлення замовлення потрібен обліковий запис.",
   "checkout.accountRequiredStorePolicySuffix": "щоб відстежувати замовлення та завершити оформлення.",

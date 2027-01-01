@@ -65,6 +65,34 @@ public partial class PaymentService
     }
 
     /// <summary>
+    /// Whether the payment has an open dispute next to the one of the webhook. A dispute that an earlier version opened has
+    /// no entry, and is taken for the one of the webhook.
+    /// </summary>
+    private static bool IsAnotherDisputeOpen(
+        Payment payment,
+        Invoice? invoice,
+        string? disputeId,
+        RecordPaymentDisputeParameters parameters) =>
+        !IsUnnamedDispute(payment, disputeId, parameters) &&
+        IsAnotherDisputeOpen(payment, invoice, disputeId!, parameters.OriginalTransactionId);
+
+    private static bool IsAnotherDisputeOpen(Payment payment, Invoice? invoice, string disputeId, string? paymentReference = null) =>
+        invoice != null &&
+        DisputeHistory.FindOpenDisputeIds(invoice.ExtendedData, payment.Id).Any(id =>
+            !string.Equals(id, disputeId, StringComparison.OrdinalIgnoreCase) && !IsPaymentReference(id, payment, paymentReference));
+
+    /// <summary>Whether nobody can tell which dispute of the payment it is.</summary>
+    private static bool IsUnnamedDispute(Payment payment, string? disputeId, RecordPaymentDisputeParameters parameters) =>
+        parameters.IsUnnamedDispute ||
+        disputeId == null ||
+        IsPaymentReference(disputeId, payment, parameters.OriginalTransactionId);
+
+    /// <summary>Some gateways give the reference of the payment when they have none for the dispute.</summary>
+    private static bool IsPaymentReference(string disputeId, Payment payment, string? paymentReference) =>
+        string.Equals(disputeId, payment.TransactionId, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(disputeId, paymentReference?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Takes a chargeback back, because the dispute was won after all. The row stays, but as one that did not go through, so
     /// nothing counts it.
     /// </summary>
@@ -148,6 +176,7 @@ public partial class PaymentService
         string? resolvedDisputeId = null;
         string? previousStatus = null;
         decimal? resolvedAmount = null;
+        var isAnotherOpen = false;
 
         await InvoicePaymentLocks.ExecuteLockedAsync(lockInvoiceId.Value, () => SaveWithRetryAsync(result, async () =>
         {
@@ -223,8 +252,13 @@ public partial class PaymentService
                     ? DisputeHistory.Read(owningInvoice.ExtendedData, payment.Id, disputeId)
                     : null;
 
-                payment.IsDisputed = false;
-                payment.DisputeStatus = normalizedOutcome;
+                isAnotherOpen = payment.IsDisputed && IsAnotherDisputeOpen(payment, owningInvoice, disputeId);
+                if (!isAnotherOpen)
+                {
+                    payment.IsDisputed = false;
+                    payment.DisputeStatus = normalizedOutcome;
+                }
+
                 payment.DateDisputedUtc ??= nowUtc;
 
                 Payment? pendingChargebackPayment = null;
@@ -322,7 +356,7 @@ public partial class PaymentService
 
                 history?.AddOutcome(normalizedOutcome, nowUtc);
 
-                if (trimmedReason != null)
+                if (trimmedReason != null && !isAnotherOpen)
                 {
                     payment.DisputeReason = trimmedReason.Length > 500 ? trimmedReason[..500] : trimmedReason;
                 }
@@ -334,12 +368,13 @@ public partial class PaymentService
                         ? $" ({_currencyService.FormatAmount(resolvedAmount.Value, owningInvoice.CurrencyCode)})"
                         : string.Empty;
                     var reasonNote = trimmedReason != null ? $" Reason: {trimmedReason}" : string.Empty;
+                    var openNote = isAnotherOpen ? " Another dispute of this payment is still open." : string.Empty;
                     owningInvoice.Notes.Add(new InvoiceNote
                     {
                         DateCreated = nowUtc,
                         Author = staffAuthor,
                         VisibleToCustomer = false,
-                        Description = $"Dispute {disputeId} on payment {payment.Id:N} manually marked as {outcomeLabel}{amountNote} by {staffAuthor}.{reasonNote}"
+                        Description = $"Dispute {disputeId} on payment {payment.Id:N} manually marked as {outcomeLabel}{amountNote} by {staffAuthor}.{openNote}{reasonNote}"
                     });
                     owningInvoice.DateUpdated = nowUtc;
                 }
@@ -386,7 +421,7 @@ public partial class PaymentService
                     new PaymentDisputeResolvedNotification(
                         updatedPayment,
                         resolvedDisputeId,
-                        updatedPayment.DisputeStatus,
+                        normalizedOutcome,
                         resolvedAmount)
                     {
                         ReversedChargeback = reversedChargeback,

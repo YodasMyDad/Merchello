@@ -14,6 +14,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Returns.Services.Interfaces;
@@ -360,6 +361,56 @@ public class BundleChangedOnOpenOrderTests : IClassFixture<ServiceTestFixture>
         }
 
         (await shop.GetStockAsync()).ShouldBe(NothingOrdered);
+    }
+
+    /// <summary>
+    /// The set is packed already. It cannot become a bundle of separate parts while an order still has the stock of the set
+    /// itself.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PackedSetOnAnOpenOrder_CannotBecomeSeparateParts(bool trackStock)
+    {
+        var shop = await new BundleShop(_fixture).OpenWithPackedSetAsync(trackStock);
+        var order = await shop.OrderAsync(units: 2);
+        var ordered = $"MUG 10/0, PLATE 10/1, BOWL 10/3, SET 10/{(trackStock ? 2 : 0)}";
+        (await shop.GetStockAsync()).ShouldBe(ordered);
+
+        (await shop.SendAsPartsAsync()).ShouldNotBeNull().ShouldContain("because it is on 1 open order.");
+
+        await Invoices.CancelOrderAsync(order.Id, "test");
+        (await shop.GetStockAsync()).ShouldBe("MUG 10/0, PLATE 10/1, BOWL 10/3, SET 10/0");
+        (await shop.SendAsPartsAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task PackedSetHeldForADraftOrder_CannotBecomeSeparateParts()
+    {
+        var shop = await new BundleShop(_fixture).OpenWithPackedSetAsync(trackStock: true);
+        await _fixture.DbContext.ProductWarehouses
+            .Where(row => row.ProductId == shop.Set.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReservedStock, 1));
+
+        (await shop.SendAsPartsAsync()).ShouldNotBeNull().ShouldContain("because some of it is reserved");
+    }
+
+    [Fact]
+    public async Task ModeThatDoesNotExist_IsNotSaved()
+    {
+        var shop = await new BundleShop(_fixture).OpenAsync();
+
+        (await shop.SetModeAsync((BundleFulfilmentMode)20)).ShouldBe("Unsupported bundle fulfilment mode.");
+    }
+
+    /// <summary>Staff call the set packed by mistake. The open order knows its parts, so they can put it right.</summary>
+    [Fact]
+    public async Task SetThatWasSoldAsParts_CanBecomeThatAgain()
+    {
+        var (shop, _) = await OrderAndChangeAsync("packed set");
+
+        (await shop.SendAsPartsAsync()).ShouldBeNull();
+        (await shop.GetStockAsync()).ShouldBe(Ordered);
     }
 
     private Task<Guid> GetProductIdAsync(string sku) =>

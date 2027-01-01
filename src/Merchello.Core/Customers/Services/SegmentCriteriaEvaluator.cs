@@ -370,7 +370,7 @@ public class SegmentCriteriaEvaluator(
     private async Task<CustomerMetrics?> GetCustomerMetricsAsync(Guid customerId, CancellationToken ct)
     {
         Customer? customer;
-        List<(Guid InvoiceId, decimal NetAmount, DateTime DateCreated, string SpendCurrency, string CurrencyCode, string? Channel, string? Country, string? CountryCode, string? ShippingCountry, string? ShippingCountryCode)> invoiceStats;
+        List<(Guid InvoiceId, decimal NetAmount, DateTime DateCreated, string SpendCurrency, string CurrencyCode, string? Channel, string? Country, string? CountryCode, string? ShippingCountry, string? ShippingCountryCode, bool IsOrderWithSpend)> invoiceStats;
         (string? Country, string? CountryCode) savedAddressLocation;
         bool hasActiveSubscription;
         bool hasAbandonedCheckout;
@@ -393,7 +393,7 @@ public class SegmentCriteriaEvaluator(
                 {
                     return (
                         (Customer?)null,
-                        new List<(Guid, decimal, DateTime, string, string, string?, string?, string?, string?, string?)>(),
+                        new List<(Guid, decimal, DateTime, string, string, string?, string?, string?, string?, string?, bool)>(),
                         ((string?)null, (string?)null),
                         false,
                         false,
@@ -450,7 +450,8 @@ public class SegmentCriteriaEvaluator(
                             (string?)r.Country,
                             (string?)r.CountryCode,
                             (string?)r.ShippingCountry,
-                            (string?)r.ShippingCountryCode);
+                            (string?)r.ShippingCountryCode,
+                            CustomerSpendMathHelper.IsOrderWithSpend(refunds));
                     })
                     .ToList();
 
@@ -565,7 +566,7 @@ public class SegmentCriteriaEvaluator(
 
         var orderCount = invoiceStats.Count;
         decimal totalSpend = 0m;
-        var convertibleOrderCount = orderCount;
+        var convertibleOrderCount = invoiceStats.Count(x => x.IsOrderWithSpend);
 
         if (invoiceStats.Count > 0)
         {
@@ -586,7 +587,7 @@ public class SegmentCriteriaEvaluator(
             {
                 var rates = await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency!, ct);
                 convertibleOrderCount = 0;
-                foreach (var x in invoiceStats)
+                foreach (var x in invoiceStats.Where(x => x.IsOrderWithSpend))
                 {
                     if (TryConvertAmount(x.NetAmount, x.SpendCurrency, targetCurrency!, rates, out var converted))
                     {
@@ -2890,6 +2891,11 @@ public class SegmentCriteriaEvaluator(
                             x.StoreCurrencyCode,
                             x.CurrencyCode,
                             refunds);
+
+                        if (!CustomerSpendMathHelper.IsOrderWithSpend(refunds))
+                        {
+                            continue;
+                        }
 
                         if (!needsConversion || string.IsNullOrEmpty(targetCurrency))
                         {

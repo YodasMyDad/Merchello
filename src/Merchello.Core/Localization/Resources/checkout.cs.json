@@ -921,6 +921,7 @@
   "widget.inStock": "Skladem",
   "widget.notAvailableInCountry": "Nedostupné v {0}",
   "widget.onlyAvailable": "K dispozici pouze {0}",
+  "widget.notEnoughStock": "Není dostatek skladem",
   "widget.preOrderCta": "Předobjednat",
   "checkout.accountRequiredStorePolicy": "K dokončení nákupu je vyžadován účet.",
   "checkout.accountRequiredStorePolicySuffix": "pro sledování vašich objednávek a dokončení platby.",

@@ -24,6 +24,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { getCurrentUserPermissions } from "@permissions/services/permissions.store.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { CancelRefusedError } from "@subscriptions/types/cancel-refused-error.js";
 import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 import {
   normalizeBillingInterval,
@@ -652,6 +653,30 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     }
   }
 
+  /** Only staff know whether the subscription was stopped at a provider that does not answer or is not installed. */
+  private async _confirmStoppedAtProvider(refusal: string): Promise<boolean> {
+    const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloSubscriptions_cancelRefusedHeadline", "The payment provider did not cancel it"),
+        content: localizeTerm(
+          this,
+          "merchelloSubscriptions_cancelRefusedConfirm",
+          "%0% If you have stopped this subscription at the payment provider yourself, you can cancel it in the shop now. If you have not, the provider goes on charging the customer.",
+          refusal,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloSubscriptions_cancelInShop", "I stopped it there: cancel in the shop"),
+        color: "danger",
+      },
+    });
+    if (!modal) return false;
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async _handleCancel(sub: SubscriptionListItemDto, atPeriodEnd: boolean, reason?: string): Promise<void> {
     if (this._busyId !== null || !this._canWrite) return;
     if (!this.#modalManager) {
@@ -704,7 +729,13 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     this._busyId = sub.id;
     try {
       const trimmedReason = reason?.trim() || null;
-      const res = await MerchelloApi.cancelSubscription(sub.id, { cancelAtPeriodEnd: atPeriodEnd, reason: trimmedReason });
+      let isAtPeriodEnd = atPeriodEnd;
+      let res = await MerchelloApi.cancelSubscription(sub.id, { cancelAtPeriodEnd: atPeriodEnd, reason: trimmedReason });
+      if (res.error instanceof CancelRefusedError) {
+        if (!(await this._confirmStoppedAtProvider(res.error.message))) return;
+        isAtPeriodEnd = false;
+        res = await MerchelloApi.cancelStoppedSubscription(sub.id, trimmedReason);
+      }
       if (res.error) {
         this.#notificationContext?.peek("danger", {
           data: {
@@ -716,10 +747,10 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       }
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: atPeriodEnd
+          headline: isAtPeriodEnd
             ? localizeTerm(this, "merchelloSubscriptions_scheduledCancellationHeadline", "Scheduled cancellation at period end")
             : localizeTerm(this, "merchelloSubscriptions_cancelledHeadline", "Subscription cancelled"),
-          message: atPeriodEnd
+          message: isAtPeriodEnd
             ? localizeTerm(
                 this,
                 "merchelloSubscriptions_scheduledCancellationMessage",

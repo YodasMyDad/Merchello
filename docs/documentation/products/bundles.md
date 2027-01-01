@@ -43,7 +43,7 @@ An order remembers what was in an **Explode Components** bundle when it was plac
 
 - If staff raise the quantity of a bundle on an order, the extra units have the same parts as the rest of the order. To send the new parts instead, remove the line and add the bundle again.
 - Orders placed before version 2.17.0, 3.17.0 or 4.17.0 have no such record. They follow the bundle as it is now until they are sent to a fulfilment provider, so finish or check them before you change a bundle.
-- Do not switch a product between its own stock (**Pre-Packed**, or no bundle) and **Explode Components** while it is on open orders. Those orders reserved the stock of the product itself, which is no longer used after the change.
+- A product with its own stock (**Pre-Packed**, or no bundle) cannot become an **Explode Components** bundle while it is on open orders or reserved for a draft order. Those reserved the stock of the product itself, which such a bundle does not use. Finish or cancel them first, or make a new product for the bundle. The other way round is possible: open orders remember their parts.
 
 ### Digital Parts
 

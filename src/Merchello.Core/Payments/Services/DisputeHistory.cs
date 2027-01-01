@@ -18,17 +18,27 @@ internal sealed class DisputeHistory
     /// </summary>
     public const string Key = "Merchello:ProcessedDisputeEvents";
 
+    /// <summary>
+    /// The outcome of a dispute that the payment no longer had open, although no webhook said how it ended. Whatever the
+    /// gateway still says about it is new.
+    /// </summary>
+    private const string UnknownEnd = "superseded";
+
+    private const string OpenedSuffix = ":opened";
+
     private const int MaxEntries = 25;
 
     private readonly Dictionary<string, object> _extendedData;
     private readonly List<string> _entries;
+    private readonly string _paymentPrefix;
     private readonly string _prefix;
 
-    private DisputeHistory(Dictionary<string, object> extendedData, List<string> entries, string prefix)
+    private DisputeHistory(Dictionary<string, object> extendedData, List<string> entries, string paymentPrefix, string disputeId)
     {
         _extendedData = extendedData;
         _entries = entries;
-        _prefix = prefix;
+        _paymentPrefix = paymentPrefix;
+        _prefix = $"{paymentPrefix}{disputeId}:";
     }
 
     /// <summary>Whether webhooks about any dispute of the invoice were recorded.</summary>
@@ -43,7 +53,7 @@ internal sealed class DisputeHistory
         _entries.Where(e => e.StartsWith($"{_prefix}resolved:", StringComparison.OrdinalIgnoreCase)).Select(ReadOutcome);
 
     public static DisputeHistory Read(Dictionary<string, object> extendedData, Guid paymentId, string disputeId) =>
-        new(extendedData, ReadEntries(extendedData), $"{paymentId:N}:{disputeId}:");
+        new(extendedData, ReadEntries(extendedData), $"{paymentId:N}:", disputeId);
 
     /// <summary>
     /// Returns the most recent provider dispute ID recorded for <paramref name="paymentId"/>, or <c>null</c> when none is stored.
@@ -56,7 +66,13 @@ internal sealed class DisputeHistory
     /// or <c>null</c> when none is stored.
     /// </summary>
     public static string? FindOpenDisputeId(Dictionary<string, object> extendedData, Guid paymentId) =>
-        ReadDisputeIds(extendedData, paymentId).LastOrDefault(id => !Read(extendedData, paymentId, id).WasResolved);
+        FindOpenDisputeIds(extendedData, paymentId).LastOrDefault();
+
+    /// <summary>
+    /// Returns every dispute of <paramref name="paymentId"/> that was opened and has no outcome yet, the most recent one last.
+    /// </summary>
+    public static IReadOnlyList<string> FindOpenDisputeIds(Dictionary<string, object> extendedData, Guid paymentId) =>
+        [.. ReadDisputeIds(extendedData, paymentId).Distinct(StringComparer.OrdinalIgnoreCase).Where(id => !Read(extendedData, paymentId, id).WasResolved)];
 
     /// <summary>
     /// Whether a webhook with this outcome says nothing new: it is a repeat, or older than what is known.
@@ -78,9 +94,34 @@ internal sealed class DisputeHistory
     }
 
     /// <summary>Whether this is the last known outcome.</summary>
-    public bool IsLast(string outcome) => Outcomes.LastOrDefault() is { Outcome: { } last } && IsSame(last, outcome);
+    public bool IsLast(string outcome) => LastOutcome is { } last && IsSame(last, outcome);
+
+    /// <summary>How the dispute ended as far as the gateway or staff said, or <c>null</c>.</summary>
+    public string? LastOutcome => Outcomes.LastOrDefault() is { Outcome: { } last } && !IsSame(last, UnknownEnd) ? last : null;
 
     public void AddOpened() => Add($"{_prefix}opened");
+
+    /// <summary>
+    /// Opens the dispute of a payment that has none open. Disputes that ended without a webhook that named them must not
+    /// count next to it.
+    /// </summary>
+    public void AddFirstOpened()
+    {
+        foreach (var opened in _entries.Where(IsOpenedEntry).ToList())
+        {
+            var dispute = opened[..^OpenedSuffix.Length];
+            if (!_entries.Any(e => e.StartsWith($"{dispute}:resolved", StringComparison.OrdinalIgnoreCase)))
+            {
+                Add($"{dispute}:resolved:{UnknownEnd}");
+            }
+        }
+
+        AddOpened();
+    }
+
+    private bool IsOpenedEntry(string entry) =>
+        entry.StartsWith(_paymentPrefix, StringComparison.OrdinalIgnoreCase) &&
+        entry.EndsWith(OpenedSuffix, StringComparison.OrdinalIgnoreCase);
 
     public void AddOutcome(string outcome, DateTime? atUtc)
     {
@@ -150,7 +191,7 @@ internal sealed class DisputeHistory
             var end = rest.IndexOf(":resolved:", StringComparison.OrdinalIgnoreCase);
             if (end < 0)
             {
-                end = rest.LastIndexOf(":opened", StringComparison.OrdinalIgnoreCase);
+                end = rest.LastIndexOf(OpenedSuffix, StringComparison.OrdinalIgnoreCase);
             }
 
             if (end > 0)

@@ -5,6 +5,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Seeding;
 using Merchello.Core.Email;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -34,12 +35,16 @@ using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
+using Merchello.Controllers;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -656,6 +661,76 @@ public class StoreSetupServiceTests
         installResult.ResultObject.StorefrontUrl.ShouldBe("/");
     }
 
+    /// <summary>
+    /// The browser is closed, or a proxy gives up, while the installation runs. It cannot go on later from where it
+    /// stopped, so it finishes.
+    /// </summary>
+    [Theory]
+    [InlineData("sample data in setup")]
+    [InlineData("sample data on its own")]
+    [InlineData("starter kit in setup")]
+    [InlineData("starter kit on its own")]
+    public async Task Installation_GoesOn_WhenTheBrowserIsClosed(string installation)
+    {
+        using var browser = new CancellationTokenSource();
+        _seedStateMock.Setup(x => x.TryBeginInstallation()).Callback(browser.Cancel).Returns(true);
+        var starterKit = new Mock<IStarterSiteSetupContributor>();
+        starterKit
+            .Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StarterKitSetupStatusDto { CanInstallAutomatically = true });
+        starterKit
+            .Setup(x => x.InstallAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(new InstallStarterKitResultDto { Success = true });
+            });
+        var settings = Options.Create(new MerchelloSettings { InstallSeedData = true });
+        var service = CreateSetupServiceWithContributor(starterKit.Object, settings);
+
+        switch (installation)
+        {
+            case "sample data in setup":
+                var withSampleData = await service.CompleteSetupAsync(SetupRequest(installSampleData: true), browser.Token);
+                withSampleData.ResultObject.ShouldNotBeNull().SampleDataWarning.ShouldBeNull();
+                withSampleData.ResultObject.SampleDataInstalled.ShouldBeTrue();
+                break;
+            case "sample data on its own":
+                var controller = new SeedDataApiController(
+                    settings, _productService, CreateSeeder(), _seedStateMock.Object, NullLogger<SeedDataApiController>.Instance, _storeSettingsService);
+                (await controller.Install(browser.Token)).ShouldBeOfType<OkObjectResult>();
+                break;
+            case "starter kit in setup":
+                var withStarterKit = await service.CompleteSetupAsync(SetupRequest(installStarterKit: true), browser.Token);
+                withStarterKit.ResultObject.ShouldNotBeNull().StarterKitInstalled.ShouldBeTrue();
+                break;
+            default:
+                (await service.InstallStarterKitAsync(browser.Token)).Success.ShouldBeTrue();
+                break;
+        }
+
+        browser.IsCancellationRequested.ShouldBeTrue();
+        (await _productService.AnyProductsExistAsync()).ShouldBe(installation.StartsWith("sample data", StringComparison.Ordinal));
+        _seedStateMock.Verify(x => x.EndInstallation(), Times.Once);
+    }
+
+    [Fact]
+    public async Task SetupIsSentAgain_WhileSampleDataIsInstalled_DoesNotSayThatItIsReady()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        builder.CreateProduct("First sample product", builder.CreateProductRoot("First sample product", builder.CreateTaxGroup()), price: 10m);
+        await builder.SaveChangesAsync();
+        _seedStateMock.Setup(x => x.IsInstalling).Returns(true);
+        _seedStateMock.Setup(x => x.TryBeginInstallation()).Returns(false);
+        var service = CreateSetupServiceWithContributor(
+            Mock.Of<IStarterSiteSetupContributor>(), Options.Create(new MerchelloSettings { InstallSeedData = true }));
+
+        var result = await service.CompleteSetupAsync(SetupRequest(installSampleData: true));
+
+        result.ResultObject.ShouldNotBeNull().SampleDataInstalled.ShouldBeFalse();
+        result.ResultObject.SampleDataWarning.ShouldBe("Sample data installation is already running in the background.");
+    }
+
     [Theory]
     [InlineData("tax provider")]
     [InlineData("tax group")]
@@ -762,7 +837,31 @@ public class StoreSetupServiceTests
         return result;
     }
 
-    private StoreSetupService CreateSetupServiceWithContributor(IStarterSiteSetupContributor contributor)
+    private static CompleteStoreSetupDto SetupRequest(bool installSampleData = false, bool installStarterKit = false) => new()
+    {
+        StoreMode = "simple",
+        StoreName = "Patient Shop",
+        StoreCurrencyCode = "GBP",
+        DefaultShippingCountry = "GB",
+        ShippingRegionMode = "domestic",
+        InstallSampleData = installSampleData,
+        InstallStarterKit = installStarterKit
+    };
+
+    private DbSeeder CreateSeeder() => ActivatorUtilities.CreateInstance<DbSeeder>(
+        _fixture.GetService<IServiceProvider>(),
+        _productService,
+        new ProductFilterService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            new ProductFilterGroupFactory(),
+            new ProductFilterFactory(),
+            NullLogger<ProductFilterService>.Instance),
+        _supplierService,
+        _productTypeService);
+
+    private StoreSetupService CreateSetupServiceWithContributor(
+        IStarterSiteSetupContributor contributor,
+        IOptions<MerchelloSettings>? settings = null)
     {
         return new StoreSetupService(
             _storeSettingsService,
@@ -774,9 +873,9 @@ public class StoreSetupServiceTests
             _supplierService,
             _paymentProviderManagerMock.Object,
             _localityCatalogMock.Object,
-            null!,
+            CreateSeeder(),
             _seedStateMock.Object,
-            Options.Create(new MerchelloSettings { InstallSeedData = false }),
+            settings ?? Options.Create(new MerchelloSettings { InstallSeedData = false }),
             new Mock<ILogger<StoreSetupService>>().Object,
             contributor);
     }

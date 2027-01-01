@@ -113,6 +113,29 @@ internal sealed class PaymentLinkTestDriver
         });
     }
 
+    /// <summary>The order was placed with a purchase order number, so nothing is paid yet.</summary>
+    internal async Task PlacePurchaseOrderAsync(Invoice invoice)
+    {
+        const string manual = Constants.PaymentProviders.Aliases.Manual;
+        var provider = new Mock<IPaymentProvider>();
+        provider.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata { Alias = manual, DisplayName = "Manual Payment" });
+        provider
+            .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentResult { Success = true, Status = PaymentResultStatus.Pending, TransactionId = "po_1", Amount = invoice.Total, SkipPaymentRecording = true });
+        _fixture.PaymentProviderManagerMock
+            .Setup(m => m.GetProviderAsync(manual, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(provider.Object, new PaymentProviderSetting { ProviderAlias = manual, DisplayName = "Manual Payment", IsEnabled = true }));
+        var accepted = await Payments.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = manual,
+            MethodAlias = Constants.PaymentProviders.Aliases.PurchaseOrder,
+            Amount = invoice.Total,
+            IdempotencyKey = Guid.NewGuid().ToString("N")
+        });
+        accepted.Success.ShouldBeTrue(Text(accepted));
+    }
+
     internal Task<CrudResult<Payment>> RecordAsync(
         Invoice invoice,
         decimal amount,

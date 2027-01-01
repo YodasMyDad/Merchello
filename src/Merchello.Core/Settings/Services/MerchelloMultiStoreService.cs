@@ -399,6 +399,12 @@ public class MerchelloMultiStoreService(
                 var currentDefaults = await db.MerchelloStores
                     .Where(s => s.IsDefault && s.Id != store.Id)
                     .ToListAsync(ct);
+                if (await DescribeAccountChangeAsync(db, store, currentDefaults, ct) is { } accountChange)
+                {
+                    result.AddErrorMessage(accountChange);
+                    return false;
+                }
+
                 foreach (var prev in currentDefaults)
                 {
                     prev.IsDefault = false;
@@ -445,6 +451,37 @@ public class MerchelloMultiStoreService(
 
         result.ResultObject = await GetStoreByIdAsync(storeId, ct);
         return result;
+    }
+
+    /// <summary>
+    /// The default store always uses the global provider settings. So a store with provider settings of its own would start
+    /// to use other accounts the moment it becomes, or no longer is, the default store.
+    /// </summary>
+    /// <returns>What has to be done first, or null.</returns>
+    private static async Task<string?> DescribeAccountChangeAsync(
+        MerchelloDbContext db,
+        MerchelloStore newDefault,
+        IReadOnlyCollection<MerchelloStore> oldDefaults,
+        CancellationToken ct)
+    {
+        List<MerchelloStore> changing = newDefault.IsDefault ? [.. oldDefaults] : [newDefault, .. oldDefaults];
+        var storeIds = changing.Select(s => (Guid?)s.Id).ToList();
+        var own = (await db.ProviderConfigurations
+                .AsNoTracking()
+                .Where(c => storeIds.Contains(c.StoreId))
+                .Select(c => new { c.StoreId, c.DisplayName, c.ProviderKey })
+                .ToListAsync(ct))
+            .ToLookup(c => c.StoreId, c => FormatProviderDisplayName(c.DisplayName, c.ProviderKey));
+        if (changing.FirstOrDefault(s => own.Contains(s.Id)) is not { } store)
+        {
+            return null;
+        }
+
+        var providers = string.Join(", ", own[store.Id].Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
+        var change = store == newDefault
+            ? $"'{store.DisplayName}' cannot become the default store yet. It has provider settings of its own ({providers}), and the default store always uses the global ones, so its payments, orders and quotes would go to other accounts."
+            : $"The default store cannot be changed yet. '{store.DisplayName}' has provider settings of its own that it does not use while it is the default store ({providers}). It would go back to those accounts.";
+        return $"{change} Revert them to Global on the Provider Overrides tab of '{store.DisplayName}' first.";
     }
 
     public async Task<CrudResult<bool>> ArchiveStoreAsync(Guid storeId, CancellationToken ct = default)
@@ -1050,6 +1087,7 @@ public class MerchelloMultiStoreService(
     {
         var store = await GetStoreByIdAsync(storeId, ct);
         var storeKey = store?.StoreKey ?? Constants.MultiStore.DefaultStoreKey;
+        var isDefaultStore = store?.IsDefault == true;
         var storeRowSwitches = await GetStoreRowSwitchesAsync(storeId, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1075,7 +1113,8 @@ public class MerchelloMultiStoreService(
                 {
                     var globalRow = g.FirstOrDefault(r => !r.StoreId.HasValue);
                     var overrideRow = g.FirstOrDefault(r => r.StoreId == storeId);
-                    var effective = overrideRow ?? globalRow;
+                    // The default store always uses the global settings
+                    var effective = isDefaultStore ? globalRow : overrideRow ?? globalRow;
                     var providerType = g.Key.ProviderType;
                     var providerKey = g.Key.ProviderKey;
 
@@ -1090,9 +1129,10 @@ public class MerchelloMultiStoreService(
                     {
                         ProviderType = providerType,
                         ProviderKey = providerKey,
-                        DisplayName = FormatProviderDisplayName(effective?.DisplayName, providerKey),
+                        DisplayName = FormatProviderDisplayName((effective ?? overrideRow)?.DisplayName, providerKey),
                         HasGlobalConfiguration = globalRow != null,
                         HasStoreOverride = overrideRow != null,
+                        IsStoreOverrideUnused = isDefaultStore && overrideRow != null,
                         GlobalConfigurationId = globalRow?.Id,
                         StoreOverrideConfigurationId = overrideRow?.Id,
                         EffectiveIsEnabled = effective != null &&

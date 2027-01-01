@@ -440,7 +440,8 @@ public class WarehouseService(
         return new WarehouseSelectionResult
         {
             IsStockFailure = true,
-            FailureReason = failureReason
+            FailureReason = failureReason,
+            FailureReasonWithoutStockCount = $"Not enough in stock ({quantity} required) for shipping to {countryDisplay}"
         };
     }
 

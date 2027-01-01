@@ -9,6 +9,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Merchello.Tests.TestInfrastructure.Databases;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -151,6 +152,17 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         var handler = _app!.GetTestServer().CreateHandler(context => context.Connection.RemoteIpAddress = address);
         return new HttpClient(new CookieContainerHandler(handler)) { BaseAddress = new Uri("https://localhost") };
     }
+
+    /// <summary>
+    /// Sends a request whose server-side features a test sets itself, such as the limit of the request body.
+    /// </summary>
+    public Task<HttpContext> SendAsync(Action<HttpContext> configure) => _app!.GetTestServer().SendAsync(context =>
+    {
+        context.Connection.RemoteIpAddress = new IPAddress(Interlocked.Increment(ref _lastClientAddress));
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("localhost");
+        configure(context);
+    });
 
     /// <summary>
     /// Creates a client that behaves like the checkout script: it keeps cookies and sends the header that the CSRF

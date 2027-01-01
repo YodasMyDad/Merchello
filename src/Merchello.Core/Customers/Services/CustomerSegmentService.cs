@@ -1315,9 +1315,10 @@ public class CustomerSegmentService(
                             item.StoreCurrencyCode,
                             item.CurrencyCode);
 
+                        var orderCount = CustomerSpendMathHelper.IsOrderWithSpend(refunds) ? 1 : 0;
                         byCurrency[currency] = byCurrency.TryGetValue(currency, out var current)
-                            ? (current.Amount + netTotal, current.OrderCount + 1)
-                            : (netTotal, 1);
+                            ? (current.Amount + netTotal, current.OrderCount + orderCount)
+                            : (netTotal, orderCount);
                         activeIds.Add(item.CustomerId);
                     }
                 }

@@ -921,6 +921,7 @@
   "widget.inStock": "在庫あり",
   "widget.notAvailableInCountry": "{0}ではご利用いただけません",
   "widget.onlyAvailable": "残り{0}点",
+  "widget.notEnoughStock": "在庫が不足しています",
   "widget.preOrderCta": "予約する",
   "checkout.accountRequiredStorePolicy": "購入手続きにはアカウントが必要です。",
   "checkout.accountRequiredStorePolicySuffix": "注文履歴の確認と購入完了のため。",

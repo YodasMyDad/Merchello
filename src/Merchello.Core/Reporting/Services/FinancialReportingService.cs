@@ -532,6 +532,7 @@ public class FinancialReportingService(
                             && (li.LineItemType == LineItemType.Product
                                 || li.LineItemType == LineItemType.Addon
                                 || li.LineItemType == LineItemType.Custom
+                                || li.LineItemType == LineItemType.GiftCard
                                 || li.LineItemType == LineItemType.Discount))
                         .Select(li => new PerfLineItemProjection(
                             li.Id,
@@ -584,7 +585,7 @@ public class FinancialReportingService(
                         rli.Return.Invoice.PricingExchangeRate))
                     .ToListAsync(cancellationToken);
 
-                var returnedSales = await ReturnedSales.LoadAsync(db, returnLines.Select(r => r.InvoiceId), cancellationToken);
+                var returnedSales = await ReturnedSales.LoadAsync(db, returnLines.Select(r => r.InvoiceId), cancellationToken, separateGiftCards: true);
                 returnLines = returnLines.ConvertAll(r => r with { RefundAmount = returnedSales.GetForReturn(r.ReturnId, r.RefundAmount, r.CurrencyCode) });
 
                 // Resolve original LineItem tax info so embedded tax can be backed out of tax-inclusive RMA RefundAmount
@@ -1649,15 +1650,19 @@ public class FinancialReportingService(
         {
             await scope.ExecuteWithContextAsync(async db =>
             {
-                var invoiceStream = db.Invoices
+                var invoicesUntilEnd = db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated <= end)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated <= end);
+                var giftCards = await SoldGiftCards.LoadAsync(db, invoicesUntilEnd, cancellationToken);
+                var invoiceStream = invoicesUntilEnd
                     .Select(i => new CohortInvoiceProjection(
                         i.Id,
                         i.CustomerId,
                         i.BillingAddress.Email,
                         i.DateCreated,
+                        i.SubTotal,
+                        i.SubTotalInStoreCurrency,
                         i.Total,
                         i.TotalInStoreCurrency,
                         i.CurrencyCode,
@@ -1665,8 +1670,15 @@ public class FinancialReportingService(
                         i.PricingExchangeRate))
                     .AsAsyncEnumerable();
 
-                await foreach (var inv in invoiceStream.WithCancellation(cancellationToken))
+                await foreach (var invoice in invoiceStream.WithCancellation(cancellationToken))
                 {
+                    // Who only bought gift cards has not bought from the shop yet
+                    if (giftCards.IsOnlyCards(invoice.InvoiceId, invoice.SubTotal))
+                    {
+                        continue;
+                    }
+
+                    var inv = invoice.Without(giftCards);
                     var invStoreCurr = string.IsNullOrWhiteSpace(inv.StoreCurrencyCode) ? reportingCurrency : inv.StoreCurrencyCode;
                     var amount = ResolveReportingAmount(
                         inv.CurrencyCode, invStoreCurr, inv.PricingExchangeRate,
@@ -1750,7 +1762,7 @@ public class FinancialReportingService(
                     .ToListAsync(cancellationToken);
 
                 refunds.AddRange(storeCredits.Where(c => c.Amount > 0m));
-                var returnedSales = await ReturnedSales.LoadAsync(db, refunds.Select(r => r.InvoiceId), cancellationToken);
+                var returnedSales = await ReturnedSales.LoadAsync(db, refunds.Select(r => r.InvoiceId), cancellationToken, separateGiftCards: true);
                 foreach (var refund in refunds)
                 {
                     var (amount, inStoreCurrency) = returnedSales.Get(refund.Id, refund.Amount, refund.AmountInStoreCurrency, refund.StoreCurrencyCode);
@@ -2687,8 +2699,9 @@ public class FinancialReportingService(
                 continue;
             }
 
+            // Gift cards take their share of the discounts, but they are no sale
             var productLines = invLines.Where(l => l.LineItemType != LineItemType.Discount).ToList();
-            if (productLines.Count == 0)
+            if (productLines.All(l => l.LineItemType == LineItemType.GiftCard))
             {
                 continue;
             }
@@ -2765,6 +2778,11 @@ public class FinancialReportingService(
             for (var idx = 0; idx < lineGrossList.Count; idx++)
             {
                 var (line, rawGross, lineCost) = lineGrossList[idx];
+                if (line.LineItemType == LineItemType.GiftCard)
+                {
+                    continue;
+                }
+
                 var rawDiscount = allocatedDiscounts[idx];
                 var adjustedGross = rawGross * vatStripRatios[idx];
                 var adjustedDiscount = rawDiscount * vatStripRatios[idx];
@@ -5128,11 +5146,24 @@ public class FinancialReportingService(
         Guid CustomerId,
         string? Email,
         DateTime DateCreated,
+        decimal SubTotal,
+        decimal? SubTotalInStoreCurrency,
         decimal Total,
         decimal? TotalInStoreCurrency,
         string CurrencyCode,
         string StoreCurrencyCode,
-        decimal? PricingExchangeRate);
+        decimal? PricingExchangeRate)
+    {
+        public CohortInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(InvoiceId, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with
+            {
+                Total = Total - cards.Paid,
+                TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency
+            };
+        }
+    }
 
     private sealed record CohortRefundProjection(
         Guid Id,

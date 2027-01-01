@@ -39,6 +39,8 @@ export interface StoreProviderOverrideSummaryDto {
   displayName: string;
   hasGlobalConfiguration: boolean;
   hasStoreOverride: boolean;
+  /** The default store always uses the global settings, also when it has settings of its own. */
+  isStoreOverrideUnused?: boolean;
   globalConfigurationId: string | null;
   storeOverrideConfigurationId: string | null;
   effectiveIsEnabled: boolean;

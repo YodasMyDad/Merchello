@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Overførte %0% enhet av %1%.",
     "stockTransferredPlural": "Overførte %0% enheter av %1%.",
     "movementLedgerCountHeadline": "Bevegelseslogg for lager (%0%)",
-    "dateUtc": "Dato (UTC)",
     "productSku": "Produkt / SKU",
     "movement": "Bevegelse",
     "stockChange": "Beholdningsendring",

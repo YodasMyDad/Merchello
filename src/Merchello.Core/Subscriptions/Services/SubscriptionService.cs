@@ -952,13 +952,27 @@ public class SubscriptionService(
         }
     }
 
-    public async Task<CrudResult<Subscription>> CancelAsync(
+    public Task<CrudResult<Subscription>> CancelAsync(
         Guid subscriptionId,
         bool cancelAtPeriodEnd = true,
         string? reason = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        CancelAsync(subscriptionId, cancelAtPeriodEnd, isStoppedAtProvider: false, reason, ct);
+
+    public Task<CrudResult<Subscription>> CancelStoppedAtProviderAsync(
+        Guid subscriptionId,
+        string? reason = null,
+        CancellationToken ct = default) =>
+        CancelAsync(subscriptionId, cancelAtPeriodEnd: false, isStoppedAtProvider: true, reason, ct);
+
+    private async Task<CrudResult<Subscription>> CancelAsync(
+        Guid subscriptionId,
+        bool cancelAtPeriodEnd,
+        bool isStoppedAtProvider,
+        string? reason,
+        CancellationToken ct)
     {
-        var result = new CrudResult<Subscription>();
+        var result = new SubscriptionCancelResult();
         var existing = await GetByIdAsync(subscriptionId, ct);
         if (existing == null)
         {
@@ -992,6 +1006,7 @@ public class SubscriptionService(
 
         var effectiveCancelAtPeriodEnd = cancelAtPeriodEnd;
         var gatewayMutated = false;
+        string? providerError = null;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
         if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
         {
@@ -1003,17 +1018,32 @@ public class SubscriptionService(
             var providerRes = await subProvider.CancelSubscriptionAsync(existing.ProviderSubscriptionId, effectiveCancelAtPeriodEnd, reason, ct);
             if (!providerRes.Success)
             {
-                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to cancel subscription.");
-                return result;
+                providerError = providerRes.ErrorMessage ?? "Payment provider failed to cancel subscription.";
             }
 
-            gatewayMutated = true;
+            gatewayMutated = providerRes.Success;
         }
         else if (!IsManualProvider(existing.PaymentProviderAlias))
         {
             // It may be only the package that is gone. The provider would go on charging the customer.
-            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support cancelling subscriptions.");
-            return result;
+            providerError = $"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support cancelling subscriptions.";
+        }
+
+        if (providerError != null)
+        {
+            if (!isStoppedAtProvider)
+            {
+                result.AddErrorMessage(providerError);
+                result.IsProviderUnable = true;
+                return result;
+            }
+
+            logger.LogWarning(
+                "Cancelling subscription {SubscriptionId} only in the shop, because staff said that they stopped {ProviderSubscriptionId} at {Provider} themselves. The provider did not cancel it: {Error}",
+                subscriptionId,
+                existing.ProviderSubscriptionId,
+                existing.PaymentProviderAlias,
+                providerError);
         }
 
         // Once the external gateway has been mutated, never let request-abort cancellation leave DB out of sync.
@@ -1056,7 +1086,10 @@ public class SubscriptionService(
             return result;
         }
 
-        await PublishSafeAsync(updated, s => new SubscriptionCancelledNotification(s, effectiveCancelAtPeriodEnd, reason));
+        await PublishSafeAsync(updated, s => new SubscriptionCancelledNotification(s, effectiveCancelAtPeriodEnd, reason)
+        {
+            IsOnlyInShop = providerError != null
+        });
         result.ResultObject = updated;
         return result;
     }

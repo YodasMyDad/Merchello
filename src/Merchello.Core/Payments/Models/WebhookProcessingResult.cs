@@ -151,6 +151,13 @@ public class WebhookProcessingResult
     public string? DisputeOutcome { get; init; }
 
     /// <summary>
+    /// True when the gateway does not say which dispute of the payment a dispute webhook is about, so that
+    /// <see cref="TransactionId"/> is another reference, which can differ between two webhooks about one dispute. Leave it
+    /// false when every webhook about a dispute has the same ID: a payment can then have more than one open dispute.
+    /// </summary>
+    public bool IsUnnamedDispute { get; init; }
+
+    /// <summary>
     /// True when a PaymentCompleted webhook represents an authorization hold awaiting manual capture
     /// rather than settled/captured funds.
     /// </summary>

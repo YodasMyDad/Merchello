@@ -808,9 +808,11 @@ public class AuditTrailHandler(
             ParentEntityType = "Customer",
             ParentEntityId = notification.Subscription.CustomerId,
             Action = AuditAction.Cancelled,
-            ActionDescription = string.IsNullOrWhiteSpace(notification.Reason)
-                ? $"Subscription '{notification.Subscription.PlanName}' cancelled."
-                : $"Subscription '{notification.Subscription.PlanName}' cancelled: {notification.Reason}"
+            ActionDescription = $"Subscription '{notification.Subscription.PlanName}' cancelled" +
+                (notification.IsOnlyInShop
+                    ? $" in the shop only. Payment provider '{notification.Subscription.PaymentProviderAlias}' did not cancel it, and staff confirmed that they stopped it there themselves"
+                    : string.Empty) +
+                (string.IsNullOrWhiteSpace(notification.Reason) ? "." : $": {notification.Reason}")
         }, ct);
 
     public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)

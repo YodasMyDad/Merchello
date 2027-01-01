@@ -62,7 +62,9 @@ flowchart LR
 5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
 !!! warning "Cancel first, then remove a payment package"
-    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be cancelled, paused or resumed, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. When the package is already gone, install it again for this. A customer with an active subscription cannot be erased either.
+    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be paused or resumed, and Merchello refuses to cancel it, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. A customer with an active subscription cannot be erased either.
+
+    **When the provider does not cancel a subscription,** because its package is gone or it no longer knows the subscription, stop it in the dashboard of the provider first. Then press **Cancel** in Merchello. It says what the provider answered and asks whether you stopped it there yourself. When you confirm, the subscription ends at once in the shop, and the audit trail says who confirmed it. Do not confirm it when you did not stop it: the customer would go on paying.
 
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 

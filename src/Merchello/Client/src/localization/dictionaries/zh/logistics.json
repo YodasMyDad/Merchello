@@ -547,7 +547,6 @@
     "stockTransferredSingular": "已调拨 %0% 件 %1%。",
     "stockTransferredPlural": "已调拨 %0% 件 %1%。",
     "movementLedgerCountHeadline": "库存变动台账 (%0%)",
-    "dateUtc": "日期 (UTC)",
     "productSku": "商品 / SKU",
     "movement": "变动类型",
     "stockChange": "库存变动",

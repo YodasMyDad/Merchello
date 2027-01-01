@@ -237,7 +237,7 @@ public class InventoryService(
         return adjustments;
     }
 
-    private async Task<(CrudResult<bool> Result, bool IsBackordered)> ExecuteAtomicBundleStockOperationAsync(
+    private async Task<(CrudResult<bool> Result, bool IsBackordered, bool IsStockShort)> ExecuteAtomicBundleStockOperationAsync(
         Guid bundleProductId,
         List<ProductBundleComponent> components,
         Guid warehouseId,
@@ -248,6 +248,7 @@ public class InventoryService(
     {
         var result = new CrudResult<bool>();
         var anyBackordered = false;
+        var isStockShort = false;
 
         // Publish cancelable "Before" notifications for each component before acquiring locks / opening DB transaction
         foreach (var comp in components)
@@ -265,7 +266,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock reservation was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return (result, false);
+                        return (result, false, false);
                     }
                     break;
                 }
@@ -279,7 +280,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock release was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return (result, false);
+                        return (result, false, false);
                     }
                     break;
                 }
@@ -293,7 +294,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock allocation was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return (result, false);
+                        return (result, false, false);
                     }
                     break;
                 }
@@ -350,6 +351,7 @@ public class InventoryService(
                                     var reservable = GetReservableQuantity(pw);
                                     if (reservable < requiredQty)
                                     {
+                                        isStockShort = true;
                                         var availableDisplay = Math.Max(0L, reservable);
                                         result.Messages.Add(new ResultMessage
                                         {
@@ -471,7 +473,7 @@ public class InventoryService(
                         ResultMessageType = ResultMessageType.Error
                     });
                     result.ResultObject = false;
-                    return (result, false);
+                    return (result, false, false);
                 }
             }
         }
@@ -509,7 +511,7 @@ public class InventoryService(
             }
         }
 
-        return (result, anyBackordered);
+        return (result, anyBackordered, isStockShort);
     }
 
     /// <summary>
@@ -634,10 +636,10 @@ public class InventoryService(
         var bundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (bundleComponents.Count > 0)
         {
-            var (bundleRes, isBundleBackordered) = await ExecuteAtomicBundleStockOperationAsync(
+            var (bundleRes, isBundleBackordered, isBundleShort) = await ExecuteAtomicBundleStockOperationAsync(
                 productId, bundleComponents, warehouseId, quantity, BundleStockAction.Reserve, referenceLineItemId, cancellationToken);
             result.Messages.AddRange(bundleRes.Messages);
-            result.ResultObject = new StockReservationResult(bundleRes.ResultObject, isBundleBackordered, 0);
+            result.ResultObject = new StockReservationResult(bundleRes.ResultObject, isBundleBackordered, 0) { IsStockShort = isBundleShort };
             return result;
         }
 
@@ -656,6 +658,7 @@ public class InventoryService(
         // Variables to capture remaining available stock & backorder state for notification/result
         var remainingAvailable = 0;
         var isBackordered = false;
+        var isStockShort = false;
         var reservedOk = false;
         var stockMutated = false;
 
@@ -701,6 +704,7 @@ public class InventoryService(
                             var reservable = GetReservableQuantity(productWarehouse);
                             if (reservable < quantity)
                             {
+                                isStockShort = true;
                                 var errorMessage = productWarehouse.AllowBackorder
                                     ? $"Backorder limit exceeded. Remaining capacity: {Math.Max(0L, reservable)}, Requested: {quantity}"
                                     : $"Insufficient stock. Available: {immediateAvailable}, Requested: {quantity}";
@@ -770,7 +774,7 @@ public class InventoryService(
             stockLock.Release();
         }
 
-        result.ResultObject = new StockReservationResult(reservedOk, isBackordered, remainingAvailable);
+        result.ResultObject = new StockReservationResult(reservedOk, isBackordered, remainingAvailable) { IsStockShort = isStockShort };
 
         // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
         if (stockMutated && reservedOk)

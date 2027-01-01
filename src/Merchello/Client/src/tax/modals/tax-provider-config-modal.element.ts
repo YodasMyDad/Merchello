@@ -13,6 +13,7 @@ import type {
 } from "@tax/modals/tax-provider-config-modal.token.js";
 import { MERCHELLO_TAX_GROUP_MODAL } from "@tax/modals/tax-group-modal.token.js";
 import { MERCHELLO_SHIPPING_TAX_OVERRIDE_MODAL } from "@tax/modals/shipping-tax-override-modal.token.js";
+import { markdownContentStyles } from "@shared/styles/markdown-content.styles.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import {
@@ -22,6 +23,7 @@ import {
   isUsingGlobalProviderSettings,
   toProviderSettingsPayload,
 } from "@shared/utils/provider-secret.js";
+import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import type { ProviderSettingsSourceChangeDetail } from "@shared/components/provider-settings-source.element.js";
 import "@shared/components/provider-settings-source.element.js";
 import "@shared/components/load-error.element.js";
@@ -1202,7 +1204,9 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         ? html`
             <div class="info-box">
               <uui-icon name="icon-info"></uui-icon>
-              <span>${provider.setupInstructions}</span>
+              <div class="markdown-content">
+                ${renderSafeMarkdownFragment(provider.setupInstructions, { openLinksInNewTab: true })}
+              </div>
             </div>
           `
         : nothing}
@@ -1316,6 +1320,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    markdownContentStyles,
     tabBadgeStyles,
     css`
     :host {
@@ -1372,6 +1377,11 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
       font-size: 0.875rem;
       color: var(--uui-color-text-alt);
       line-height: 1.5;
+    }
+
+    .info-box .markdown-content {
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
 
     .info-box uui-icon {
